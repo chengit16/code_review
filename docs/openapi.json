@@ -634,6 +634,11 @@
       "CapabilityRun": {
         "description": "按次记录，仅展示选择及版本，不包含提示或凭据。",
         "properties": {
+          "auto_context": {
+            "default": false,
+            "title": "Auto Context",
+            "type": "boolean"
+          },
           "config_mode": {
             "default": "current",
             "enum": [
@@ -14902,6 +14907,16 @@
               "title": "Days",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "dashboard",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Dashboard",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14929,6 +14944,102 @@
           }
         },
         "summary": "Effectiveness"
+      }
+    },
+    "/api/review-effectiveness/failures": {
+      "get": {
+        "description": "按完成时间和原因读取失败任务，响应只含明细导航所需字段。",
+        "operationId": "failures_api_review_effectiveness_failures_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": true,
+            "schema": {
+              "title": "Until",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reason",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reason"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Failures Api Review Effectiveness Failures Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Failures"
       }
     },
     "/api/review-effectiveness/findings": {
@@ -15114,6 +15225,86 @@
           }
         },
         "summary": "Findings"
+      }
+    },
+    "/api/review-effectiveness/publication-failures": {
+      "get": {
+        "description": "读取发布率中关联失败的评论身份，沿用同一项目与来源窗口。",
+        "operationId": "failed_comments_api_review_effectiveness_publication_failures_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "since",
+            "required": true,
+            "schema": {
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": true,
+            "schema": {
+              "title": "Until",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "exclusiveMinimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Failed Comments Api Review Effectiveness Publication Failures Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Failed Comments"
       }
     },
     "/api/review-feedback/summary": {

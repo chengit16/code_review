@@ -62,8 +62,8 @@ def enqueue(
             )}
             if (existing["previous_id"] != previous_id
                     or existing["model_snapshot"] not in snapshots or not same_source
-                    or existing["capability_snapshot"] != (
-                        capabilities.model_dump_json() if capabilities else None)):
+                    or (CapabilityRun.model_validate_json(existing["capability_snapshot"])
+                        if existing["capability_snapshot"] else None) != capabilities):
                 raise ValueError("同一请求键已绑定其他参数")
             return int(existing["id"])
         # 2. 旧任务缺少实际预检范围时默认拒绝，避免把当前分支当成历史 OCR 输入。
@@ -83,6 +83,9 @@ def enqueue(
             if current.model_copy(update={
                 "config_mode": capabilities.config_mode,
                 "original_run_id": capabilities.original_run_id,
+                "auto_context": (capabilities.auto_context
+                                 if capabilities.config_mode == "original"
+                                 else current.auto_context),
             }) != capabilities:
                 raise ValueError("方案授权或工具版本已更新，请重新确认")
         base, head = source_range(source)

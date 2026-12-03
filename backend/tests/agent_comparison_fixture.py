@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 
 from ocr_manager import agent_review_store as queue
 from ocr_manager.agent_review_config import AgentReviewConfig
 from ocr_manager.attempt_history import save_snapshot
 from ocr_manager.review_prototype.demo import create_fixture
-from ocr_manager.review_prototype.input import freeze_input
+from ocr_manager.review_prototype.input import ReviewInput, freeze_input
 from ocr_manager.review_prototype.result import Evidence, Finding, HunkCoverage, ReviewResult
 from ocr_manager.storage import Store
 
 
-def seed_task(store: Store, data_dir: Path) -> int:
+def seed_task(store: Store, data_dir: Path, *,
+              create_input: Callable[[Path], ReviewInput] | None = None) -> int:
     """生成同文件两个可定位位置和一条 OCR 发现，同时保留不支持旧范围的任务。"""
 
     repository = store.add_repository({
@@ -24,7 +26,8 @@ def seed_task(store: Store, data_dir: Path) -> int:
     })
     assert repository == 1
     (data_dir / "repositories").mkdir()
-    fixture = create_fixture(data_dir / "repositories/1", "long_diff")
+    root = data_dir / "repositories/1"
+    fixture = create_input(root) if create_input else create_fixture(root, "long_diff")
     assert store.add_event(repository, 1, None, fixture.head_sha, None)
     event = store.next_event()
     assert event is not None

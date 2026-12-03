@@ -83,6 +83,7 @@ export function AgentSchemeTrial({ token, schemeId }: { token: string; schemeId:
           { title: "文件", dataIndex: "path" },
           { title: "命中的能力", render: (_, row) => {
             const capabilities = [
+              ...(row.auto_context ? ["自动上下文"] : []),
               ...row.skills.map((skill) => `Skill · ${skill}`),
               ...row.files.map((file) => `补查 · ${file}`),
               ...(row.mcp ? [`MCP · ${row.mcp}`] : []),

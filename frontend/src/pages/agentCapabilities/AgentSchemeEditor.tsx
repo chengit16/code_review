@@ -53,6 +53,7 @@ export function AgentSchemeEditor({ token, catalog, basis, onSaved, onCancel }: 
       </Form.Item>
       <div className="agent-workflow-order" aria-label="执行顺序">
         <Tag>读取差异</Tag>
+        <Tag>自动上下文</Tag>
         {steps.map((step, index) => <Space key={step} size={4}>
           <Tag>{agentNodeLabels[step]}</Tag>
           <Button size="small" disabled={index === 0} onClick={() => move(index, -1)}

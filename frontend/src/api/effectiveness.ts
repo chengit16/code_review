@@ -86,6 +86,41 @@ export interface EffectivenessSnapshot {
   /** 新接口提供同集合质量统计，旧服务缺失时不可补零。 */ quality?: ReviewQuality;
   /** 当前全部问题编号计数，不受时间筛选影响。 */
   current_status_counts?: { open: number; fixed: number; ignored: number; false_positive?: number; merged: number };
+  /** 图表总览按需返回同一事务内的扩展统计。 */
+  dashboard?: ReviewDashboardSnapshot;
+}
+
+/** 指标分子及分母，分母为零时比例无定义。 */
+export type DashboardRatio = { numerator: number; denominator: number };
+
+/** 图表总览的覆盖、原因、时长和双轴趋势。 */
+export interface ReviewDashboardSnapshot {
+  /** 本期与相邻等长 UTC 周期的指标。 */
+  current: Record<"completion" | "publication" | "helpful" | "feedback" | "coverage", DashboardRatio>;
+  previous: ReviewDashboardSnapshot["current"];
+  /** 本期生成记录按关联发布状态分组，旧服务可能省略。 */
+  publication_counts?: Record<string, number>;
+  /** 已评审与复用合并，豁免独立计数。 */
+  coverage: { covered: number; pending: number; waived: number; unknown_jobs: number };
+  /** 终态评审失败的已归类原因。 */
+  failures: Array<{ key: string; label: string; count: number }>;
+  /** 有效样本的秒数分位。 */
+  timings: Array<{ key: "queue" | "execution" | "elapsed"; samples: number; p50: number | null; p90: number | null }>;
+  /** 每日入队、完成、发现和结束执行的用量。 */
+  trend: Array<{ day: string; queued: number; completed: number; findings: number; tokens: number; unknown_runs: number }>;
+}
+
+/** 失败原因下钻只返回导航所需的任务字段。 */
+export function getDashboardFailures(token: string, query: URLSearchParams, signal?: AbortSignal) {
+  return apiRequest<{ total: number; items: Array<{ id: number; repository_name: string; finished_at: string; label: string }> }>(
+    token, `/api/review-effectiveness/failures?${query}`, { signal },
+  );
+}
+
+/** 在冻结的生成时间窗口内读取关联发布失败的评论，支持取消。 */
+export function getPublicationFailures(token: string, query: URLSearchParams, signal?: AbortSignal) {
+  return apiRequest<{ total: number; items: Array<{ id: number; job_id: number; attempt_number: number;
+    comment_index: number; created_at: string }> }>(token, `/api/review-effectiveness/publication-failures?${query}`, { signal });
 }
 
 /** 仅按用户展开后的显式条件读取短摘要，支持取消与统一会话鉴权。 */

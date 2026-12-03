@@ -14,9 +14,11 @@ import { AgentWorkflow } from "./AgentWorkflow";
 
 const statuses: Record<string, string> = {
   matched: "命中", skipped: "未命中", complete: "已获取", used: "已提供给本页",
-  started: "调用已登记", failed: "失败",
+  started: "调用已登记", failed: "失败", unavailable: "无可用片段", budget_skipped: "预算未通过",
 };
-const labels: Record<string, string> = { skill: "Skill", read_file: "补查文件", mcp: "MCP" };
+const labels: Record<string, string> = {
+  skill: "Skill", read_file: "补查文件", mcp: "MCP", auto_context: "自动上下文",
+};
 
 /** 运行明细和单条发现统一使用已记录的能力状态。 */
 export function capabilityStatusText(status: string): string {
@@ -120,7 +122,7 @@ export function CapabilityEvidence({ comparison, coverage }: {
             key: "config", label: "评审配置", children: <Descriptions layout="vertical" size="small" column={1} items={[
               { key: "model", label: "模型档案", children: settings.model_profile_id
                 ? `#${settings.model_profile_id} · 版本 ${settings.model_profile_version}` : "服务配置" },
-              { key: "steps", label: "已配置步骤", children: ["读取差异", ...settings.steps.map((step) => agentNodeLabels[step]),
+              { key: "steps", label: "已配置步骤", children: ["读取差异", ...(settings.auto_context ? ["自动上下文"] : []), ...settings.steps.map((step) => agentNodeLabels[step]),
                 "评审与证据校验", "保存结果"].join(" → ") },
               { key: "skill", label: "已选 Skill", children: settings.skills.join("、") || "未配置" },
               { key: "mcp", label: "已选 MCP", children: settings.mcp ?? "未配置" },

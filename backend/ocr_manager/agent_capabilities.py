@@ -217,6 +217,7 @@ def freeze_capabilities(db: sqlite3.Connection, scheme: SchemeSummary, repositor
         mcp_signature=(tool_signature(discovered_tools(db, lookup.service_id)[lookup.tool])
                        if lookup else None),
         model_profile_id=profile_id, model_profile_version=version,
+        auto_context=True,
     )
 
 

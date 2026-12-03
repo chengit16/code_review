@@ -36,7 +36,7 @@ for (const width of [1440, 390, 320]) {
       await page.screenshot({ path: testInfo.outputPath(`page-${index}-${width}.png`), animations: "disabled" });
     }
     await page.goto("/");
-    await expect(page.getByRole("region", { name: "评审反馈" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "评审反馈", exact: true })).toBeVisible();
     await expect(page.getByText(/成功读取于|评审价值、反馈质量|悬停、聚焦或点击/)).toHaveCount(0);
     await expect(page.locator(".overview-kpis small, .quality-legend, .quality-share-caption")).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath(`overview-clean-${width}.png`), animations: "disabled", fullPage: true });

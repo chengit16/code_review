@@ -24,10 +24,11 @@ test("悬停柱体、空白、零值与日期交界均显示当前日数据，�
   const chart = page.getByRole("region", { name: "反馈趋势图，可横向滚动" });
   await chart.scrollIntoViewIfNeeded();
   const third = page.getByRole("button", { name: "查看 2026-11-03 反馈数据", exact: true });
+  await third.hover({ trial: true });
   const box = await third.boundingBox();
   if (!box) throw new Error("日期命中区域未布局");
   for (const ratio of [0.05, 0.5, 0.98]) {
-    await page.mouse.move(box.x + box.width * ratio, box.y + 8);
+    await third.hover({ position: { x: box.width * ratio, y: 8 } });
     await expect(page.getByRole("tooltip")).toContainText("2026-11-03（UTC）");
     await expect(page.getByRole("tooltip")).toContainText("有帮助28 条");
     await expect(page.getByRole("tooltip")).toContainText("28 条（65.1%）");
@@ -35,7 +36,7 @@ test("悬停柱体、空白、零值与日期交界均显示当前日数据，�
     await expect(page.getByRole("tooltip")).toContainText("0 条（0.0%）");
   }
   // 图形条自身的命中也由同一透明日期带接管，不依赖窄柱高度。
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height - 3);
+  await third.hover({ position: { x: box.width / 2, y: box.height - 3 } });
   await expect(page.getByRole("tooltip")).toContainText("总发现43 条");
   const zero = page.getByRole("button", { name: "查看 2026-11-02 反馈数据", exact: true });
   await zero.hover({ position: { x: 8, y: 12 } });
@@ -43,9 +44,7 @@ test("悬停柱体、空白、零值与日期交界均显示当前日数据，�
   await expect(page.getByRole("tooltip")).toContainText("总发现0 条");
   await expect(page.getByRole("tooltip")).toContainText("当天暂无发现，占比不适用");
   const fourth = page.getByRole("button", { name: "查看 2026-11-04 反馈数据", exact: true });
-  const next = await fourth.boundingBox();
-  if (!next) throw new Error("下一日期未布局");
-  await page.mouse.move(next.x + 0.2, next.y + 10);
+  await fourth.hover({ position: { x: 0.2, y: 10 } });
   await expect(page.getByRole("tooltip")).toContainText("2026-11-04（UTC）");
   await expect(page.getByRole("tooltip")).toContainText("总发现1 条");
   await expect(page.getByRole("tooltip")).toHaveCount(1);
@@ -73,16 +72,19 @@ test("90 天周桶提示日期正确，横向滚动后重新命中且不裁切",
   await page.setViewportSize({ width: 390, height: 900 });
   await installData(page, 90);
   await page.goto("/?days=90");
+  await page.mouse.move(0, 0);
   const chart = page.getByRole("region", { name: "反馈趋势图，可横向滚动" });
   await chart.scrollIntoViewIfNeeded();
   const first = page.getByRole("button", { name: "查看 2026-11-01 至 2026-11-07 反馈数据", exact: true });
+  await first.hover({ trial: true });
   await first.focus();
   await expect(page.getByRole("tooltip")).toContainText("2026-11-01 至 2026-11-07（UTC）");
   await expect(page.getByRole("tooltip")).toContainText("有帮助29 条");
   await expect(page.getByRole("tooltip")).toContainText("29 条（65.9%）");
   await expect(page.getByRole("tooltip")).toContainText("占本区间总发现（含未评价）");
   await expect(page.getByRole("button", { name: /^查看 .* 反馈数据$/ })).toHaveCount(13);
-  await page.getByRole("tooltip").screenshot({ path: "/tmp/ocr-chart-tooltip-90-share.png" });
+  await page.screenshot({ path: "/tmp/ocr-chart-tooltip-90-share.png", animations: "disabled" });
+  expect(await chart.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
   await chart.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   const last = page.getByRole("button", { name: "查看 2027-01-24 至 2027-01-29 反馈数据", exact: true });
@@ -112,7 +114,7 @@ test("触屏点击零值日期能打开提示，不需要鼠标或长按", async
     await page.getByRole("button", { name: "查看 2026-11-03 反馈数据", exact: true }).tap();
     await expect(page.getByRole("tooltip")).toContainText("总发现43 条");
     await page.screenshot({ path: "/tmp/ocr-chart-tooltip-touch.png" });
-    await page.getByRole("heading", { name: "评审反馈", exact: true }).tap();
+    await page.getByRole("heading", { name: "发现反馈与处置明细", exact: true }).tap();
     await expect(page.getByRole("tooltip")).toHaveCount(0);
   } finally {
     await context.close();

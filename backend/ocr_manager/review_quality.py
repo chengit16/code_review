@@ -106,11 +106,11 @@ def quality_window(days: int) -> tuple[str, str, str]:
 
 
 def quality_snapshot(db: sqlite3.Connection, repository_id: int | None,
-                     days: int) -> dict[str, Any]:
+                     days: int, *, window: tuple[str, str, str] | None = None) -> dict[str, Any]:
     """调用方持有读取事务；所有分类同分母，缺失来源显式标注，不用历史生成总量相减。"""
 
     # 1. 集合与诊断同范围读取；缺少来源时间的发现不能伪装为本期零值。
-    start, since, until = quality_window(days)
+    start, since, until = window or quality_window(days)
     args = (repository_id, repository_id, since, until, since, until)
     summary = dict(db.execute(f"{QUALITY_CTE} SELECT {COUNTS} FROM scoped", args).fetchone())
     unavailable = db.execute(f"""{QUALITY_CTE} SELECT

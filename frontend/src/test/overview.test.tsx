@@ -40,7 +40,7 @@ it("健康首次失败无缓存时明确无检测记录，其他资源正常展�
   setup(false, true);
   expect(await screen.findByText(/尚无成功检测记录/)).toBeVisible();
   expect(screen.queryByText(/Worker 未运行，队列可能等待处理/)).not.toBeInTheDocument();
-  expect(await screen.findByRole("heading", { name: "项目概况" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "项目对比" })).toBeVisible();
 });
 
 it("概览与效果刷新失败分别保留旧数据，不更新它们的成功读取时间", async () => {
@@ -56,7 +56,7 @@ it("概览与效果刷新失败分别保留旧数据，不更新它们的成功�
   expect(await screen.findByText(/部分读取失败/)).toBeVisible();
   expect(screen.getByText(/运行数据 · 成功读取于/)).toBeVisible();
   expect(control.client.getQueryState(["overview"])?.dataUpdatedAt).toBe(dataRead);
-  expect(screen.getByRole("heading", { name: "项目概况" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "项目对比" })).toBeVisible();
 });
 
 it("健康缓存失败后不再确认停止，独立成功数据保留且读者不显示管理入口", async () => {
@@ -68,7 +68,7 @@ it("健康缓存失败后不再确认停止，独立成功数据保留且读者�
   expect(await screen.findByText(/暂时无法确认 Worker 当前状态/)).toBeVisible();
   expect(screen.queryByText(/Worker 未运行，队列可能等待处理/)).not.toBeInTheDocument();
   expect(await screen.findByText(/部分读取失败/)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "项目概况" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "项目对比" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "展开问题诊断" }));
   await waitFor(() => expect(screen.getByText("当前服务暂不提供分级汇总")).toBeVisible());
 });

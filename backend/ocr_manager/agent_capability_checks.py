@@ -13,6 +13,7 @@ import httpx
 from cryptography.fernet import InvalidToken
 from unidiff import UnidiffParseError
 
+from ocr_manager.agent_auto_context import supports_auto_context
 from ocr_manager.agent_capabilities import check_mcp, check_scheme, get_scheme, get_service
 from ocr_manager.agent_mcp import McpClient
 from ocr_manager.agent_review_store import current_source, source_range
@@ -99,7 +100,8 @@ def _preview(store: Store, data_dir: Path, task: dict[str, Any]) -> dict[str, ob
                                          if fnmatchcase(path, skill.pattern)],
                  "files": [item.path for item in scheme.document.files
                            if fnmatchcase(path, item.pattern)],
-                 "mcp": lookup.tool if lookup and fnmatchcase(path, lookup.pattern) else None}
+                 "mcp": lookup.tool if lookup and fnmatchcase(path, lookup.pattern) else None,
+                 **({"auto_context": True} if supports_auto_context(path) else {})}
                 for path in paths[:300]]}
 
 

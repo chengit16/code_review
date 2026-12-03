@@ -1,40 +1,50 @@
 /** @description 项目首页的业务数据展示；统计由父页统一筛选和读取，不操作问题状态。 */
-import { Collapse } from "antd";
+import { Button, Collapse, Popover } from "antd";
+import type { MouseEventHandler } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import type { EffectivenessSnapshot } from "../api/effectiveness";
 
-import { ProblemDistributions } from "./overview/ProblemDistributions";
+import { DiagnosisDetails, QualityDetails } from "./overview/OverviewDetails";
 import { ProjectSummary } from "./overview/ProjectSummary";
-import { QualityBreakdown } from "./overview/QualityBreakdown";
-import { QualityOverview } from "./overview/QualityOverview";
-import { qualitySampleHref } from "./overview/qualityView";
+import { ReviewDashboard } from "./overview/ReviewDashboard";
+import { pendingQualitySampleHref, qualityRatio } from "./overview/qualityView";
 
 /** 期间流量与当前存量分开标注；人工标记修复不是系统验收结论。 */
-export function ReviewEffectivenessSection({ data, days, repositoryId }: {
+export function ReviewEffectivenessSection({ data, days, repositoryId, onOpenSamples, token }: {
   /** 同一次业务读取快照。 */ data: EffectivenessSnapshot;
   /** 当前 UTC 统计窗口。 */ days: number;
   /** 空值表示全部项目，导航沿用当前项目范围。 */ repositoryId: string;
+  /** 打开样本前记录入口，以便关闭时恢复焦点。 */ onOpenSamples: MouseEventHandler<HTMLAnchorElement>;
+  /** 失败任务下钻沿用管理台会话。 */ token: string;
 }) {
   const summary = data.summary;
   const [params] = useSearchParams();
   const quality = data.quality;
   const counts = quality?.summary;
+  const handled = counts ? counts.total - counts.unmarked : 0;
+  if (data.dashboard && quality) return <ReviewDashboard
+    data={data} dashboard={data.dashboard} quality={quality} days={days} repositoryId={repositoryId}
+    onOpenSamples={onOpenSamples} token={token}
+  />;
   return <section className="overview-analytics" aria-label="项目数据">
     <section className="overview-kpis" aria-label="项目核心指标">
       <div><span>本期评审数</span><strong>{summary.reviews}</strong></div>
-      <div><span>本期发现</span><strong>{counts?.total ?? "—"}</strong></div>
-      <div><span>待反馈发现</span>{quality && counts ? <Link to={qualitySampleHref(params, quality, { handling: "pending" })} aria-label={`查看待反馈 ${counts.unmarked} 条发现`}><strong>{counts.unmarked}</strong></Link> : "—"}</div>
-      <div><span>已处理发现</span><strong>{counts ? counts.total - counts.unmarked : "—"}</strong></div>
+      <div><span>有效发现</span><strong>{counts?.total ?? "—"}</strong></div>
+      <div><span>待反馈发现</span>{quality && counts && counts.unmarked > 0
+        ? <Link to={pendingQualitySampleHref(params, quality)} preventScrollReset onClick={onOpenSamples} aria-label={`查看待反馈 ${counts.unmarked} 条发现`}><strong>{counts.unmarked}</strong></Link>
+        : <strong>{counts?.unmarked ?? "—"}</strong>}</div>
+      <div><span>反馈处理率</span>{counts && counts.total > 0
+        ? <Popover trigger={["hover", "focus", "click"]} content={`已处理 ${handled} 条，共 ${counts.total} 条有效发现`}>
+          <Button className="overview-rate-button" type="text" aria-label={`反馈处理率 ${qualityRatio(handled, counts.total)}`}><strong>{Math.round(handled / counts.total * 100)}%</strong></Button>
+        </Popover>
+        : <strong aria-label={counts ? "无样本" : "统计不可用"}>—</strong>}</div>
     </section>
-    <QualityOverview data={data} days={days} repositoryId={repositoryId} />
-    <Collapse items={[{ key: "diagnostics", label: "展开问题诊断", children: <>     <section className="overview-diagnostics" aria-labelledby="overview-diagnosis-title">
-      <div className="overview-diagnosis-heading"><h2 id="overview-diagnosis-title">问题诊断</h2></div>
-      <div className="overview-diagnosis-grid"><ProblemDistributions kind="severity" data={data} repositoryId={repositoryId} />
-        <QualityBreakdown quality={data.quality} /></div>
-    </section>
-</> }]} />
-    <ProjectSummary quality={quality} />
+    <ProjectSummary quality={quality} repositoryId={repositoryId} onOpenSamples={onOpenSamples} />
+    <QualityDetails data={data} days={days} repositoryId={repositoryId} />
+    <Collapse items={[{ key: "diagnostics", label: "展开问题诊断", children: <section className="overview-diagnostics" aria-label="问题诊断">
+      <DiagnosisDetails kind="severity" data={data} repositoryId={repositoryId} />
+    </section> }]} />
     <Collapse className="overview-analysis" items={[{ key: "details", label: "更多效果分析与统计口径", children: <>
       <dl className="overview-extra-facts"><div><dt>生成 / 发布</dt><dd>{summary.generated} / {summary.published}</dd><small>发布仅指 GitLab 行内评论成功</small></div>
         <div><dt>人工反馈误报率</dt><dd>{summary.feedback_marked >= 5 ? `${Math.round(summary.false_positive / summary.feedback_marked * 100)}%` : "数据不足"}</dd><small>{summary.false_positive} / {summary.feedback_marked} 条有帮助或误报评价，至少 5 条才展示比例</small></div>

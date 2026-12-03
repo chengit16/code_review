@@ -165,8 +165,8 @@ def execute(store: Store, settings: Settings, run_id: int) -> None:
                                             capabilities=capabilities),
                     page_lines=config.page_lines, max_reads=config.max_reads, resume=progress,
                     checkpoint=save,
-                    prepare=(capabilities.prepare if capabilities and frozen and frozen.steps
-                             else None),
+                    prepare=(capabilities.prepare if capabilities and frozen
+                             and (frozen.steps or frozen.auto_context) else None),
                 )
             check_cancellation()
             if not _mr_matches(settings, run):

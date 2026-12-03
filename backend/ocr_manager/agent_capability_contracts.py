@@ -215,6 +215,7 @@ class CapabilityRun(BaseModel):
     mcp_signature: str | None = None
     model_profile_id: int | None
     model_profile_version: int | None
+    auto_context: bool = False
 
 
 class CapabilityEvent(BaseModel):

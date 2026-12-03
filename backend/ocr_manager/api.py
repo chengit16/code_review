@@ -17,6 +17,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
@@ -229,6 +230,33 @@ class FrontendFiles(StaticFiles):
     """前端深链路回退到入口页；带扩展名的缺失资源仍返回 404。"""
 
     async def get_response(self, path: str, scope: Any) -> Response:
+        suffix = Path(path).suffix
+        asset = path.startswith("assets/") and suffix in {".css", ".js"}
+        if asset:
+            headers = Headers(scope=scope)
+            weights: dict[str, float] = {}
+            for entry in ",".join(headers.getlist("accept-encoding")).lower().split(","):
+                coding, _, parameter = entry.strip().partition(";")
+                match = re.fullmatch(r"\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*", parameter)
+                weights[coding.strip()] = float(match[1]) if match else float(not parameter)
+            gzip = weights.get("gzip", weights.get("*", 0))
+            identity = weights.get("identity", float(weights.get("*") != 0))
+            if gzip > 0 and gzip >= weights.get("identity", 0) and (
+                    "range" not in headers or not identity):
+                try:
+                    variant = await super().get_response(path + ".gz", scope)
+                except StarletteHTTPException as error:
+                    if error.status_code != 404:
+                        raise
+                else:
+                    if variant.status_code != 404:
+                        variant.headers["Content-Type"] = (
+                            "text/css" if suffix == ".css" else "text/javascript")
+                        variant.headers["Content-Encoding"] = "gzip"
+                        variant.headers.add_vary_header("Accept-Encoding")
+                        return variant
+            if not identity:
+                return Response(status_code=406, headers={"Vary": "Accept-Encoding"})
         try:
             response = await super().get_response(path, scope)
         except StarletteHTTPException as error:
@@ -237,6 +265,8 @@ class FrontendFiles(StaticFiles):
             raise
         if response.status_code == 404 and "." not in Path(path).name:
             return await super().get_response("index.html", scope)
+        if asset:
+            response.headers.add_vary_header("Accept-Encoding")
         return response
 
 

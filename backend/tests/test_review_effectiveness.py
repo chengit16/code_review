@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 from fastapi.testclient import TestClient
 from ocr_manager.config import Settings
+from ocr_manager.review_quality import quality_window
 from ocr_manager.storage import SCHEMA_VERSION, Store
 
 ADMIN = {"X-Admin-Token": "test-admin-token"}
@@ -23,7 +26,7 @@ def _repository(client: TestClient, name: str, project_id: int) -> int:
     return int(response.json()["id"])
 
 
-def _finding(store: Store, repository_id: int, mr_iid: int, category: str) -> int:
+def _finding(store: Store, repository_id: int, mr_iid: int, category: str, count: int = 1) -> int:
     """完成一次评审，保留真实任务与问题外键。"""
 
     sha = f"{mr_iid:040x}"
@@ -35,9 +38,9 @@ def _finding(store: Store, repository_id: int, mr_iid: int, category: str) -> in
     job = store.next_job()
     assert job is not None
     store.finish_job(job["id"], "complete", None, {"comments": [{
-        "path": "src/app.py", "start_line": 4, "severity": "high",
+        "path": "src/app.py", "start_line": 4 + index, "severity": "high",
         "category": category, "content": f"检查 {category} 边界 {mr_iid}",
-    }]}, None)
+    } for index in range(count)]}, None)
     return int(job["id"])
 
 
@@ -145,3 +148,127 @@ def test_project_overview_filters_period_flows_but_keeps_current_risk(
                          headers=ADMIN).json()
     assert unknown["current_issues"]["severity_counts"]["unclassified"] == 1
     assert unknown["summary"]["open_now"] == 1
+
+
+def test_chart_dashboard_uses_closed_open_windows_and_scoped_evidence(
+    client: TestClient, settings: Settings,
+) -> None:
+    """覆盖、耗时、失败明细和用量沿用持久化证据，比较期分界只归属一次。"""
+
+    repository = _repository(client, "dashboard", 61)
+    other = _repository(client, "dashboard-other", 62)
+    store = Store(settings.data_dir / "app.db")
+    current = _finding(store, repository, 31, "security")
+    previous = _finding(store, repository, 32, "style")
+    future = _finding(store, repository, 33, "style")
+    failure = _finding(store, repository, 34, "style")
+    unrelated = _finding(store, other, 35, "style")
+    _, since, until = quality_window(7)
+    boundary = datetime.fromisoformat(since)
+    prior = (boundary - timedelta(seconds=1)).isoformat(sep=" ")
+    started = (boundary + timedelta(seconds=5)).isoformat(sep=" ")
+    finished = (boundary + timedelta(seconds=20)).isoformat(sep=" ")
+    with store.connection() as db:
+        db.executemany("""UPDATE review_jobs SET finished_at=?, created_at=?, started_at=?
+            WHERE id=?""", [
+                (finished, since, started, current), (prior, prior, prior, previous),
+                (until, until, until, future), (since, since, since, failure),
+                (since, since, since, unrelated),
+            ])
+        db.execute("""UPDATE review_jobs SET status='partial',result_json=json_set(result_json,
+            '$.manifest',json('{"coverage":{"selected":[1,2,3,4],"completed":[1],
+            "reused":[2],"failed":[3],"waived":[4]}}')) WHERE id=?""", (current,))
+        db.executemany("""UPDATE review_jobs SET status='failed',reason_code='timeout',
+            result_json=NULL WHERE id=?""", [(failure,), (unrelated,)])
+        db.executemany("UPDATE review_issue_occurrences SET created_at=? WHERE job_id=?",
+                       [(finished, current), (prior, previous), (until, future)])
+        db.execute("DELETE FROM review_issue_occurrences WHERE job_id IN (?,?)",
+                   (failure, unrelated))
+        db.executemany("UPDATE review_attempts SET started_at=?,finished_at=? WHERE job_id=?",
+                       [(started, finished, current), (prior, prior, previous),
+                        (until, until, future), (since, since, failure), (since, since, unrelated)])
+        db.execute("""UPDATE review_attempts SET result_json=
+            '{"usage":{"input_tokens":30,"output_tokens":12}}' WHERE job_id=?""", (current,))
+        db.execute("""INSERT INTO review_recoveries(job_id,source_attempt,source_revision,
+            client_key,source_digest,source_result_json,config_snapshot,approved_json,
+            token_budget,timeout_seconds,status,started_at,finished_at,result_json)
+            VALUES (?,1,0,'chart-fixture','fixture','{}','{}','[]',100,10,'complete',
+            ?,?,'{"usage":{"total_tokens":8}}')""", (current, started, finished))
+        db.execute("""INSERT INTO gitlab_publications(job_id,attempt_number,comment_index,status)
+            VALUES(?,1,0,'sent')""", (current,))
+    assert client.put(f"/api/jobs/{current}/feedback/0", headers=ADMIN,
+                      json={"verdict": "helpful"}).status_code == 200
+    assert client.put(f"/api/jobs/{previous}/feedback/0", headers=ADMIN,
+                      json={"verdict": "false_positive"}).status_code == 200
+
+    response = client.get("/api/review-effectiveness", headers=ADMIN,
+                          params={"repository_id": repository, "days": 7, "dashboard": True})
+    assert response.status_code == 200
+    data = response.json()
+    chart = data["dashboard"]
+    assert chart["current"] == {
+        "completion": {"numerator": 0, "denominator": 2},
+        "publication": {"numerator": 1, "denominator": 1},
+        "helpful": {"numerator": 1, "denominator": 1},
+        "feedback": {"numerator": 1, "denominator": 1},
+        "coverage": {"numerator": 2, "denominator": 3},
+    }
+    assert chart["previous"]["completion"] == {"numerator": 1, "denominator": 1}
+    assert chart["previous"]["helpful"] == {"numerator": 0, "denominator": 1}
+    assert chart["coverage"] == {"covered": 2, "pending": 1, "waived": 1, "unknown_jobs": 1}
+    assert [(row["samples"], row["p50"], row["p90"]) for row in chart["timings"]] == [
+        (2, 0, 5), (2, 0, 15), (2, 0, 20),
+    ]
+    assert chart["trend"][0] == {"day": since[:10], "queued": 2, "completed": 0,
+                                 "findings": 1, "tokens": 50, "unknown_runs": 1}
+    assert len(chart["trend"]) == 7 and not any(row["queued"] for row in chart["trend"][1:])
+    assert data["projects"][0]["generated"] == 1
+    assert chart["failures"] == [{"key": "timeout", "label": "评审超时", "count": 1}]
+
+    path = "/api/review-effectiveness/failures"
+    params = {"repository_id": repository, "since": since, "until": until, "reason": "timeout"}
+    assert client.get(path, params=params).status_code == 401
+    detail = client.get(path, headers=ADMIN, params=params).json()
+    assert detail["total"] == 1 and [item["id"] for item in detail["items"]] == [failure]
+    assert client.get(path, headers=ADMIN, params=params | {"page": 2}).json() == {
+        "total": 1, "items": [],
+    }
+    assert client.get(path, headers=ADMIN, params=params | {"reason": "invalid"}).status_code == 422
+    assert client.get(path, headers=ADMIN, params=params | {"until": since}).status_code == 422
+
+
+def test_publication_counts_and_failure_pages(client: TestClient, settings: Settings) -> None:
+    """多条评论可归属同一任务，分项合计与当前项目、生成窗口及分页一致。"""
+
+    repository = _repository(client, "publication", 71)
+    other = _repository(client, "other", 72)
+    store = Store(settings.data_dir / "app.db")
+    statuses = ["failed"] * 11 + ["sent", "pending", "sending", "skipped"]
+    current = _finding(store, repository, 51, "style", count=len(statuses) + 1)
+    excluded = _finding(store, repository, 52, "style")
+    unrelated = _finding(store, other, 53, "style")
+    _, since, until = quality_window(7)
+    with store.connection() as db:
+        db.execute("UPDATE review_issue_occurrences SET created_at=?", (since,))
+        db.execute("UPDATE review_issue_occurrences SET created_at=? WHERE job_id=?",
+                   (until, excluded))
+        db.executemany("""INSERT INTO gitlab_publications(job_id,attempt_number,comment_index,
+            status) VALUES(?,1,?,?)""", [(current, index, status)
+                                          for index, status in enumerate(statuses)]
+                       + [(excluded, 0, "failed"), (unrelated, 0, "failed")])
+    dashboard = client.get("/api/review-effectiveness", headers=ADMIN, params={
+        "repository_id": repository, "days": 7, "dashboard": True}).json()["dashboard"]
+    assert dashboard["publication_counts"] == {
+        "failed": 11, "sent": 1, "pending": 1, "sending": 1, "skipped": 1, "unlinked": 1,
+    }
+    assert dashboard["current"]["publication"] == {"numerator": 1, "denominator": 16}
+    path = "/api/review-effectiveness/publication-failures"
+    params = {"since": since, "until": until, "repository_id": repository}
+    assert client.get(path, params=params).status_code == 401
+    assert client.get(path, headers=ADMIN, params=params | {"since": until}).status_code == 422
+    first = client.get(path, headers=ADMIN, params=params).json()
+    second = client.get(path, headers=ADMIN, params=params | {"page": 2}).json()
+    assert first["total"] == second["total"] == 11 and len(first["items"]) == 10
+    rows = first["items"] + second["items"]
+    assert all(row["job_id"] == current and row["created_at"] == since for row in rows)
+    assert [row["comment_index"] for row in rows] == list(reversed(range(11)))

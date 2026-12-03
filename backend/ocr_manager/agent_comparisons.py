@@ -167,7 +167,8 @@ def _resolve_run(
         if current.mcp_signature != frozen.mcp_signature:
             raise ValueError("原 MCP 工具契约已变化，请按当前项目配置运行")
         return config, current.model_copy(update={"config_mode": "original",
-                                                  "original_run_id": original_id})
+                                                  "original_run_id": original_id,
+                                                  "auto_context": frozen.auto_context})
     if body.original_run_id is not None:
         raise ValueError("原运行编号只适用于按原配置重跑")
     scheme = (get_scheme(db, body.trial_scheme_id) if body.trial_scheme_id

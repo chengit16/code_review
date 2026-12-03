@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query
 
 from ocr_manager.overview_scopes import OPEN_ISSUE_SCOPE
+from ocr_manager.review_dashboard import (
+    FAILURE_REASONS,
+    dashboard_failures,
+    dashboard_snapshot,
+    publication_failures,
+)
 from ocr_manager.review_quality import (
     DispositionFilter,
     FeedbackFilter,
     quality_findings,
     quality_snapshot,
+    quality_window,
 )
 
 if TYPE_CHECKING:
@@ -31,11 +38,12 @@ CREATE INDEX idx_review_issues_first_seen ON review_issues(first_seen_at,reposit
 
 
 def effectiveness_snapshot(store: Store, repository_id: int | None,
-                           days: int) -> dict[str, Any]:
+                           days: int, *, include_dashboard: bool = False) -> dict[str, Any]:
     """发布日期以发现产生时的任务为准；处理状态仍显示当前人工结论。"""
 
-    start_day = datetime.now(UTC).date() - timedelta(days=days - 1)
-    since = f"{start_day.isoformat()} 00:00:00"
+    window = quality_window(days)
+    start_day = datetime.fromisoformat(window[0]).date()
+    _, since, until = window
     scope = "(? IS NULL OR repository_id=?)"
     args = (repository_id, repository_id)
     with store.connection() as db:
@@ -73,7 +81,7 @@ def effectiveness_snapshot(store: Store, repository_id: int | None,
             AND (? IS NULL OR i.repository_id=?) GROUP BY level""", args):
             severity_counts[row["level"]] = row["count"]
         open_now = sum(severity_counts.values())
-        quality = quality_snapshot(db, repository_id, days)
+        quality = quality_snapshot(db, repository_id, days, window=window)
         feedback = quality["summary"]
         status_counts = dict.fromkeys(("open", "fixed", "ignored", "false_positive", "merged"), 0)
         for row in db.execute(f"""SELECT status,COUNT(*) AS count FROM review_issue_states
@@ -114,7 +122,7 @@ def effectiveness_snapshot(store: Store, repository_id: int | None,
             FROM review_issue_occurrences o JOIN review_issue_states i ON i.id=o.issue_id
             LEFT JOIN gitlab_publications p ON p.job_id=o.job_id
             AND p.attempt_number=o.attempt_number AND p.comment_index=o.comment_index
-            AND o.recovery_id IS NULL WHERE o.created_at>=?
+            AND o.recovery_id IS NULL WHERE o.created_at>=? AND o.created_at<?
             AND (? IS NULL OR i.repository_id=?) GROUP BY i.repository_id
             ) SELECT r.id,r.name,COALESCE(i.open_issues,0) AS open_issues,
             COALESCE(i.critical_issues,0) AS critical_issues,
@@ -127,7 +135,10 @@ def effectiveness_snapshot(store: Store, repository_id: int | None,
             LEFT JOIN review_counts j ON j.repository_id=r.id
             LEFT JOIN occurrence_counts o ON o.repository_id=r.id
             WHERE (? IS NULL OR r.id=?) ORDER BY open_issues DESC,r.name,r.id""",
-            (since, since, *args, since, *args, since, *args, *args))]
+            (since, since, *args, since, *args, since, until, *args, *args))]
+        dashboard = (
+            dashboard_snapshot(db, repository_id, days, quality) if include_dashboard else None
+        )
     trend = [{"day": (start_day + timedelta(days=offset)).isoformat(),
               "new": new_by_day.get((start_day + timedelta(days=offset)).isoformat(), 0),
               "fixed": fixed_by_day.get((start_day + timedelta(days=offset)).isoformat(), 0)}
@@ -143,7 +154,22 @@ def effectiveness_snapshot(store: Store, repository_id: int | None,
                         "false_positive": feedback["false_positive"] or 0},
             "current_issues": {"open_count": open_now, "severity_counts": severity_counts},
             "trend": trend, "categories": categories, "projects": projects,
-            "quality": quality, "current_status_counts": status_counts}
+            "quality": quality, "current_status_counts": status_counts,
+            **({"dashboard": dashboard} if dashboard is not None else {})}
+
+
+def _validate_window(since: str, until: str) -> None:
+    """明细冻结聚合的 UTC 闭开窗口，避免跨日或分页时自动改变条件。"""
+
+    try:
+        start, end = (datetime.strptime(value, "%Y-%m-%d %H:%M:%S") for value in (since, until))
+    except ValueError as error:
+        raise HTTPException(422, "统计窗口格式无效") from error
+    if (start.strftime("%Y-%m-%d %H:%M:%S") != since
+            or end.strftime("%Y-%m-%d %H:%M:%S") != until):
+        raise HTTPException(422, "统计窗口格式无效")
+    if not timedelta(0) < end - start <= timedelta(days=90):
+        raise HTTPException(422, "统计窗口须大于零且不超过 90 天")
 
 
 def register_effectiveness(app: FastAPI, store: Store, admin: Any) -> None:
@@ -151,12 +177,35 @@ def register_effectiveness(app: FastAPI, store: Store, admin: Any) -> None:
 
     @app.get("/api/review-effectiveness", dependencies=[admin])
     def effectiveness(repository_id: int | None = Query(None, gt=0),
-                      days: int = Query(30)) -> dict[str, Any]:
+                      days: int = Query(30), dashboard: bool = False) -> dict[str, Any]:
         """按项目和最近天数统计，样本量判断留给界面明确展示。"""
 
         if days not in {7, 30, 90}:
             raise HTTPException(422, "统计时间仅支持 7、30 或 90 天")
-        return effectiveness_snapshot(store, repository_id, days)
+        return effectiveness_snapshot(store, repository_id, days, include_dashboard=dashboard)
+
+    @app.get("/api/review-effectiveness/failures", dependencies=[admin])
+    def failures(since: str, until: str, repository_id: int | None = Query(None, gt=0),
+                 reason: str | None = None,
+                 page: int = Query(1, ge=1, le=1_000_000)) -> dict[str, Any]:
+        """按完成时间和原因读取失败任务，响应只含明细导航所需字段。"""
+
+        _validate_window(since, until)
+        if reason is not None and reason not in FAILURE_REASONS:
+            raise HTTPException(422, "评审失败原因无效")
+        with store.connection() as db:
+            db.execute("BEGIN")
+            return dashboard_failures(db, repository_id, since, until, reason, page)
+
+    @app.get("/api/review-effectiveness/publication-failures", dependencies=[admin])
+    def failed_comments(since: str, until: str, repository_id: int | None = Query(None, gt=0),
+                        page: int = Query(1, ge=1, le=1_000_000)) -> dict[str, Any]:
+        """读取发布率中关联失败的评论身份，沿用同一项目与来源窗口。"""
+
+        _validate_window(since, until)
+        with store.connection() as db:
+            db.execute("BEGIN")
+            return publication_failures(db, repository_id, since, until, page)
 
     @app.get("/api/review-effectiveness/findings", dependencies=[admin])
     def findings(repository_id: int | None = Query(None, gt=0), days: int = Query(30),
@@ -176,16 +225,7 @@ def register_effectiveness(app: FastAPI, store: Store, admin: Any) -> None:
         if (since is None) != (until is None):
             raise HTTPException(422, "起止时间必须同时提供")
         if since is not None and until is not None:
-            try:
-                start, end = (datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
-                              for value in (since, until))
-            except ValueError as error:
-                raise HTTPException(422, "统计窗口格式无效") from error
-            if (start.strftime("%Y-%m-%d %H:%M:%S") != since
-                    or end.strftime("%Y-%m-%d %H:%M:%S") != until):
-                raise HTTPException(422, "统计窗口格式无效")
-            if not timedelta(0) < end - start <= timedelta(days=90):
-                raise HTTPException(422, "统计窗口须大于零且不超过 90 天")
+            _validate_window(since, until)
         with store.connection() as db:
             db.execute("BEGIN")
             return quality_findings(db, repository_id, days, feedback, category,

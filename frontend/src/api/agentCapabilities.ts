@@ -42,13 +42,14 @@ export interface AgentCheck {
   result: {
     message?: string; job_id?: number; attempt?: number; scheme_id?: number; path_count?: number;
     mcp_authorized?: boolean | null;
-    rows?: { path: string; skills: string[]; files: string[]; mcp: string | null }[];
+    rows?: { path: string; skills: string[]; files: string[]; mcp: string | null; auto_context?: boolean }[];
     tools?: AgentMcpService["tools"];
   } | null;
 }
 export interface AgentCapabilityRun {
   scheme_id: number; name: string; trial: boolean; config_mode: "current" | "original";
   steps: AgentNode[]; skills: string[]; mcp: string | null;
+  auto_context?: boolean;
   model_profile_id: number | null; model_profile_version: number | null;
 }
 export interface AgentCapabilityEvent {

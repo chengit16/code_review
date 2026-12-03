@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -16,6 +17,7 @@ from ocr_manager.agent_mcp import _public_address
 from ocr_manager.agent_review_worker import execute
 from ocr_manager.api import create_app
 from ocr_manager.config import Settings
+from ocr_manager.review_prototype.input import ReviewInput, freeze_input, git
 from ocr_manager.secrets import SecretBox
 from ocr_manager.storage import Store
 from test_auth import ADMIN, create_user, enable_users, login
@@ -26,12 +28,13 @@ RUNS = "/api/jobs/1/agent-comparisons"
 
 
 @pytest.fixture
-def manager(settings: Settings) -> Iterator[tuple[TestClient, Store, int]]:
+def manager(settings: Settings, request: pytest.FixtureRequest
+            ) -> Iterator[tuple[TestClient, Store, int]]:
     """用真实 SQLite 和 Git，假模型仅替代服务响应。"""
 
     app = create_app(settings)
     store = Store(settings.data_dir / "app.db")
-    seed_task(store, settings.data_dir)
+    seed_task(store, settings.data_dir, create_input=getattr(request, "param", None))
     box = SecretBox(settings.master_key)
     baseline = store.add_model_profile(
         "项目模型", "openai", "baseline", "https://model.example.invalid/v1",
@@ -83,6 +86,115 @@ def _enqueue(client: TestClient, key: str, previous: int | None = None, **option
 def _run(store: Store, settings: Settings, ident: int) -> None:
     assert queue.claim(store) == {"id": ident, "repository_id": 1}
     execute(store, settings, ident)
+
+
+def _typescript_input(root: Path) -> ReviewInput:
+    root.mkdir()
+    git(root, "init", "-q")
+    (root / "tsconfig.json").write_text('''{
+      // 测试存在注释和尾逗号的路径配置
+      "compilerOptions": {"paths": {"@ui/*": ["ui/*"],},},
+    }''', encoding="utf-8")
+    (root / "ui").mkdir()
+    (root / "ui/tabs.ts").write_text(
+        "export type TabsRef = { choose: (value: number) => void };\n"
+        "const select = (value: number) => updateList(value);\n"
+        "export const choose = (value: number) => select(value);\n", encoding="utf-8",
+    )
+    view = root / "View.tsx"
+    original = (
+        "import type { TabsRef } from '@ui/tabs';\n"
+        "const tabs = useRef<TabsRef>(null);\n"
+        "const initialize = () => { return undefined; };\n"
+        + "\n" * 20
+        + "const onChange = (status: number) => updateList(status);\n"
+    )
+
+    def commit(message: str) -> str:
+        git(root, "add", "--all")
+        git(root, "-c", "user.name=Review Demo", "-c", "user.email=demo@example.invalid",
+            "commit", "-qm", message)
+        return git(root, "rev-parse", "HEAD").strip()
+
+    view.write_text(original, encoding="utf-8")
+    base = commit("before")
+    view.write_text(original.replace("return undefined", "tabs.current?.choose(2)"),
+                    encoding="utf-8")
+    head = commit("after")
+    view.write_text("const workingTreeOnly = 1;\n", encoding="utf-8")
+    return freeze_input(root, "1", base, head, rule_digest="", context_digest="")
+
+
+@pytest.mark.parametrize("manager", [_typescript_input], indirect=True)
+def test_default_auto_context_with_frozen_evidence(
+    manager: tuple[TestClient, Store, int], settings: Settings, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """基础方案默认发送固定版本上下文，历史快照可按原配置重跑。"""
+
+    client, store, _ = manager
+    seen: list[dict[str, Any]] = []
+    request_sizes: list[int] = []
+
+    def model(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        page = json.loads(body["messages"][1]["content"])
+        seen.append(page)
+        request_sizes.append(len(request.content))
+        excerpts = page.get("review_context", {}).get("auto_context", [])
+        findings = []
+        if excerpts:
+            changed_line = next(row["head_line"] for row in page["lines"]
+                                if row["head_line"] and row["base_line"] is None)
+            findings.append({"title": "测试发现", "trigger": "初始化", "impact": "列表变化",
+                             "side": "head", "line": changed_line,
+                             "capability_refs": [excerpts[-1]["ref"]]})
+        return _response({"model": body["model"], "choices": [{"finish_reason": "stop",
+            "message": {"content": json.dumps({"findings": findings})}}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50}})
+
+    monkeypatch.setattr("ocr_manager.agent_review_worker.httpx.HTTPTransport",
+                        lambda **_: httpx.MockTransport(model))
+    assert client.put(PROJECT, json={"version": 0, "enabled": True}).status_code == 200
+    preview_id = client.post(f"{CAP}/schemes/1/previews", json={"job_id": 1}).json()["id"]
+    pending = claim_check(store)
+    assert pending and pending["id"] == preview_id
+    execute_check(store, settings, pending)
+    preview = client.get(f"{CAP}/checks/{preview_id}").json()["result"]
+    assert preview["rows"][0]["auto_context"] is True
+    assert not seen
+
+    run_id = _enqueue(client, "default-context")
+    _run(store, settings, run_id)
+    detail = client.get(f"{RUNS}/{run_id}").json()
+    assert detail["status"] == "complete"
+    assert detail["agent"]["capabilities"]["steps"] == []
+    assert detail["agent"]["capabilities"]["auto_context"] is True
+    page, = seen
+    excerpts = page["review_context"]["auto_context"]
+    assert any("onChange" in item["excerpt"] and item["path"] == "View.tsx" for item in excerpts)
+    assert any("select(value)" in item["excerpt"] and item["path"] == "ui/tabs.ts"
+               for item in excerpts)
+    assert all(item["commit"] == detail["head_sha"] and "workingTreeOnly" not in item["excerpt"]
+               for item in excerpts)
+    assert detail["agent"]["findings"][0]["capability_refs"] == [excerpts[-1]["ref"]]
+    assert {item["step"] for item in detail["agent"]["capability_events"]} == {"auto_context"}
+
+    with store.connection() as db:
+        db.execute("""UPDATE agent_run_capabilities SET snapshot=json_remove(snapshot,
+            '$.auto_context') WHERE run_id=?""", (run_id,))
+    original = _enqueue(client, "original-no-context", run_id, config_mode="original")
+    _run(store, settings, original)
+    assert "review_context" not in seen[-1]
+    assert client.get(f"{RUNS}/{original}").json()["agent"]["capabilities"]["auto_context"] is False
+    request_limit = (request_sizes[0] + request_sizes[1]) // 2
+    monkeypatch.setattr("ocr_manager.agent_review_model.MAX_REQUEST_BYTES", request_limit)
+    limited = _enqueue(client, "context-budget", original)
+    _run(store, settings, limited)
+    limited_detail = client.get(f"{RUNS}/{limited}").json()
+    assert limited_detail["status"] == "complete" and len(seen) == 3
+    assert "review_context" not in seen[-1]
+    assert any(event["status"] == "budget_skipped"
+               for event in limited_detail["agent"]["capability_events"])
 
 
 def test_publish_preview_trial_and_frozen_model(

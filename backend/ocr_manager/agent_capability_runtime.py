@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 from cryptography.fernet import InvalidToken
 
+from ocr_manager.agent_auto_context import AutoContext, supports_auto_context
 from ocr_manager.agent_capabilities import (
     check_mcp,
     discovered_tools,
@@ -65,8 +66,10 @@ class CapabilityRuntime:
             self.skills = get_skills(db, scheme.document)
         self.document = scheme.document
         self.root = settings.data_dir / "repositories" / str(run["repository_id"])
+        self.auto_context = AutoContext(self.root, run["head_sha"]) if frozen.auto_context else None
         self.prepared: dict[str, object] | None = None
         self.refs: set[int] = set()
+        self.auto_refs: set[int] = set()
 
     def _event(self, step: str, path: str, source: str,
                status: str, evidence: dict[str, Any] | None = None) -> int:
@@ -191,11 +194,38 @@ class CapabilityRuntime:
         if lookup.failure == "stop":
             raise ModelPageFailure("capability_unavailable")
 
+    def _automatic(self, page: DiffPage) -> list[dict[str, object]]:
+        if self.auto_context is None or not supports_auto_context(page.path):
+            return []
+        deadline = min(self.deadline or float("inf"), time.monotonic() + 1.5)
+        automatic = []
+        for fragment in self.auto_context.collect(page, deadline):
+            source = f"{fragment.path} · 第 {fragment.line}–{fragment.end_line} 行"
+            evidence = fragment.evidence(self.run["head_sha"])
+            ident = self._event("auto_context", page.path, source, "complete", evidence)
+            automatic.append({"ref": ident, **evidence})
+            self.auto_refs.add(ident)
+        if not automatic:
+            self._event("auto_context", page.path, f"差异块 {page.hunk_id} / {page.start}",
+                        "unavailable")
+        return automatic
+
+    def record_auto_context_budget(self, page: DiffPage) -> None:
+        """记录已获取的自动片段因请求或调用预算未进入本页。"""
+
+        self._event("auto_context", page.path, f"差异块 {page.hunk_id} / {page.start}",
+                    "budget_skipped")
+
     def prepare(self, page: DiffPage) -> None:
-        """按方案声明的顺序运行已登记步骤，并保留页内引用集合。"""
+        """先装配内置上下文，再按方案顺序运行可选步骤，保留页内引用。"""
 
         self.refs = set()
+        self.auto_refs = set()
         self.prepared = {}
+        automatic = self._automatic(page)
+        if automatic:
+            self.prepared["auto_context"] = automatic
+            self.refs.update(self.auto_refs)
         for step in self.document.steps:
             check_cancellation()
             if step == "skills":

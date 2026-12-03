@@ -33,12 +33,10 @@ it("并排柱纵轴依据单类最大值而非总量，数据表仍展示同源�
   expect(screen.queryByText("历史修复", { exact: true })).not.toBeInTheDocument();
 });
 
-it("首页只保留反馈与同集合处理进度，入口保留 UTC 窗口和项目", async () => {
+it("反馈与已处理明细入口保留 UTC 窗口和项目", async () => {
   show(<QualityOverview data={data} days={7} repositoryId="1" />);
   expect(screen.queryByRole("radio", { name: "反馈价值" })).not.toBeInTheDocument();
-  expect(screen.getByText("50%（5/10）")).toBeVisible();
   expect(screen.getByRole("link", { name: "已处理 5 条" })).toHaveAttribute("href", expect.stringContaining("handling=handled"));
-  expect(screen.getByRole("link", { name: "待处理 5 条" })).toHaveAttribute("href", expect.stringContaining("handling=pending"));
   const helpful = screen.getByRole("link", { name: "查看有帮助 4 条发现" });
   expect(helpful.getAttribute("href")).toContain("/findings?");
   expect(helpful.getAttribute("href")).toContain("feedback=helpful");
@@ -86,7 +84,7 @@ it("零样本、小样本与来源缺失明确呈现，不制造准确率", () =
   expect(qualityRatio(0, 10)).toBe("0%（0/10）");
   expect(qualityRatio(1, 4, 5)).toBe("样本不足（1/4）");
   show(<QualityOverview data={{ ...data, quality: { ...quality, summary: { total: 10, helpful: 0, false_positive: 0, ignored: 2, unmarked: 8 }, unavailable_sources: 2 } }} days={7} repositoryId="" />);
-  expect(screen.getByText("20%（2/10）")).toBeVisible();
+  expect(screen.getByRole("link", { name: "已处理 2 条" })).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("2 个来源记录待核实");
 });
 

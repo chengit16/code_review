@@ -47,3 +47,17 @@ export function qualitySampleHref(params: URLSearchParams, quality: ReviewQualit
   if (filters.severity) next.set("severity", filters.severity);
   return `/findings?${next}`;
 }
+
+/** 打开当前页待反馈样本，冻结与来源计数相同的 UTC 窗口。 */
+export function pendingQualitySampleHref(params: URLSearchParams, quality: ReviewQuality,
+  filters: { repositoryId?: number; category?: string } = {}) {
+  const next = new URLSearchParams(params);
+  for (const key of [...next.keys()]) if (key.startsWith("sample_")) next.delete(key);
+  next.set("sample_open", "1");
+  next.set("sample_feedback", "unmarked");
+  next.set("sample_since", quality.since);
+  next.set("sample_until", quality.until);
+  if (filters.repositoryId !== undefined) next.set("sample_repository", String(filters.repositoryId));
+  if (filters.category) next.set("sample_category", filters.category);
+  return `?${next}`;
+}
