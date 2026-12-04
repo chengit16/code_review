@@ -1,7 +1,7 @@
 /** @description 管理台路由、会话与主导航；凭据只保留在内存中。 */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, ClipboardList, GitPullRequest, LayoutDashboard, LogOut, Menu, RefreshCw, Settings2, ShieldCheck, TriangleAlert, Wrench, X } from "lucide-react";
+import { Activity, GitPullRequest, LayoutDashboard, LogOut, Menu, RefreshCw, Settings2, ShieldCheck, TriangleAlert, Wrench, X } from "lucide-react";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createBrowserRouter, Navigate, NavLink, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 
@@ -18,9 +18,6 @@ const ConfigHistoryPage = lazy(() => import("../pages/ConfigHistoryPage").then((
 const EventCenterPage = lazy(() => import("../pages/EventCenterPage").then((module) => ({ default: module.EventCenterPage })));
 const JobDetailPage = lazy(() => import("../pages/JobDetailPage").then((module) => ({ default: module.JobDetailPage })));
 const JobsPage = lazy(() => import("../pages/JobsPage").then((module) => ({ default: module.JobsPage })));
-const ImprovementsPage = lazy(() => import("../pages/ImprovementsPage").then((module) => ({ default: module.ImprovementsPage })));
-const ImprovementDetailPage = lazy(() => import("../pages/ImprovementDetailPage").then((module) => ({ default: module.ImprovementDetailPage })));
-const ImprovementThemeDetailPage = lazy(() => import("../pages/ImprovementThemeDetailPage").then((module) => ({ default: module.ImprovementThemeDetailPage })));
 const OperationsPage = lazy(() => import("../pages/OperationsPage").then((module) => ({ default: module.OperationsPage })));
 const OnboardingPage = lazy(() => import("../pages/OnboardingPage").then((module) => ({ default: module.OnboardingPage })));
 const PremergePage = lazy(() => import("../pages/PremergePage").then((module) => ({ default: module.PremergePage })));
@@ -44,7 +41,6 @@ const navigation = [
   ] },
   { heading: "运维与审计", links: [
     { to: "/operations", label: "运行监控", icon: Wrench },
-    { to: "/improvements", label: "平台改进记录", icon: ClipboardList },
   ] },
   { heading: "接入配置", links: [
     { to: "/repositories", label: "项目配置", icon: GitPullRequest },
@@ -135,9 +131,7 @@ function Workspace({ token, role, username, onLogout }: {
             <Route path="/premerge" element={<PremergePage token={token} />} />
             <Route path="/jobs/:id" element={<JobDetailPage token={token} canEdit={role === "admin"} />} />
             <Route path="/operations" element={role === "admin" ? <OperationsPage token={token} /> : <Navigate to="/" replace />} />
-            <Route path="/improvements" element={role === "admin" ? <ImprovementsPage token={token} /> : <Navigate to="/" replace />} />
-            <Route path="/improvements/:id" element={role === "admin" ? <ImprovementDetailPage key={location.pathname} token={token} /> : <Navigate to="/" replace />} />
-            <Route path="/improvements/themes/:id" element={role === "admin" ? <ImprovementThemeDetailPage key={location.pathname} token={token} /> : <Navigate to="/" replace />} />
+            <Route path="/improvements/*" element={<Navigate to={role === "admin" ? "/operations" : "/"} replace />} />
             <Route path="/settings" element={role === "admin" ? <SystemSettingsPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/review-rules" element={role === "admin" ? <Navigate to="/settings?tab=rules" replace /> : <Navigate to="/" replace />} />
             <Route path="/config-history" element={role === "admin" ? <ConfigHistoryPage token={token} /> : <Navigate to="/" replace />} />

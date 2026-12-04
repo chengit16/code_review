@@ -41,7 +41,7 @@ export function OperationsPage({ token }: { /** 内存管理会话，服务端�
     <PageHeader title="运行监控" actions={
       <Button icon={<RefreshCw size={16} />} loading={fetching} onClick={() => void client.refetchQueries({ type: "active", predicate: (query) => currentQueries(query.queryKey) })}>刷新当前视图</Button>
     } />
-    <div className="row-actions"><RouteButton to="/config-history">配置历史</RouteButton><RouteButton to="/improvements">平台改进记录</RouteButton></div>
+    <div className="row-actions"><RouteButton to="/config-history">配置历史</RouteButton></div>
     <Tabs size="small" tabBarGutter={12} activeKey={active} destroyOnHidden={false} onChange={(key) => { const next = new URLSearchParams(params); next.set("tab", key); setParams(next); }} items={[
       { key: "runtime", label: "运行与并发", children: <>{state}<OperationsRuntime data={metrics.data} token={token} active={active === "runtime"} /></> },
       { key: "performance", label: "性能分析", children: <>{state}{metrics.data && <Suspense fallback={<QueryState loading error={null} />}><ReviewPerformance groups={metrics.data.performance_7d} /></Suspense>}</> },

@@ -16,7 +16,7 @@ for (const width of [1440, 768, 390, 320]) {
       { id: 82, name: "移动端评审通知", repository_count: 0, has_signing_secret: false },
     ] }));
     const views = [
-      ["/jobs", ".jobs-filter-form"], ["/improvements", ".list-toolbar"], ["/improvements?view=themes", ".list-toolbar"],
+      ["/jobs", ".jobs-filter-form"],
       ["/repositories", ".list-toolbar"], ["/config-history", ".list-toolbar"], ["/events", "form.list-toolbar"],
       ["/issues", ".issue-filter-grid"], ["/findings", ".finding-list-filters"], ["/users", ".list-toolbar"],
     ];
@@ -39,7 +39,7 @@ for (const width of [1440, 768, 390, 320]) {
           expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
         }
       }
-      if ([1440, 320].includes(width) && ["/jobs", "/improvements", "/events"].includes(path)) await page.screenshot({ path: testInfo.outputPath(`${path.slice(1)}-${width}.png`), fullPage: true, animations: "disabled" });
+      if ([1440, 320].includes(width) && ["/jobs", "/events"].includes(path)) await page.screenshot({ path: testInfo.outputPath(`${path.slice(1)}-${width}.png`), fullPage: true, animations: "disabled" });
     }
     await page.goto("/settings?tab=model");
     const models = page.getByRole("region", { name: "模型配置列表", exact: true });

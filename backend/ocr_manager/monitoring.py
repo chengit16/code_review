@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from ocr_manager.artifact_lock import artifact_lock
+from ocr_manager.postgres_backup import BACKUP_ALERT, BACKUP_FAILURE_ALERT, BACKUP_MAX_AGE
+from ocr_manager.postgres_backup import backup_health as postgres_backup_health
 from ocr_manager.review_conclusions import candidate_counts
 from ocr_manager.review_effective import status_sql
 from ocr_manager.review_metrics import performance_metrics
@@ -16,8 +19,38 @@ from ocr_manager.scheduler_state import scheduler_snapshot
 from ocr_manager.storage import Store
 
 
+def _backup_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[str, Any]:
+    if identity := store.backup_identity():
+        return dict(postgres_backup_health(backup_dir, data_dir, identity))
+    snapshots = sorted(backup_dir.glob("app-*.db"), key=lambda path: path.stat().st_mtime,
+                       reverse=True) if backup_dir.is_dir() else []
+    latest = snapshots[0] if snapshots else None
+    health: dict[str, Any] = {"last_at": None, "healthy": False, "age_seconds": None}
+    if latest:
+        try:
+            timestamp = datetime.fromtimestamp(latest.stat().st_mtime, UTC)
+            health["last_at"] = timestamp.isoformat()
+            health["age_seconds"] = int((datetime.now(UTC) - timestamp).total_seconds())
+            with closing(sqlite3.connect(f"file:{latest}?mode=ro", uri=True)) as db:
+                health["healthy"] = (db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+                                     and latest.with_suffix(".private.json").is_file())
+        except (OSError, sqlite3.Error):
+            pass
+    return health
+
+
+def backup_conditions(backup: dict[str, Any]) -> dict[str, bool]:
+    """监控页面和飞书共享备份时效及最近任务的告警规则。"""
+
+    age = backup["age_seconds"]
+    conditions = {BACKUP_ALERT: not backup["healthy"] or age is None or age > BACKUP_MAX_AGE}
+    if "latest_attempt_failed" in backup:
+        conditions[BACKUP_FAILURE_ALERT] = backup["latest_attempt_failed"]
+    return conditions
+
+
 def operations_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[str, Any]:
-    """由 SQLite 事实计算指标，备份只检查最近副本的完整性。"""
+    """由活动库计算指标，备份只检查当前数据库的最近归档。"""
 
     with store.connection() as db:
         db.execute("BEGIN")
@@ -37,7 +70,8 @@ def operations_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[
             AND created_at>=datetime('now','-7 days')"""
         ).fetchone()
         retries = db.execute(
-            "SELECT COALESCE(SUM(MAX(attempts-1,0)),0) FROM review_jobs"
+            """SELECT COALESCE(SUM(CASE WHEN attempts>1 THEN attempts-1 ELSE 0 END),0)
+            FROM review_jobs"""
         ).fetchone()[0]
         delivery = [dict(row) for row in db.execute(
             "SELECT status, COUNT(*) AS count FROM notification_deliveries GROUP BY status"
@@ -55,19 +89,7 @@ def operations_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[
         conclusions = candidate_counts(db)
         orphan_count = db.execute("SELECT COUNT(*) FROM orphan_artifacts").fetchone()[0]
     disk = shutil.disk_usage(data_dir)
-    snapshots = sorted(backup_dir.glob("app-*.db"), key=lambda path: path.stat().st_mtime,
-                       reverse=True) if backup_dir.is_dir() else []
-    latest = snapshots[0] if snapshots else None
-    backup_ok = False
-    if latest:
-        try:
-            with sqlite3.connect(f"file:{latest}?mode=ro", uri=True) as db:
-                backup_ok = db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-            backup_ok = backup_ok and latest.with_suffix(".private.json").is_file()
-        except (OSError, sqlite3.Error):
-            backup_ok = False
-    age = int((datetime.now(UTC) - datetime.fromtimestamp(latest.stat().st_mtime, UTC))
-              .total_seconds()) if latest else None
+    backup = _backup_snapshot(store, data_dir, backup_dir)
     queue_map = {row["status"]: row["count"] for row in queue}
     delivery_map = {row["status"]: row["count"] for row in delivery}
     alerts = []
@@ -77,8 +99,7 @@ def operations_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[
         alerts.append("存在飞书投递失败")
     if recovery_deliveries.get("failed", 0):
         alerts.append("存在补审补充通知失败，仅需重试通知")
-    if not backup_ok or age is None or age > 48 * 3600:
-        alerts.append("最近备份缺失、损坏或超过 48 小时")
+    alerts.extend(message for message, active in backup_conditions(backup).items() if active)
     if disk.free < 2 * 1024**3:
         alerts.append("可用磁盘空间少于 2 GB")
     if oldest:
@@ -98,16 +119,14 @@ def operations_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[
             "performance_7d": performance,
             "average_review_seconds": round(durations["average_seconds"] or 0),
             "review_count_7d": durations["count"], "oldest_pending_at": oldest,
-            "disk_free_bytes": disk.free, "orphan_artifacts": orphan_count, "backup": {
-                "last_at": datetime.fromtimestamp(latest.stat().st_mtime, UTC).isoformat()
-                if latest else None, "healthy": backup_ok, "age_seconds": age,
-            }, "alerts": alerts}
+            "disk_free_bytes": disk.free, "orphan_artifacts": orphan_count,
+            "backup": backup, "alerts": alerts}
 
 
 def eligible_artifacts(
     store: Store, data_dir: Path, days: int, job_id: int | None = None,
 ) -> list[tuple[int, Path, int]]:
-    """只匹配终态任务 ID 对应的非符号链接目录；保留所有 SQLite 结论。"""
+    """只匹配终态任务 ID 对应的非符号链接目录；保存的结论继续保留。"""
 
     cutoff = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
     with store.connection() as db:

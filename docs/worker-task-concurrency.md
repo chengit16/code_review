@@ -54,7 +54,7 @@ npm --prefix frontend test
 (cd frontend && OCR_BROWSER_FRONTEND_DIST=/tmp/ocr-concurrency-dist npx playwright test)
 ```
 
-本机如使用已安装 Chrome，可为最后命令显式设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`；不要求覆盖运行实例的 `frontend/dist`。默认浏览器套件跳过独立补审及聊天夹具，这些专项需要分别设置 `OCR_BROWSER_REVIEW_RECOVERY=1`、`OCR_BROWSER_CHAT_CAPTURE=1`，不能把跳过称为通过。
+本机如使用已安装 Chrome，可为最后命令显式设置 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`；不要求覆盖运行实例的 `frontend/dist`。独立补审夹具通过 `OCR_BROWSER_REVIEW_RECOVERY=1` 运行。
 
 关键场景包括 1/2/10 重叠执行及同仓库等待、在线 1→2→1 排空、跨类型原子领取、补审批准预算不变、模型诊断总配额、版本冲突及权限、48→49 事务回滚与证据保留、多个中断任务恢复、多个 Git/OCR 进程组停止、单任务取消不污染另一任务、桌面与 320px 页面持久化及草稿冲突。
 

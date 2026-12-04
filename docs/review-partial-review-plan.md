@@ -172,7 +172,7 @@ PY
 文档检查命令：
 
 ```sh
-git diff --check -- docs/review-partial-review-plan.md docs/problem-improvement-log.md
+git diff --check -- docs/review-partial-review-plan.md
 ```
 
 尚未执行阶段 A～D 的业务测试、合成恢复探针、真实模型对照、前端构建/浏览器验收或部署。上文测试均为计划要求，不是已通过结论。

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -36,11 +36,18 @@ class Settings:
     ocr_effort: str = "low"
     review_language: str = "zh-CN"
     ocr_newline_filter_enabled: bool = False
-    improvement_log_path: str = ""
     review_recovery_max_batches: int = 3
     review_recovery_max_total_tokens: int = 100_000
     agent_review: AgentReviewConfig | None = None
     agent_review_error: str | None = None
+    postgres_dsn: str = field(default="", repr=False)
+    backup_dir: Path | None = None
+
+    @property
+    def backup_path(self) -> Path:
+        """每日备份和运行监控共用同一归档目录。"""
+
+        return self.backup_dir or self.data_dir.parent / "backups"
 
     @property
     def webhook_base_url(self) -> str:
@@ -72,23 +79,25 @@ def validate_service_url(value: str, name: str, allow_insecure_http: bool = Fals
     return value.rstrip("/")
 
 
+def read_private_config(path: Path) -> dict[str, str]:
+    """读取仅运行用户可访问的字符串配置，不将密钥放入 launchd 清单。"""
+
+    metadata = path.stat()
+    if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) & 0o077:
+        raise RuntimeError("配置文件必须由当前用户持有且权限不超过 0600")
+    content = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(content, dict) or any(
+        not isinstance(key, str) or not isinstance(value, str) for key, value in content.items()
+    ):
+        raise RuntimeError("配置文件必须是字符串键值对象")
+    return content
+
+
 def load_settings() -> Settings:
     """读取服务进程配置；开发模式只放宽管理台鉴权，不改变密钥边界。"""
 
     config_file = os.environ.get("OCR_APP_CONFIG_FILE")
-    file_values: dict[str, str] = {}
-    if config_file:
-        path = Path(config_file)
-        metadata = path.stat()
-        # launchd plist 不存放密钥，配置文件须仅当前运行用户可读。
-        if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) & 0o077:
-            raise RuntimeError("配置文件必须由当前用户持有且权限不超过 0600")
-        content = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(content, dict) or any(
-            not isinstance(key, str) or not isinstance(value, str) for key, value in content.items()
-        ):
-            raise RuntimeError("配置文件必须是字符串键值对象")
-        file_values = content
+    file_values = read_private_config(Path(config_file)) if config_file else {}
 
     def setting(name: str, default: str = "") -> str:
         """环境变量可临时覆盖私有配置文件中的同名设置。"""
@@ -149,6 +158,7 @@ def load_settings() -> Settings:
         agent_review = load_agent_config(setting)
     except ValueError as error:
         agent_review_error = str(error)
+    backup_dir = setting("OCR_APP_BACKUP_DIR").strip()
     return Settings(
         data_dir=Path(setting("OCR_APP_DATA_DIR", ".local-data")).resolve(),
         admin_token=admin_token,
@@ -168,9 +178,10 @@ def load_settings() -> Settings:
         ocr_concurrency=ocr_concurrency,
         ocr_effort=ocr_effort,
         review_language=review_language,
-        improvement_log_path=setting("OCR_APP_IMPROVEMENT_LOG_PATH"),
         review_recovery_max_batches=recovery_batches,
         review_recovery_max_total_tokens=recovery_tokens,
         agent_review=agent_review,
         agent_review_error=agent_review_error,
+        postgres_dsn=setting("OCR_APP_POSTGRES_DSN").strip(),
+        backup_dir=Path(backup_dir).resolve() if backup_dir else None,
     )

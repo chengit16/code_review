@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -203,6 +204,9 @@ def execute_recovery(store: Store, settings: Settings, task: dict[str, Any]) -> 
         except RecoveryConflict as error:
             # 错误正文均为本领域固定码，不含 Git stderr、模型响应或原始工件。
             finish(store, task, child, error_code=str(error))
+        except sqlite3.Error:
+            # 模型可能已产生外部费用，数据库结果由独占恢复确认。
+            raise
         except Exception as error:
             # 复用允许字段分类，保留范围/超时等可解释事实，不保存异常正文或自动重跑。
             failure = classify_review_error(error)

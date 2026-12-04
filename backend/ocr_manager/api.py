@@ -8,6 +8,8 @@ import logging
 import re
 import sqlite3
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from secrets import token_urlsafe
 from typing import Any, Literal
@@ -20,18 +22,17 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
+from starlette.routing import Match, Mount
 from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from ocr_manager.agent_capability_api import register_agent_capability_api
 from ocr_manager.agent_comparison_api import register_agent_comparison_api
 from ocr_manager.alerts_api import register_alerts
 from ocr_manager.auth import register_auth, session_identity, users_mode
-from ocr_manager.chat_capture_api import register_chat_capture
 from ocr_manager.config import Settings, load_settings
 from ocr_manager.event_search import register_event_search
 from ocr_manager.gitlab import project_web_url
-from ocr_manager.improvement_themes_api import register_improvement_themes
-from ocr_manager.improvements_api import register_improvements
 from ocr_manager.model_catalog import fetch_model_catalog
 from ocr_manager.model_pricing import estimate_cost
 from ocr_manager.operations_api import register_operations
@@ -270,6 +271,21 @@ class FrontendFiles(StaticFiles):
         return response
 
 
+class FrontendMount(Mount):
+    """挂载前端深链路，由 API 路由处理未知资源和不支持的方法。"""
+
+    def __init__(self, directory: str | Path) -> None:
+        super().__init__("/", app=FrontendFiles(directory=directory, html=True), name="frontend")
+
+    def matches(self, scope: Scope) -> tuple[Match, Scope]:
+        # 跳过 API 路径，保留已有 API 的 405 和已下线 API 的 404。
+        if scope["type"] in {"http", "websocket"}:
+            path = scope["path"].removeprefix(f'{scope.get("root_path", "")}/').removeprefix("/")
+            if path == "api" or path.startswith("api/"):
+                return Match.NONE, {}
+        return super().matches(scope)
+
+
 def validate_remote(gitlab_url: str, remote_url: str) -> bool:
     """只接受同源且无内嵌口令的 Git 地址；新配置优先使用 HTTPS。"""
 
@@ -399,10 +415,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """组装 API、数据库和密钥边界；测试可传入隔离配置。"""
 
     config = settings or load_settings()
-    store = Store(config.data_dir / "app.db")
-    store.migrate()
     secrets = SecretBox(config.master_key)
-    app = FastAPI(title="Open Code Review 管理平台")
+    store = Store.from_settings(config)
+    try:
+        store.migrate()
+    except BaseException:
+        store.close()
+        raise
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            store.close()
+
+    app = FastAPI(title="Open Code Review 管理平台", lifespan=lifespan)
 
     @app.middleware("http")
     async def assign_request_id(request: Request, call_next: Any) -> Response:
@@ -434,8 +461,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "jobs": "review_job",
                     "review-recoveries": "review_recovery",
                     "recovery-deliveries": "recovery_delivery",
-                    "improvements": "project_improvement",
-                    "improvement-themes": "improvement_theme",
                 }.get(resource, "management")
                 params = request.path_params
                 object_id = next(
@@ -448,8 +473,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             "job_id",
                             "profile_id",
                             "object_id",
-                            "record_id",
-                            "theme_id",
                             "recovery_id",
                             "delivery_id",
                             "discovery_id",
@@ -526,13 +549,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     from ocr_manager.repository_queries import register_queries
 
     register_queries(app, store, config, admin)
-    register_improvements(app, store, admin, config)
-    register_improvement_themes(app, store, admin)
-    register_chat_capture(app, store, admin)
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
-        """检查 API、SQLite、鉴权模式与独立 Worker；API 存活不代表队列正在消费。"""
+        """检查 API、数据库、鉴权模式与独立 Worker。"""
 
         with store.connection() as db:
             db.execute("SELECT 1")
@@ -1655,5 +1675,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     frontend_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
     if frontend_dist.is_dir():
         # API 路由先注册，根挂载只处理管理页与静态资源。
-        app.mount("/", FrontendFiles(directory=frontend_dist, html=True), name="frontend")
+        app.router.routes.append(FrontendMount(frontend_dist))
     return app

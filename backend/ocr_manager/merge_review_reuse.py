@@ -64,9 +64,11 @@ def merged_range(
         raise ValueError("合并差异与预审版本不一致，请核实冲突处理或 rebase 后范围")
     with store.connection() as db:
         db.execute(
-            """INSERT OR REPLACE INTO merged_review_ranges
+            """INSERT INTO merged_review_ranges
             (repository_id,mr_iid,head_sha,before_sha,after_sha,job_id,target_branch)
-                VALUES(?,?,?,?,?,?,?)""",
+                VALUES(?,?,?,?,?,?,?)
+            ON CONFLICT(repository_id,mr_iid,head_sha,before_sha,after_sha,target_branch)
+            DO UPDATE SET job_id=excluded.job_id,created_at=excluded.created_at""",
             (
                 repository["id"],
                 mr["iid"],
@@ -144,10 +146,10 @@ def push_ranges(
     # 合并和 Push 可乱序：先复核尚无持久化范围的已知版本，不依赖异步提交索引。
     with store.connection() as db:
         candidates = db.execute(
-            "SELECT DISTINCT j.mr_iid FROM review_jobs j WHERE j.repository_id=? "
+            "SELECT j.mr_iid FROM review_jobs j WHERE j.repository_id=? "
             "AND j.source='premerge' AND j.target_branch=? AND j.superseded=0 AND NOT EXISTS "
             "(SELECT 1 FROM merged_review_ranges m WHERE m.job_id=j.id) "
-            "ORDER BY j.id DESC LIMIT 101",
+            "GROUP BY j.mr_iid ORDER BY MAX(j.id) DESC LIMIT 101",
             (repository["id"], repository["target_branch"]),
         ).fetchall()
     if len(candidates) > 100:

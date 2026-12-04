@@ -7,12 +7,8 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from ocr_manager.chat_capture_store import inbox, ingest_messages
 from ocr_manager.config import Settings
 from ocr_manager.premerge_summary import premerge_summary
-from test_chat_capture import _fixture, _message
-from test_improvement_themes import _theme
-from test_improvements import _payload
 from test_task_operations import populate
 
 ADMIN = {"X-Admin-Token": "test-admin-token"}
@@ -66,26 +62,6 @@ def test_premerge_latest_facets_and_safe_summary(client: TestClient, settings: S
     assert history["total"] == 2 and history["status_counts"]["all"] == 3
 
 
-@pytest.mark.parametrize("endpoint,payload,statuses", [
-    ("improvements", _payload, ("open", "investigating")),
-    ("improvement-themes", _theme, ("planned", "active")),
-])
-def test_platform_facets_ignore_own_status(client: TestClient, endpoint: str,
-                                         payload: Any, statuses: tuple[str, str]) -> None:
-    """两类台账只统计当前分类与归档范围，不把当前页长度当总数。"""
-
-    for status in statuses:
-        response = client.post(f"/api/{endpoint}", headers=ADMIN,
-                               json=payload(status=status, category="stability"))
-        assert response.status_code == 201, response.text
-    result = client.get(f"/api/{endpoint}?status={statuses[0]}&page_size=1&category=stability",
-                        headers=ADMIN).json()
-    assert result["total"] == 1
-    assert result["status_counts"] == {"all": 2, statuses[0]: 1, statuses[1]: 1}
-    assert client.get(f"/api/{endpoint}?category=integration", headers=ADMIN).json()[
-        "status_counts"]["all"] == 0
-
-
 def test_history_beyond_recent_hundred_and_redaction(client: TestClient,
                                                     settings: Settings) -> None:
     """全历史可到第一版；旧接口保留最近百条，筛选、时间、认证不能绕过。"""
@@ -121,18 +97,6 @@ def test_audit_search_is_literal_and_authorized(client: TestClient, settings: Se
     assert result["total"] == 3 and len(result["items"]) == 1
     assert client.get("/api/audit-logs?q=%25", headers=ADMIN).json()["total"] == 0
     assert client.get("/api/audit-logs?q=合成人员").status_code == 401
-
-
-def test_chat_classification_does_not_shrink_pending_or_expand_binding(settings: Settings) -> None:
-    """分类仅缩小列表；全范围待核实计数和绑定授权保持原事实。"""
-
-    store, binding = _fixture(settings)
-    ingest_messages(store, binding, 1, [_message("请比较方案", "pending"),
-        _message("确认报错", "issue"), _message("合成完成", "assistant", role="assistant")])
-    result = inbox(store, classification="issue")
-    assert result.total == 1 and result.items[0].classification == "issue"
-    assert result.pending == inbox(store).pending == 1
-    assert [item.id for item in result.bindings] == [binding]
 
 
 @pytest.mark.parametrize("change,expected", [

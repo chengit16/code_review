@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ocr_manager.agent_capability_migration import AGENT_CAPABILITY_MIGRATION
 from ocr_manager.agent_comparison_migration import AGENT_COMPARISON_MIGRATION
@@ -27,6 +27,7 @@ from ocr_manager.feedback_value_migration import MIGRATION as FEEDBACK_VALUE_MIG
 from ocr_manager.improvement_archive_migration import IMPROVEMENT_ARCHIVE_MIGRATION
 from ocr_manager.improvement_maintenance_migration import IMPROVEMENT_MAINTENANCE_MIGRATION
 from ocr_manager.improvement_migration import IMPROVEMENT_MIGRATION
+from ocr_manager.improvement_retirement_migration import IMPROVEMENT_RETIREMENT_MIGRATION
 from ocr_manager.improvement_theme_migration import IMPROVEMENT_THEME_MIGRATION
 from ocr_manager.issue_disposition_migration import MIGRATION as ISSUE_DISPOSITION_MIGRATION
 from ocr_manager.maintenance_migration import MAINTENANCE_MIGRATION
@@ -57,7 +58,10 @@ from ocr_manager.task_control_migration import CONTROL_MIGRATION
 from ocr_manager.task_issue_summary import attach_task_facts
 from ocr_manager.unified_review_migration import MIGRATION as UNIFIED_REVIEW_MIGRATION
 
-SCHEMA_VERSION = 58
+if TYPE_CHECKING:
+    from ocr_manager.config import Settings
+
+SCHEMA_VERSION = 59
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS repositories (
   id INTEGER PRIMARY KEY,
@@ -306,6 +310,37 @@ class Store:
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
 
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Store:
+        """API、Worker 和 monitor 使用同一个配置入口选择存储。"""
+
+        path = settings.data_dir / "app.db"
+        if settings.postgres_dsn:
+            from ocr_manager.postgres_store import PostgresStore
+
+            return PostgresStore(path, settings.postgres_dsn)
+        return cls(path)
+
+    @property
+    def backend(self) -> str:
+        """返回运维所需的数据库类型。"""
+
+        return "sqlite"
+
+    def backup_identity(self) -> str | None:
+        """SQLite 以实例目录识别备份，不需要 PostgreSQL 数据库指纹。"""
+
+        return None
+
+    def close(self) -> None:
+        """SQLite 连接随用例关闭，进程结束时无需回收额外资源。"""
+
+    @contextmanager
+    def worker_owner(self) -> Iterator[None]:
+        """SQLite 协调器沿用外层数据目录的独占栅栏。"""
+
+        yield
+
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
         """为每次操作建立独立连接，并保证异常时回滚与关闭。"""
@@ -386,6 +421,7 @@ class Store:
                 (56, AGENT_COMPARISON_MIGRATION),
                 (57, AGENT_PILOT_MIGRATION),
                 (58, AGENT_CAPABILITY_MIGRATION),
+                (59, IMPROVEMENT_RETIREMENT_MIGRATION),
             )
             for target_version, script in migrations:
                 if version >= target_version:
@@ -1029,7 +1065,7 @@ class Store:
                 FROM repositories r LEFT JOIN project_policies p ON p.repository_id=r.id
                 LEFT JOIN review_jobs j ON j.repository_id=r.id
                 LEFT JOIN ({CURRENT_FEEDBACK}) f ON f.job_id=j.id
-                GROUP BY r.id ORDER BY r.name, r.id"""
+                GROUP BY r.id,p.minimum_severity ORDER BY r.name, r.id"""
                 )
             ]
 
@@ -1552,6 +1588,7 @@ class Store:
         # 1. 原始 OCR JSON 留在受控工件；事务前只投影页面与通知必需的字段。
         projection = project_review_result(result) if result is not None else None
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             job = db.execute(
                 "SELECT id, repository_id, mr_iid, commit_sha, attempts, retry_start_attempts, "
                 "failure_stage, cancel_requested, config_snapshot, changed_files, started_at "
@@ -2041,6 +2078,7 @@ class Store:
         """独占 Worker 重启后记录中断尝试，并按原有限重试上限恢复。"""
 
         with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""UPDATE agent_capability_checks SET status='failed',
                 result_json='{"message":"Worker 中断，请重新检查"}',
                 finished_at=CURRENT_TIMESTAMP WHERE status='running'""")

@@ -267,7 +267,7 @@ def reserve_call(
             ) SELECT COUNT(*) FILTER(WHERE id=?) AS calls,
               COALESCE(SUM(tokens) FILTER(WHERE id=?),0) AS run_tokens,
               COALESCE(SUM(tokens),0) AS source_tokens,
-              MAX(status='unknown') FILTER(WHERE id=?) AS unknown
+              MAX(CASE WHEN status='unknown' THEN 1 ELSE 0 END) FILTER(WHERE id=?) AS unknown
               FROM charges""", (source["source_attempt_id"], run_id, run_id, run_id)).fetchone()
         if (
             usage["unknown"]
@@ -278,11 +278,11 @@ def reserve_call(
         ):
             return None
         identifier = uuid4().hex
-        db.execute("""INSERT INTO agent_review_calls
+        cursor = db.execute("""INSERT INTO agent_review_calls
             (id,agent_review_id,hunk_id,page_offset,reserved_tokens) VALUES(?,?,?,?,?)
             ON CONFLICT(agent_review_id,hunk_id,page_offset) DO NOTHING""",
             (identifier, run_id, hunk_id, offset, tokens))
-        return identifier if db.execute("SELECT changes()").fetchone()[0] == 1 else None
+        return identifier if cursor.rowcount == 1 else None
 
 
 def record_usage(
@@ -320,9 +320,12 @@ def report(store: Store, run_id: int) -> dict[str, object]:
         ocr = db.execute(
             "SELECT result_json FROM review_attempts WHERE id=?", (row["source_attempt_id"],),
         ).fetchone()
-        calls = db.execute("""SELECT id,hunk_id,page_offset,status,reserved_tokens,prompt_tokens,
+        calls = db.execute(
+            """SELECT id,hunk_id,page_offset,status,reserved_tokens,prompt_tokens,
             completion_tokens,provider_model,started_at,finished_at FROM agent_review_calls
-            WHERE agent_review_id=? ORDER BY rowid""", (run_id,)).fetchall()
+            WHERE agent_review_id=? ORDER BY started_at,hunk_id,page_offset,id""",
+            (run_id,),
+        ).fetchall()
     return {
         "comparison": {key: row[key] for key in (
             "id", "job_id", "previous_id", "base_sha", "head_sha", "input_key",

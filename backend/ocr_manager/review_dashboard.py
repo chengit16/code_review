@@ -44,9 +44,9 @@ def _coverage_sql() -> str:
     path = "$.manifest.coverage."
     present = " AND ".join(f"json_type({document},'{path}{name}')='array'" for name in GROUPS)
     counts = ",".join(f"'{name}',json_array_length({document},'{path}{name}')" for name in GROUPS)
-    return f"""CASE WHEN e.job_id IS NOT NULL THEN json_extract(
-      e.document_json,'$.version.coverage')
-      WHEN {present} THEN json_object({counts}) END"""
+    return f"""CASE WHEN e.job_id IS NOT NULL THEN CAST(json_extract(
+      e.document_json,'$.version.coverage') AS TEXT)
+      WHEN {present} THEN CAST(json_object({counts}) AS TEXT) END"""
 
 
 def _coverage(rows: list[dict[str, Any]]) -> dict[str, int]:

@@ -7,18 +7,18 @@ def remove_improvement_schema(db: sqlite3.Connection) -> None:
     """临时库模拟旧版时先移除第 39 版表，避免后续迁移撞上新版残留。"""
 
     remove_improvement_theme_schema(db)
-    db.execute("DROP TABLE project_improvement_revisions")
-    db.execute("DROP TABLE project_improvements")
+    db.execute("DROP TABLE IF EXISTS project_improvement_revisions")
+    db.execute("DROP TABLE IF EXISTS project_improvements")
 
 
 def remove_improvement_theme_schema(db: sqlite3.Connection) -> None:
     """临时库回放第 40 版前移除主题表及其依赖关系。"""
 
     remove_improvement_archive_schema(db)
-    db.execute("DROP TABLE improvement_theme_revisions")
-    db.execute("DROP TABLE improvement_theme_links")
-    db.execute("DROP TABLE improvement_theme_phases")
-    db.execute("DROP TABLE improvement_themes")
+    db.execute("DROP TABLE IF EXISTS improvement_theme_revisions")
+    db.execute("DROP TABLE IF EXISTS improvement_theme_links")
+    db.execute("DROP TABLE IF EXISTS improvement_theme_phases")
+    db.execute("DROP TABLE IF EXISTS improvement_themes")
 
 
 def remove_observability_schema(db: sqlite3.Connection) -> None:

@@ -6,7 +6,6 @@ import json
 import os
 from contextlib import nullcontext
 from dataclasses import replace
-from pathlib import Path
 from threading import Event, Thread
 from unittest.mock import patch
 
@@ -14,7 +13,7 @@ import httpx
 import uvicorn
 from agent_comparison_fixture import seed_comparison, seed_task
 from ocr_manager.agent_review_config import AgentReviewConfig
-from ocr_manager.api import FrontendFiles, create_app
+from ocr_manager.api import FrontendMount, create_app
 from ocr_manager.config import Settings
 from ocr_manager.secrets import SecretBox
 from ocr_manager.storage import Store
@@ -48,7 +47,7 @@ def serve(settings: Settings) -> None:
         if frontend := os.environ.get("OCR_BROWSER_FRONTEND_DIST"):
             app.router.routes[:] = [route for route in app.router.routes
                                     if getattr(route, "name", None) != "frontend"]
-            app.mount("/", FrontendFiles(directory=Path(frontend), html=True), name="frontend")
+            app.router.routes.append(FrontendMount(frontend))
         port = int(os.environ.get("OCR_BROWSER_AGENT_COMPARISON_PORT", "8791"))
         if managed and not capabilities:
             # 页面授权测试只观察入队前状态，不启动消费模型任务的进程。

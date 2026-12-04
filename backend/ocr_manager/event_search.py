@@ -95,7 +95,7 @@ def register_event_search(app: FastAPI, store: Store, admin: Any) -> None:
                 FROM merge_events e JOIN repositories r ON r.id=e.repository_id
                 LEFT JOIN review_event_links l ON l.event_id=e.id
                 LEFT JOIN review_jobs j ON j.id=l.job_id{where}
-                GROUP BY e.id ORDER BY e.id DESC LIMIT ? OFFSET ?""",
+                GROUP BY e.id,r.name ORDER BY e.id DESC LIMIT ? OFFSET ?""",
                 (*args, page_size, (page-1)*page_size)).fetchall()
         return {"items": [dict(row) for row in rows], "total": total,
                 "page": page, "page_size": page_size, "status_counts": counts}

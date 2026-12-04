@@ -6,16 +6,14 @@ import fcntl
 import logging
 import os
 import time
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from cryptography.fernet import InvalidToken
 
-from ocr_manager.chat_capture_adapter import sync_chat_capture
 from ocr_manager.config import Settings, load_settings
 from ocr_manager.feishu import FeishuDeliveryError, post_message
-from ocr_manager.improvement_maintenance import monitor_maintenance
-from ocr_manager.monitoring import operations_snapshot, prune_orphan_artifacts
+from ocr_manager.monitoring import backup_conditions, operations_snapshot, prune_orphan_artifacts
 from ocr_manager.secrets import SecretBox
 from ocr_manager.storage import Store
 
@@ -25,7 +23,7 @@ def alert_conditions(store: Store, settings: Settings, queue_minutes: int) -> di
 
     from ocr_manager.worker import worker_is_running
 
-    metrics = operations_snapshot(store, settings.data_dir, settings.data_dir.parent / "backups")
+    metrics = operations_snapshot(store, settings.data_dir, settings.backup_path)
     oldest = metrics["oldest_pending_at"]
     delayed = bool(oldest and datetime.now(UTC) - datetime.strptime(
         oldest, "%Y-%m-%d %H:%M:%S"
@@ -36,8 +34,7 @@ def alert_conditions(store: Store, settings: Settings, queue_minutes: int) -> di
                                           metrics["jobs"].get("partial")),
             "飞书评审通知失败": bool(metrics["deliveries"].get("failed") or
                                      metrics["recovery_deliveries"].get("failed")),
-            "备份缺失、损坏或超过 48 小时": not metrics["backup"]["healthy"] or
-             (metrics["backup"]["age_seconds"] or 10**9) > 48 * 3600,
+            **backup_conditions(metrics["backup"]),
             "可用磁盘空间少于 2 GB": metrics["disk_free_bytes"] < 2 * 1024**3}
 
 
@@ -70,6 +67,7 @@ def deliver_alert(store: Store, settings: Settings) -> bool:
     """有限退避仅改变告警投递，不触发 OCR；目标丢失时等待人工修复。"""
 
     with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
         row = db.execute("""SELECT * FROM alert_deliveries WHERE status='pending'
                          AND next_run_at<=CURRENT_TIMESTAMP ORDER BY id LIMIT 1""").fetchone()
         if row is None:
@@ -107,31 +105,27 @@ def main() -> None:
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
     settings = load_settings()
-    store = Store(settings.data_dir / "app.db")
-    store.migrate()
+    settings.data_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor = os.open(settings.data_dir / "monitor.lock", os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with store.connection() as db:
-            db.execute("UPDATE alert_deliveries SET status='pending' WHERE status='sending'")
-        while True:
-            # 已授权会话只在本项目目录内摄取；失败留绑定错误，不阻断评审和告警循环。
-            try:
-                sync_chat_capture(store, Path.cwd())
-            except Exception:
-                logging.getLogger(__name__).warning("聊天收件箱摄取未完成：capture_failed")
-            # 台账同步独立于飞书告警开关；自身失败不能中断原有监控。
-            monitor_maintenance(store, settings)
-            prune_orphan_artifacts(store, settings.data_dir)
+        with closing(Store.from_settings(settings)) as store:
+            store.migrate()
             with store.connection() as db:
-                config = dict(db.execute("SELECT * FROM alert_config WHERE id=1").fetchone())
-            if config["enabled"]:
-                reconcile_alerts(store, alert_conditions(store, settings, config["queue_minutes"]))
-                # 限制每轮投递数量，避免大量历史消息饿死状态检测。
-                for _ in range(20):
-                    if not deliver_alert(store, settings):
-                        break
-            time.sleep(30)
+                db.execute("UPDATE alert_deliveries SET status='pending' WHERE status='sending'")
+            while True:
+                prune_orphan_artifacts(store, settings.data_dir)
+                with store.connection() as db:
+                    config = dict(db.execute("SELECT * FROM alert_config WHERE id=1").fetchone())
+                if config["enabled"]:
+                    reconcile_alerts(
+                        store, alert_conditions(store, settings, config["queue_minutes"])
+                    )
+                    # 限制每轮投递数量，避免大量历史消息饿死状态检测。
+                    for _ in range(20):
+                        if not deliver_alert(store, settings):
+                            break
+                time.sleep(30)
     finally:
         os.close(descriptor)
 

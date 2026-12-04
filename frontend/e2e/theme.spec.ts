@@ -103,7 +103,7 @@ test("成功、警告、失败与完成保持不同语义色，页面不残留�
   });
   expect(statusColors).toEqual({ complete: colors.accentText, enabled: colors.success, partial: colors.warning, failed: colors.danger });
 
-  for (const path of ["/", "/jobs/1", "/events", "/issues", "/premerge", "/operations", "/config-history", "/improvements", "/onboarding", "/users"]) {
+  for (const path of ["/", "/jobs/1", "/events", "/issues", "/premerge", "/operations", "/config-history", "/onboarding", "/users"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     const oldColors = await page.locator("body *").evaluateAll((elements) => elements.filter((element) => {

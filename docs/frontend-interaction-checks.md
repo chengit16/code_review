@@ -97,20 +97,7 @@ PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/Ma
   --output /tmp/ocr-project-overview-e2e
 ```
 
-浏览器测试使用 `backend/tests/browser_app.py` 创建临时数据库并监听 8791，不连接 8781 的本机业务数据；部分写入使用合成接口响应，“问题与改进”的记录闭环直接写入该临时数据库。截图和失败追踪输出到 `frontend/test-results/`，不提交到 Git。评审诊断新增截图为 `review-execution-list-{1280,390,320}.png`、`review-execution-detail-{1280,390,320}.png`、`review-execution-metrics-{1280,390,320}.png`。沙箱若不允许监听隔离端口，须授权后运行，不改为连接生产服务。
-
-单独检查平台台账可在根目录执行：
-
-```sh
-PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' npm --prefix frontend run test:e2e -- improvements.spec.ts
-```
-
-台账截图包括 `improvements-detail-desktop.png`、`improvements-detail-{390,320}.png`、`improvements-editor-{390,320}.png`；本轮检查结果及未部署边界见[第一阶段实施记录](improvements-phase1.md)。
-
-复盘专项入口为 `npm --prefix frontend run test:e2e -- e2e/improvementSummary.spec.ts`（macOS 同样可指定上述 Chrome 环境变量）。用例直接写入隔离库，验证当前累计与历史日期活动不混淆、分类和日期刷新保留、待办/分布明细导航、失败恢复、无效日期及 1280/390/320 像素布局。图表和表格只在局部横向滚动。截图为 `improvement-summary-full-desktop.png` 与 `improvement-summary-{1280,390,320}.png`，结果与统计口径见[第三阶段说明](improvements-phase3.md)及持续台账。
-
-归档专项入口为 `npm --prefix frontend run test:e2e -- e2e/improvementArchives.spec.ts`（可指定上述 Chrome 环境变量）。用例只写临时库，覆盖两类对象主动归档、恢复、默认与归档范围、归档期间隐藏编辑入口、历史动作、URL 刷新、关联不丢失、冲突草稿与复盘待办；桌面和 320 像素确认弹窗截图为 `archive-dialog-{1280,320}.png`。实际结果见[第四阶段说明](improvements-phase4.md)和持续台账，不将归档描述为部署或解决。
-
+浏览器测试使用 `backend/tests/browser_app.py` 创建临时数据库并监听 8791，不连接 8781 的本机业务数据；部分写入使用合成接口响应。截图和失败追踪输出到 `frontend/test-results/`，不提交到 Git。评审诊断新增截图为 `review-execution-list-{1280,390,320}.png`、`review-execution-detail-{1280,390,320}.png`、`review-execution-metrics-{1280,390,320}.png`。沙箱若不允许监听隔离端口，须授权后运行，不改为连接生产服务。
 
 补审闭环验收使用独立夹具，先将前端构建到临时目录，再运行：
 
@@ -216,9 +203,7 @@ npx tsc -b && npm run lint
 npx vite build --outDir /tmp/ocr-site-ux-dist --emptyOutDir
 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
 OCR_BROWSER_FRONTEND_DIST=/tmp/ocr-site-ux-dist \
-npx playwright test e2e/workflows.spec.ts e2e/improvements.spec.ts \
-  e2e/improvementSummary.spec.ts e2e/improvementArchives.spec.ts \
-  e2e/improvementMaintenance.spec.ts --grep '账号模式|项目新增|问题与改进|复盘|归档|维护|采集'
+npx playwright test e2e/workflows.spec.ts --grep '账号模式|项目新增'
 ```
 
 该轮实跑 6 项隔离检查，覆盖项目表单回归、账号模式与只读界面、问题/主题归档、归档中复盘口径。配置历史表格未单独建立浏览器用例；仍需补齐配置历史恢复边界及全站逐页角色和视口验收。
@@ -255,9 +240,6 @@ npx playwright test --output /tmp/ocr-global-list-complete
 普通套件默认跳过的专题分别显式开启；这些命令依次执行，不在同一 8791 端口并发启动：
 
 ```sh
-PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
-OCR_BROWSER_FRONTEND_DIST=/tmp/ocr-global-list-dist OCR_BROWSER_CHAT_CAPTURE=1 \
-npx playwright test e2e/chatCapture.spec.ts
 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
 OCR_BROWSER_FRONTEND_DIST=/tmp/ocr-global-list-dist OCR_BROWSER_REVIEW_RECOVERY=1 \
 npx playwright test e2e/reviewRecovery.spec.ts
@@ -503,12 +485,8 @@ npx vite build --outDir /tmp/ocr-feedback-counts-dist --emptyOutDir
 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
 OCR_BROWSER_FRONTEND_DIST=/tmp/ocr-feedback-counts-dist \
 npx playwright test e2e/taskList.spec.ts e2e/globalLists.spec.ts e2e/issueAuthor.spec.ts \
-  e2e/workflows.spec.ts e2e/overview.spec.ts e2e/ux.spec.ts e2e/chatCapture.spec.ts \
+  e2e/workflows.spec.ts e2e/overview.spec.ts e2e/ux.spec.ts \
   --output /tmp/ocr-feedback-counts-browser-final
-# 普通服务退出后，串行启动独立合成聊天夹具，不采集真实聊天。
-PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
-OCR_BROWSER_FRONTEND_DIST=/tmp/ocr-feedback-counts-dist OCR_BROWSER_CHAT_CAPTURE=1 \
-npx playwright test e2e/chatCapture.spec.ts --output /tmp/ocr-feedback-counts-chat-browser
 ```
 
 实际结果：Ruff、Mypy 131 源文件、OpenAPI、TypeScript、ESLint、隔离构建通过；后端 778 passed / 1 skipped（外部 OCR 探针），前端 38 文件 / 228 项通过；普通浏览器 43 passed / 4 skipped（聊天需独立通道），独立聊天 4 passed。任务反馈替换、刷新、整行点击、Enter、选择隔离在 1440/768/390/320px 验证；跨页列表在 1440/1280/768/390/320px 验证，记录与主题返回保留筛选。已目视任务桌面、320px 任务及长项目名合并前列表。初次旧列数/旧表头断言、长项目名横溢和响应式动画时机失败的事实及修正见本编号台账，不覆盖历史结论。

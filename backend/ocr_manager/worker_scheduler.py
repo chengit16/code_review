@@ -257,6 +257,8 @@ class WorkerScheduler:
         self.stopping.set()
         for lane in self.lanes:
             lane.executor.shutdown(wait=True, cancel_futures=False)
+        # 数据库断连也要先等所有执行线程退出，否则可能在旧外部调用仍运行时释放栅栏。
+        for lane in self.lanes:
             interrupted = False
             if lane.future is not None:
                 try:

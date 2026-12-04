@@ -18,7 +18,7 @@ def attach_historical_diagnostics(db: sqlite3.Connection, jobs: list[dict[str, A
         FROM review_historical_diagnostics d JOIN review_jobs j ON j.id=d.job_id
         LEFT JOIN review_attempts a ON a.job_id=d.job_id AND a.attempt_number=d.attempt_number
         WHERE d.job_id IN ({placeholders}) AND d.head_sha=j.commit_sha
-        AND d.base_sha IS j.base_sha""", [job["id"] for job in jobs]).fetchall()
+        AND d.base_sha IS NOT DISTINCT FROM j.base_sha""", [job["id"] for job in jobs]).fetchall()
     by_job = {job["id"]: job for job in jobs}
     for row in rows:
         job = by_job[row["job_id"]]

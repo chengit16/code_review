@@ -8,10 +8,13 @@ import plistlib
 from pathlib import Path
 from typing import Any
 
+SERVICE_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
 
 def generate_plists(
     project_dir: Path, config_file: Path, data_dir: Path, output_dir: Path,
     port: int = 8781, no_proxy: str = "", node_bin_dir: Path | None = None,
+    backup_dir: Path | None = None,
 ) -> tuple[Path, Path, Path]:
     """生成 API、Worker 与独立监控清单，显式传递直连域名和 Node 路径。"""
 
@@ -23,7 +26,7 @@ def generate_plists(
         raise ValueError("监听端口无效")
     if len(no_proxy) > 4096 or any(ord(character) < 32 for character in no_proxy):
         raise ValueError("NO_PROXY 设置无效")
-    node_path = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    node_path = SERVICE_PATH
     if node_bin_dir is not None:
         node_dir = node_bin_dir.resolve(strict=True)
         node = node_dir / "node"
@@ -51,6 +54,8 @@ def generate_plists(
         # launchd 不继承终端环境；内网 GitLab 若误经系统代理可能在 TLS 握手时断开。
         common["EnvironmentVariables"]["NO_PROXY"] = no_proxy
         common["EnvironmentVariables"]["no_proxy"] = no_proxy
+    if backup_dir is not None:
+        common["EnvironmentVariables"]["OCR_APP_BACKUP_DIR"] = str(backup_dir.resolve())
     definitions = (
         (
             "api",
@@ -124,6 +129,7 @@ def generate_backup_plist(
         "WorkingDirectory": str(root),
         "RunAtLoad": True,
         "StartCalendarInterval": {"Hour": hour, "Minute": minute},
+        "EnvironmentVariables": {"PATH": SERVICE_PATH},
         "StandardOutPath": str(logs / "backup.stdout.log"),
         "StandardErrorPath": str(logs / "backup.stderr.log"),
     }
@@ -150,7 +156,7 @@ def main() -> None:
     args = parser.parse_args()
     for path in generate_plists(
         args.project_dir, args.config_file, args.data_dir, args.output_dir,
-        args.port, args.no_proxy, args.node_bin_dir,
+        args.port, args.no_proxy, args.node_bin_dir, args.backup_dir,
     ):
         print(path)
     if args.backup_dir:

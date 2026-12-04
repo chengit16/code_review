@@ -22,9 +22,6 @@ for (const width of [1440, 390, 320]) {
       ["/operations?tab=performance", "运行监控", "刷新当前视图"],
       ["/operations?tab=alerts", "运行监控", "刷新当前视图"],
       ["/operations?tab=maintenance", "运行监控", "刷新当前视图"],
-      ["/improvements", "问题与改进", "新增记录"],
-      ["/improvements?view=themes", "问题与改进", "新增优化主题"],
-      ["/improvements?view=summary", "问题与改进", "刷新统计"],
       ["/onboarding", "项目接入清单", "返回项目配置"],
     ];
     for (const [index, [route, heading, action]] of routes.entries()) {

@@ -2,6 +2,8 @@
 
 > 关联事项：PI-20261108-003；关联基线：PI-20261108-002、PI-20261107-011。盘点日期：2026-11-08（北京时间）。初始交付为源码盘点与规划；用户确认后的实施范围见第 10 节，未发布。
 
+> 平台改进记录相关内容保留为当时的规划与实施历史。当前下线范围见[部署说明](deployment.md#平台改进记录下线)。
+
 ## 1. 结论与范围
 
 大部分列表可以沿用新版任务列表的紧凑结构，但应统一“信息层级与交互”，而不是统一所有业务字段、状态和数量。
@@ -272,7 +274,7 @@ npm test -- --reporter=dot
 npx vite build --outDir /tmp/ocr-global-list-dist --emptyOutDir
 PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
 OCR_BROWSER_FRONTEND_DIST=/tmp/ocr-global-list-dist \
-npx playwright test e2e/taskList.spec.ts e2e/taskMigration.spec.ts e2e/issueAuthor.spec.ts e2e/workflows.spec.ts e2e/improvements.spec.ts e2e/improvementArchives.spec.ts e2e/improvementSummary.spec.ts e2e/operations.spec.ts e2e/chatCapture.spec.ts e2e/ux.spec.ts e2e/theme.spec.ts --output /tmp/ocr-global-list-e2e
+npx playwright test e2e/taskList.spec.ts e2e/taskMigration.spec.ts e2e/issueAuthor.spec.ts e2e/workflows.spec.ts e2e/operations.spec.ts e2e/ux.spec.ts e2e/theme.spec.ts --output /tmp/ocr-global-list-e2e
 ```
 
 浏览器命令适用于本机现有 Chrome 路径；其他环境可使用已安装的 Playwright 浏览器并省略该变量。临时服务使用 8791 与合成替身，不能代替真实外部系统、真实部署入口或生产负载验收。按实施批次先跑相关专项，收口再跑全套；跳过项不计通过。

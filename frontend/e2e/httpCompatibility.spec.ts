@@ -21,58 +21,6 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("HTTP 下新建问题和主题成功，丢失响应后同键重试不重复建档", async ({ page }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
-  const bodies = new Map<string, unknown[]>();
-  for (const path of ["/api/improvements", "/api/improvement-themes"]) {
-    bodies.set(path, []);
-    await page.route(`**${path}`, async (route) => {
-      if (route.request().method() !== "POST") return route.continue();
-      const commands = bodies.get(path);
-      if (!commands) throw new Error("合成命令收集器缺失");
-      commands.push(route.request().postDataJSON());
-      const response = await route.fetch({ url: `http://127.0.0.1:8791${path}` });
-      if (commands.length === 1) await route.fulfill({ status: 503, json: { detail: "合成代理响应丢失" } });
-      else await route.fulfill({ response });
-    });
-  }
-  await page.goto("/improvements");
-  expect(await page.evaluate(() => isSecureContext)).toBe(false);
-  expect(await page.evaluate(() => typeof crypto.randomUUID)).toBe("undefined");
-  await page.getByRole("button", { name: "新增记录" }).click();
-  await page.getByLabel("标题", { exact: true }).fill("HTTP 幂等问题验收");
-  await page.getByLabel("现象或目标").fill("合成问题，不涉及业务服务");
-  await page.getByRole("button", { name: "保存记录", exact: true }).click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("合成代理响应丢失");
-  await expect(page.getByLabel("标题", { exact: true })).toHaveValue("HTTP 幂等问题验收");
-  await page.getByRole("button", { name: "保存记录", exact: true }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await page.getByRole("button", { name: "优化历程" }).click();
-  await page.getByRole("button", { name: "新增优化主题" }).click();
-  await page.getByLabel("主题名称").fill("HTTP 幂等主题验收");
-  await page.getByLabel("总体目标").fill("合成目标");
-  await page.getByRole("button", { name: "保存主题" }).click();
-  await expect(page.getByRole("dialog").getByRole("alert")).toContainText("合成代理响应丢失");
-  await page.getByRole("button", { name: "保存主题" }).click();
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  for (const commands of bodies.values()) {
-    expect(commands).toHaveLength(2);
-    expect(commands[0]).toEqual(commands[1]);
-    expect(commands[0]).toMatchObject({ client_key: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) });
-  }
-  const counts = await page.evaluate(async () => {
-    const result: number[] = [];
-    for (const [path, title] of [["/api/improvements", "HTTP 幂等问题验收"], ["/api/improvement-themes", "HTTP 幂等主题验收"]]) {
-      const response = await fetch(`${path}?q=${encodeURIComponent(title)}`);
-      result.push((await response.json()).total);
-    }
-    return result;
-  });
-  expect(counts).toEqual([1, 1]);
-  expect(errors).toEqual([]);
-});
-
 test("HTTP 回调及令牌复制有降级路径，失败提示手动复制且不残留秘密", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));

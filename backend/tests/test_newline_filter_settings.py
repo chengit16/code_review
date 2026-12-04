@@ -11,7 +11,7 @@ from ocr_manager import storage
 from ocr_manager.config import Settings
 from ocr_manager.premerge import enqueue_premerge, next_premerge
 from ocr_manager.worker import config_hash, configuration_snapshot, review_premerge, review_settings
-from schema_fixtures import remove_improvement_maintenance_schema
+from schema_fixtures import remove_improvement_schema
 from test_task_operations import populate
 
 ADMIN = {"X-Admin-Token": "test-admin-token"}
@@ -74,13 +74,7 @@ def test_schema37_defaults_and_transactional_recovery(
         db.execute("INSERT INTO project_review_limits(repository_id,max_files) VALUES(?,200)",
                    (repository_id,))
         db.execute("ALTER TABLE project_review_limits DROP COLUMN newline_filter_enabled")
-        remove_improvement_maintenance_schema(db)
-        db.execute("DROP TABLE improvement_theme_revisions")
-        db.execute("DROP TABLE improvement_theme_links")
-        db.execute("DROP TABLE improvement_theme_phases")
-        db.execute("DROP TABLE improvement_themes")
-        db.execute("DROP TABLE project_improvement_revisions")
-        db.execute("DROP TABLE project_improvements")
+        remove_improvement_schema(db)
         db.execute("DROP TABLE worker_execution_slots")
         db.execute("PRAGMA user_version=36")
     migration = storage.NEWLINE_FILTER_MIGRATION

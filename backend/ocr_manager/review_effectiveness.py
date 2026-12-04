@@ -106,10 +106,10 @@ def effectiveness_snapshot(store: Store, repository_id: int | None,
         # 先分组再连接，不为每个项目重复扫描问题和任务。
         projects = [dict(row) for row in db.execute("""WITH issue_counts AS (
             SELECT repository_id,
-            SUM(status='open') AS open_issues,
-            SUM(status='open' AND severity='critical') AS critical_issues,
-            SUM(status='open' AND severity='high') AS high_issues,
-            SUM(first_seen_at>=?) AS new_issues,
+            COUNT(*) FILTER(WHERE status='open') AS open_issues,
+            COUNT(*) FILTER(WHERE status='open' AND severity='critical') AS critical_issues,
+            COUNT(*) FILTER(WHERE status='open' AND severity='high') AS high_issues,
+            COUNT(*) FILTER(WHERE first_seen_at>=?) AS new_issues,
             SUM(CASE WHEN status='fixed' AND closed_at>=? THEN 1 ELSE 0 END) AS fixed_issues
             FROM review_issue_states WHERE (? IS NULL OR repository_id=?) GROUP BY repository_id
             ), review_counts AS (

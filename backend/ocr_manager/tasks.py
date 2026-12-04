@@ -63,7 +63,8 @@ def _job_filters(filters: dict[str, Any]) -> tuple[list[str], list[Any]]:
     if feedback_state in {"pending", "handled"}:
         # 与首页、发现列表共用有效主身份；任务自身不受首页日期窗口限制。
         condition = (
-            "SUM(verdict IS NULL)>0" if feedback_state == "pending" else "SUM(verdict IS NULL)=0"
+            "COUNT(*) FILTER(WHERE verdict IS NULL)>0"
+            if feedback_state == "pending" else "COUNT(*) FILTER(WHERE verdict IS NULL)=0"
         )
         clauses.append(
             f"j.id IN ({QUALITY_CTE} SELECT job_id FROM scoped GROUP BY job_id HAVING {condition})"
@@ -103,13 +104,16 @@ def list_review_authors(store: Store, repository_id: int | None,
         if scope == "findings":
             rows = db.execute(f"""{QUALITY_CTE}
                 SELECT DISTINCT trim(commit_author) AS author FROM scoped
-                WHERE trim(commit_author)<>'' ORDER BY author COLLATE NOCASE,author""",
+                WHERE trim(commit_author)<>''""",
                 (repository_id, repository_id, *ALL_FINDINGS_WINDOW, *ALL_FINDINGS_WINDOW))
         else:
             rows = db.execute("""SELECT DISTINCT trim(commit_author) AS author FROM review_jobs
-                WHERE (? IS NULL OR repository_id=?) AND trim(commit_author)<>''
-                ORDER BY author COLLATE NOCASE,author""", (repository_id, repository_id))
-        return [str(row["author"]) for row in rows]
+                WHERE (? IS NULL OR repository_id=?) AND trim(commit_author)<>''""",
+                (repository_id, repository_id))
+        # 延续 SQLite NOCASE 只折叠 ASCII 的排序口径。
+        ascii_case_fold = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+        return sorted((str(row["author"]) for row in rows),
+                      key=lambda name: (name.translate(ascii_case_fold), name))
 
 
 def search_jobs(store: Store, filters: dict[str, Any], page: int, page_size: int) -> dict[str, Any]:

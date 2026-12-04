@@ -6,7 +6,7 @@ test("精简导航、系统设置标签与旧地址兼容", async ({ page }) => 
   const navigation = page.getByRole("navigation", { name: "主导航" });
   await expect(navigation.getByRole("link")).toHaveText([
     "项目总览", "评审任务", "评审发现",
-    "运行监控", "平台改进记录", "项目配置", "系统设置",
+    "运行监控", "项目配置", "系统设置",
   ]);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("系统设置");
   const model = page.getByRole("tab", { name: "评审模型" });
@@ -37,6 +37,28 @@ test("精简导航、系统设置标签与旧地址兼容", async ({ page }) => 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
   await page.screenshot({ path: "test-results/system-settings-mobile.png", fullPage: true });
+});
+
+test("历史改进记录链接转到运行监控，已下线的 API 返回 404", async ({ page }) => {
+  const retiredRequests: string[] = [];
+  const retiredApi = /\/api\/(?:improvements|improvement-themes|improvement-summary|improvement-maintenance|chat-capture)(?=\/|\?|$)/;
+  page.on("request", (request) => {
+    if (retiredApi.test(request.url())) retiredRequests.push(request.url());
+  });
+  for (const path of ["/improvements", "/improvements/1", "/improvements/themes/1"]) {
+    await page.goto(path);
+    await expect(page).toHaveURL("/operations");
+    await expect(page.getByRole("heading", { name: "运行监控", level: 1 })).toBeVisible();
+    await expect(page.getByRole("link", { name: "配置历史" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "平台改进记录" })).toHaveCount(0);
+  }
+  expect(retiredRequests).toEqual([]);
+  for (const path of ["/api/improvements", "/api/improvements/1", "/api/improvement-themes", "/api/improvement-summary", "/api/improvement-maintenance", "/api/chat-capture"]) {
+    const response = await page.request.get(path);
+    expect(response.status(), path).toBe(404);
+    await expect(response.json()).resolves.toEqual({ detail: "Not Found" });
+  }
+  expect((await page.request.post("/api/improvements", { data: {} })).status()).toBe(404);
 });
 
 test("旧效果地址兼容并保留项目与时间筛选", async ({ page }) => {

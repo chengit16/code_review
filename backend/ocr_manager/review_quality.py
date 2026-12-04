@@ -15,8 +15,8 @@ DispositionFilter = Literal["all", "open", "fixed", "ignored", "false_positive",
 ALL_FINDINGS_WINDOW = ("1970-01-01 00:00:00", "9999-12-31 00:00:00")
 
 # 时间窗以外的完整性校验也复用同一主身份约束。
-VALID_FINDING = """typeof(finding_id)='text' AND typeof(path)='text' AND trim(path)!=''
- AND typeof(content)='text' AND trim(content)!=''"""
+VALID_FINDING = """finding_id_type='text' AND path_type='text' AND trim(path)!=''
+ AND content_type='text' AND trim(content)!=''"""
 
 # 初审镜像只取一次；有效补审只取主身份，不展开 also_seen_in，不复活历史尝试。
 QUALITY_CTE = f"""WITH effective AS ({EFFECTIVE}), documents AS (
@@ -29,23 +29,25 @@ QUALITY_CTE = f"""WITH effective AS ({EFFECTIVE}), documents AS (
  AND ((j.finished_at>=? AND j.finished_at<?) OR e.job_id IS NOT NULL
       OR j.finished_at IS NULL)
 ), findings AS (
- SELECT d.*,x.value AS finding,CAST(x.key AS INTEGER) AS idx,
+ SELECT d.*,x.value AS finding,
  CASE WHEN promoted=1 THEN json_extract(x.value,'$.finding_id')
  ELSE 'j'||job_id||':a'||source_attempt||':c'||x.key END AS finding_id,
+ CASE WHEN promoted=1 THEN json_type(x.value,'$.finding_id') ELSE 'text' END AS finding_id_type,
  CASE WHEN promoted=1 THEN json_extract(x.value,'$.origin.recovery_id') END AS recovery_id,
  CASE WHEN promoted=1 THEN json_extract(x.value,'$.origin.comment_index')
- ELSE CAST(x.key AS INTEGER) END AS comment_index
+ ELSE CASE WHEN typeof(x.key)='integer' THEN CAST(x.key AS INTEGER) END END AS comment_index
  FROM documents d,json_each(CASE WHEN json_valid(d.document) THEN d.document ELSE '{{}}' END,
  CASE WHEN promoted=1 THEN '$.findings' ELSE '$.comments' END) x
  WHERE x.type='object'
 ), current_findings AS (
- SELECT f.job_id,f.repository_id,f.source_attempt,f.commit_author,
+ SELECT f.job_id,f.repository_id,f.source_attempt,f.commit_author,f.finding_id_type,
  COALESCE(f.revision,0) AS revision,f.finding_id,f.recovery_id,f.comment_index,
  CASE WHEN f.recovery_id IS NULL THEN f.finished_at ELSE o.created_at END AS generated_at,
  COALESCE(NULLIF(CAST(json_extract(f.finding,'$.category') AS TEXT),''),'未分类') AS category,
  CASE WHEN json_extract(f.finding,'$.severity') IN ('critical','high','medium','low')
  THEN json_extract(f.finding,'$.severity') ELSE 'unclassified' END AS severity,
  json_extract(f.finding,'$.path') AS path,json_extract(f.finding,'$.content') AS content,
+ json_type(f.finding,'$.path') AS path_type,json_type(f.finding,'$.content') AS content_type,
  json_extract(f.finding,'$.start_line') AS start_line,
  o.issue_id,i.status AS issue_status,
  NULLIF(CASE WHEN f.recovery_id IS NULL THEN COALESCE(legacy.verdict,feedback.verdict)
@@ -61,17 +63,17 @@ QUALITY_CTE = f"""WITH effective AS ({EFFECTIVE}), documents AS (
 )"""
 
 COUNTS = """COUNT(*) AS total,
- COALESCE(SUM(verdict='helpful'),0) AS helpful,
- COALESCE(SUM(verdict='false_positive'),0) AS false_positive,
- COALESCE(SUM(verdict='ignored'),0) AS ignored,
- COALESCE(SUM(verdict IS NULL),0) AS unmarked"""
+ COUNT(*) FILTER(WHERE verdict='helpful') AS helpful,
+ COUNT(*) FILTER(WHERE verdict='false_positive') AS false_positive,
+ COUNT(*) FILTER(WHERE verdict='ignored') AS ignored,
+ COUNT(*) FILTER(WHERE verdict IS NULL) AS unmarked"""
 
 DISPOSITION_COUNTS = """COUNT(*) AS total,
- COALESCE(SUM(issue_status='open'),0) AS open,
- COALESCE(SUM(issue_status='fixed'),0) AS fixed,
- COALESCE(SUM(issue_status='ignored'),0) AS ignored,
- COALESCE(SUM(issue_status='false_positive'),0) AS false_positive,
- COALESCE(SUM(issue_status IS NULL OR issue_status='merged'),0) AS unknown"""
+ COUNT(*) FILTER(WHERE issue_status='open') AS open,
+ COUNT(*) FILTER(WHERE issue_status='fixed') AS fixed,
+ COUNT(*) FILTER(WHERE issue_status='ignored') AS ignored,
+ COUNT(*) FILTER(WHERE issue_status='false_positive') AS false_positive,
+ COUNT(*) FILTER(WHERE issue_status IS NULL OR issue_status='merged') AS unknown"""
 
 
 def disposition_snapshot(db: sqlite3.Connection, args: tuple[Any, ...],
@@ -87,7 +89,7 @@ def disposition_snapshot(db: sqlite3.Connection, args: tuple[Any, ...],
         GROUP BY category ORDER BY false_positive DESC,total DESC,name""", args)]
     projects = [dict(row) for row in db.execute(f"""{QUALITY_CTE}
         SELECT s.repository_id AS id,r.name,{DISPOSITION_COUNTS} FROM scoped s
-        JOIN repositories r ON r.id=s.repository_id GROUP BY s.repository_id
+        JOIN repositories r ON r.id=s.repository_id GROUP BY s.repository_id,r.name
         ORDER BY false_positive DESC,total DESC,r.name,s.repository_id""", args)]
     trend = []
     for offset in range(days):
@@ -115,13 +117,13 @@ def quality_snapshot(db: sqlite3.Connection, repository_id: int | None,
     summary = dict(db.execute(f"{QUALITY_CTE} SELECT {COUNTS} FROM scoped", args).fetchone())
     unavailable = db.execute(f"""{QUALITY_CTE} SELECT
         (SELECT COUNT(*) FROM current_findings WHERE generated_at IS NULL OR
-         ((generated_at>=? AND generated_at<?) AND (typeof(finding_id)!='text'
-          OR typeof(path)!='text' OR trim(path)='' OR typeof(content)!='text'
-          OR trim(content)=''))) +
+         ((generated_at>=? AND generated_at<?) AND (finding_id_type IS DISTINCT FROM 'text'
+          OR path_type IS DISTINCT FROM 'text' OR trim(path)=''
+          OR content_type IS DISTINCT FROM 'text' OR trim(content)=''))) +
         (SELECT COUNT(*) FROM documents WHERE (finished_at>=? AND finished_at<?) AND
          (NOT json_valid(document) OR json_type(CASE WHEN json_valid(document)
           THEN document ELSE '{{}}' END,CASE WHEN promoted=1 THEN '$.findings'
-          ELSE '$.comments' END) IS NOT 'array')) +
+          ELSE '$.comments' END) IS DISTINCT FROM 'array')) +
         (SELECT COUNT(*) FROM documents d,json_each(CASE WHEN json_valid(d.document)
          THEN d.document ELSE '{{}}' END,CASE WHEN promoted=1 THEN '$.findings'
          ELSE '$.comments' END) x WHERE finished_at>=? AND finished_at<?
@@ -135,7 +137,7 @@ def quality_snapshot(db: sqlite3.Connection, repository_id: int | None,
         GROUP BY category ORDER BY false_positive DESC,total DESC,name""", args)]
     projects = [dict(row) for row in db.execute(
         f"""{QUALITY_CTE} SELECT s.repository_id AS id,r.name,{COUNTS} FROM scoped s
-        JOIN repositories r ON r.id=s.repository_id GROUP BY s.repository_id
+        JOIN repositories r ON r.id=s.repository_id GROUP BY s.repository_id,r.name
         ORDER BY false_positive DESC,total DESC,r.name,s.repository_id""", args)]
     pending_severity = dict.fromkeys(("critical", "high", "medium", "low", "unclassified"), 0)
     for row in db.execute(f"""{QUALITY_CTE} SELECT severity,COUNT(*) AS count

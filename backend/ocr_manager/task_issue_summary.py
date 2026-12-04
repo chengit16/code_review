@@ -25,13 +25,13 @@ sources AS (
 ), versions AS (
     SELECT s.*,
         CASE WHEN effective_document IS NOT NULL THEN effective_document
-            ELSE json_object('findings',json_extract(result,'$.comments'),
+            ELSE CAST(json_object('findings',json_extract(result,'$.comments'),
                 'version',json_object('coverage',json_object(
                     'selected',json_array_length(result,'$.manifest.coverage.selected'),
                     'completed',json_array_length(result,'$.manifest.coverage.completed'),
                     'reused',json_array_length(result,'$.manifest.coverage.reused'),
                     'failed',json_array_length(result,'$.manifest.coverage.failed'),
-                    'waived',json_array_length(result,'$.manifest.coverage.waived'))))
+                    'waived',json_array_length(result,'$.manifest.coverage.waived')))) AS TEXT)
             END AS document,
         CASE WHEN effective_document IS NOT NULL THEN 1
             WHEN status IN ('complete','partial') AND json_type(result,'$.comments')='array'
@@ -42,7 +42,7 @@ sources AS (
         CASE WHEN v.effective_document IS NOT NULL THEN json_extract(f.value,'$.finding_id')
             ELSE 'j'||v.job_id||':a'||v.attempts||':c'||f.key END AS finding_id,
         json_extract(f.value,'$.severity') AS severity
-    FROM versions v JOIN json_each(v.document,'$.findings') f WHERE v.available=1
+    FROM versions v CROSS JOIN json_each(v.document,'$.findings') f WHERE v.available=1
 ), targets(source_id,target_id,status,merged_into_id,depth,visited) AS (
     SELECT i.id,i.id,i.status,i.merged_into_id,0,','||i.id||',' FROM review_issue_states i
     WHERE i.id IN (SELECT o.issue_id FROM current_findings f
@@ -64,15 +64,15 @@ sources AS (
     LEFT JOIN leaves t ON t.source_id=o.issue_id
 ), unique_issues AS (
     SELECT job_id,issue_id,issue_status FROM mapped
-    GROUP BY job_id,CASE WHEN issue_id IS NULL THEN 'missing:'||finding_id
+    GROUP BY job_id,issue_id,issue_status,CASE WHEN issue_id IS NULL THEN 'missing:'||finding_id
         ELSE 'issue:'||issue_id END
 ), counts AS (
     SELECT job_id,
-        SUM(issue_status='open') AS open_count,
-        SUM(issue_status='fixed') AS fixed_count,
-        SUM(issue_status='ignored') AS ignored_count,
-        SUM(issue_status='false_positive') AS false_positive_count,
-        SUM(issue_status IS NULL) AS unknown_count
+        COUNT(*) FILTER(WHERE issue_status='open') AS open_count,
+        COUNT(*) FILTER(WHERE issue_status='fixed') AS fixed_count,
+        COUNT(*) FILTER(WHERE issue_status='ignored') AS ignored_count,
+        COUNT(*) FILTER(WHERE issue_status='false_positive') AS false_positive_count,
+        COUNT(*) FILTER(WHERE issue_status IS NULL) AS unknown_count
     FROM unique_issues GROUP BY job_id
 ), facts AS (
     SELECT v.job_id,v.effective_status,v.recovery_status,v.available,

@@ -1,4 +1,4 @@
-"""在服务运行期间使用 SQLite 在线备份 API 保存一致的数据库快照。"""
+"""按当前存储配置运行每日数据库归档，并保留 SQLite 旧备份恢复入口。"""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ import stat
 import tempfile
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+from ocr_manager.config import read_private_config
 from ocr_manager.secrets import SecretBox
 from ocr_manager.storage import SCHEMA_VERSION, Store
 
@@ -252,7 +254,7 @@ def _validate_encrypted_credentials(store: Store, box: SecretBox) -> None:
 def main() -> None:
     """从部署脚本或计划任务调用，不依赖管理服务是否正在运行。"""
 
-    parser = argparse.ArgumentParser(description="备份 Open Code Review 的 SQLite 数据库")
+    parser = argparse.ArgumentParser(description="备份 Open Code Review 数据库")
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--config-file", type=Path)
@@ -260,7 +262,22 @@ def main() -> None:
     parser.add_argument("--restore-from", type=Path)
     parser.add_argument("--restore-to", type=Path)
     parser.add_argument("--drill-from", type=Path)
+    parser.add_argument("--postgres-restore-from", type=Path)
     args = parser.parse_args()
+    if args.postgres_restore_from:
+        if (
+            args.restore_from or args.restore_to or args.drill_from
+            or args.data_dir or args.output_dir
+        ):
+            parser.error("PostgreSQL 恢复使用独立目标配置")
+        from ocr_manager.postgres_backup import restore_backup as restore_postgres
+
+        values = _backup_config(args.config_file)
+        tools = values("OCR_APP_POSTGRES_BIN_DIR")
+        restore_postgres(args.postgres_restore_from, values("OCR_APP_POSTGRES_RESTORE_DSN"),
+                         bin_dir=Path(tools) if tools else None)
+        print("PostgreSQL 归档已恢复并校验")
+        return
     if args.drill_from:
         if args.restore_from or args.restore_to or args.data_dir:
             parser.error("恢复演练不能与恢复或备份参数同时使用")
@@ -275,12 +292,15 @@ def main() -> None:
         return
     if args.data_dir is None or args.output_dir is None:
         parser.error("备份时必须指定 --data-dir 与 --output-dir")
-    if args.config_file:
-        # 先验证私有配置，再启动数据库备份，避免计划任务写出无用的孤立快照。
-        config = args.config_file
-        metadata = config.stat()
-        if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) & 0o077:
-            raise RuntimeError("私有配置文件必须由当前用户持有且权限不超过 0600")
+    values = _backup_config(args.config_file)
+    if postgres_dsn := values("OCR_APP_POSTGRES_DSN"):
+        from ocr_manager.postgres_backup import create_backup
+
+        tools = values("OCR_APP_POSTGRES_BIN_DIR")
+        print(create_backup(postgres_dsn, values("OCR_APP_MASTER_KEY"), args.data_dir,
+                            args.output_dir, bin_dir=Path(tools) if tools else None,
+                            retain_days=args.retain_days))
+        return
     destination = backup_database(args.data_dir / "app.db", args.output_dir)
     if args.config_file:
         try:
@@ -291,6 +311,14 @@ def main() -> None:
     if args.config_file:
         prune_backups(args.output_dir, args.retain_days)
     print(destination)
+
+
+def _backup_config(path: Path | None) -> Callable[[str], str]:
+    # 与运行服务使用相同的配置优先级，备份作业无需管理台口令。
+    default = os.environ.get("OCR_APP_CONFIG_FILE")
+    selected = path or (Path(default) if default else None)
+    values = read_private_config(selected) if selected else {}
+    return lambda name: os.environ.get(name, values.get(name, "")).strip()
 
 
 if __name__ == "__main__":

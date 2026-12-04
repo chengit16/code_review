@@ -1,4 +1,4 @@
-"""消费 SQLite 中的合并事件、评审任务及飞书投递。"""
+"""消费数据库中的合并事件、评审任务及飞书投递。"""
 
 from __future__ import annotations
 
@@ -8,9 +8,10 @@ import json
 import logging
 import os
 import signal
+import sqlite3
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -311,6 +312,9 @@ def expand_event(store: Store, settings: Settings, event: dict[str, Any]) -> Non
             digest = git.rule_digest(sha)
             snapshots[sha] = (config_hash(store, settings, digest, repository["id"]), digest)
         store.finish_event(event["id"], commits, snapshots, None)
+    except sqlite3.Error:
+        # 提交回执丢失时由独占重启核对状态，避免把已展开的事件改回待处理。
+        raise
     except Exception as error:
         # 事件处理失败必须落库为待处理状态，不能因网络库的新异常类型丢失队列项。
         LOGGER.warning(
@@ -353,6 +357,8 @@ def review_job(store: Store, settings: Settings, job: dict[str, Any]) -> None:
             job.get("event_id") if job.get("source") == "premerge" else None,
         )
         current_hash = snapshot_hash(snapshot)
+    except sqlite3.Error:
+        raise
     except Exception:
         # 凭据不可解时不能退回旧环境变量继续评审，也不把密钥异常持久化。
         store.finish_job(job["id"], "failed", None, None, "评审配置无法读取")
@@ -508,6 +514,9 @@ def review_job(store: Store, settings: Settings, job: dict[str, Any]) -> None:
             )
     except ReviewCancelled:
         store.finish_job(job["id"], "cancelled", None, None, "用户请求停止评审")
+    except sqlite3.Error:
+        # 保留可能已经提交的结果和投递，交给独占重启核对。
+        raise
     except Exception as error:
         # 事件与评审使用不同分类；外部异常正文可能含凭据，只记录可信类别。
         failure = classify_review_error(error)
@@ -607,6 +616,9 @@ def deliver_notification(store: Store, settings: Settings, delivery: dict[str, A
             delivery["id"],
         )
         finish("飞书投递配置或结果不可用", retryable=False)
+    except sqlite3.Error:
+        # 外部发送与数据库确认是两个边界，数据库异常不能被当作发送失败写回。
+        raise
     except Exception as error:
         # 投递失败只改变通知状态，不重新消耗模型额度。
         # HTTP 客户端异常可能包含带令牌的 webhook URL，持久化时仅记录异常类别。
@@ -651,6 +663,8 @@ def preview_rule(store: Store, settings: Settings, preview: dict[str, Any]) -> N
             store.get_review_rule(repository["id"]),
         )
         store.finish_rule_preview(preview["id"], commit_sha, output, None)
+    except sqlite3.Error:
+        raise
     except Exception as error:
         # Git stderr 可能包含远端 URL 或访问凭据；数据库只保存异常类别。
         LOGGER.warning("规则预览 %s 失败：%s", preview["id"], type(error).__name__)
@@ -944,6 +958,8 @@ def review_premerge(store: Store, settings: Settings, review: dict[str, Any]) ->
         finish_premerge(
             store, review["id"], "superseded", base_sha, None, None, None, "已有新的 MR 提交版本"
         )
+    except sqlite3.Error:
+        raise
     except Exception as error:
         failure = classify_review_error(error)
         LOGGER.warning(
@@ -1013,6 +1029,8 @@ def execute_backfill(store: Store, settings: Settings, backfill: dict[str, Any])
                        finished_at=CURRENT_TIMESTAMP WHERE id=?""",
                 (len(iids), enqueued, backfill["id"]),
             )
+    except sqlite3.Error:
+        raise
     except Exception as error:
         # GitLab 异常可能携带请求地址或代理细节，数据库仅记录异常类别。
         LOGGER.warning("补审申请 %s 失败：%s", backfill["id"], type(error).__name__)
@@ -1035,16 +1053,16 @@ def main() -> None:
     settings = load_settings()
     if settings.agent_review_error:
         LOGGER.warning("Agent 影子评审未启用：%s", settings.agent_review_error)
-    with worker_lock(settings.data_dir):
-        store = Store(settings.data_dir / "app.db")
+    with worker_lock(settings.data_dir), closing(Store.from_settings(settings)) as store:
         store.migrate()
-        store.recover()
         from ocr_manager.worker_scheduler import WorkerScheduler
 
-        with WorkerScheduler(store, settings) as scheduler:
-            while True:
-                scheduler.tick()
-                time.sleep(0.25)
+        with store.worker_owner():
+            store.recover()
+            with WorkerScheduler(store, settings) as scheduler:
+                while True:
+                    scheduler.tick()
+                    time.sleep(0.25)
 
 
 if __name__ == "__main__":

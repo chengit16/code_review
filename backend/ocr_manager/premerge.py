@@ -163,7 +163,7 @@ def invalidate_premerge(store: Store, repository_id: int, mr_iid: int) -> None:
             "SELECT enabled FROM premerge_settings WHERE repository_id=?", (repository_id,)
         ).fetchone()
         if latest and latest["status"] != "superseded" and enabled and enabled["enabled"]:
-            db.execute(
+            cursor = db.execute(
                 """INSERT INTO premerge_reviews
                 (repository_id,mr_iid,head_sha,context_hint,execution_policy,target_branch)
                 VALUES(?,?,?,?,?,?)""",
@@ -176,7 +176,8 @@ def invalidate_premerge(store: Store, repository_id: int, mr_iid: int) -> None:
                     latest["target_branch"],
                 ),
             )
-            attach_premerge(db, int(db.execute("SELECT last_insert_rowid()").fetchone()[0]))
+            assert cursor.lastrowid is not None
+            attach_premerge(db, cursor.lastrowid)
 
 
 def enqueue_premerge(
@@ -235,7 +236,7 @@ def enqueue_premerge(
             AND status!='superseded'""",
             (repository_id, mr_iid),
         )
-        db.execute(
+        cursor = db.execute(
             """INSERT INTO premerge_reviews
             (repository_id,mr_iid,head_sha,context_hint,execution_policy,target_branch)
             VALUES(?,?,?,?,?,?)""",
@@ -248,8 +249,8 @@ def enqueue_premerge(
                 selected,
             ),
         )
-        legacy_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
-        attach_premerge(db, legacy_id)
+        assert cursor.lastrowid is not None
+        attach_premerge(db, cursor.lastrowid)
         return True
 
 

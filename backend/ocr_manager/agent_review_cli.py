@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from contextlib import closing
 
 from ocr_manager.agent_comparison_contracts import ComparisonCreate
 from ocr_manager.agent_comparisons import create_comparison
@@ -25,35 +26,38 @@ def main() -> None:
         subcommands.add_parser(name).add_argument("--id", type=int, required=True)
     args = parser.parse_args()
     settings = load_settings()
-    database = settings.data_dir / "app.db"
-    if not database.is_file():
+    if not settings.postgres_dsn and not (settings.data_dir / "app.db").is_file():
         parser.error("找不到已配置的业务数据库")
-    store = Store(database)
-    with store.connection() as db:
-        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-            parser.error("业务数据库版本不匹配，请先在受控实例完成迁移")
-    try:
-        if args.command == "enqueue":
-            with store.connection() as db:
-                job = db.execute("""SELECT COALESCE((
-                    SELECT o.attempt_number FROM agent_reviews a
-                    JOIN review_attempts o ON o.id=a.source_attempt_id
-                    WHERE a.job_id=j.id AND a.request_key=?),j.attempts) AS source_attempt
-                    FROM review_jobs j WHERE j.id=?""", (args.request_key, args.job_id)).fetchone()
-                if job is None:
-                    parser.error("任务不存在")
-            value: object = {"id": create_comparison(
-                store, settings, args.job_id, ComparisonCreate(
-                    source_attempt=job["source_attempt"], previous_id=args.previous_id,
-                    request_key=args.request_key,
-                ),
-            )}
-        elif args.command == "report":
-            value = report(store, args.id)
+    with closing(Store.from_settings(settings)) as store:
+        if store.backend == "postgresql":
+            store.migrate()
         else:
-            value = {"cancel_requested": cancel(store, args.id)}
-    except ValueError as error:
-        parser.error(str(error))
+            with store.connection() as db:
+                if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                    parser.error("业务数据库版本不匹配，请先在受控实例完成迁移")
+        try:
+            if args.command == "enqueue":
+                with store.connection() as db:
+                    job = db.execute("""SELECT COALESCE((
+                        SELECT o.attempt_number FROM agent_reviews a
+                        JOIN review_attempts o ON o.id=a.source_attempt_id
+                        WHERE a.job_id=j.id AND a.request_key=?),j.attempts) AS source_attempt
+                        FROM review_jobs j WHERE j.id=?""",
+                        (args.request_key, args.job_id)).fetchone()
+                    if job is None:
+                        parser.error("任务不存在")
+                value: object = {"id": create_comparison(
+                    store, settings, args.job_id, ComparisonCreate(
+                        source_attempt=job["source_attempt"], previous_id=args.previous_id,
+                        request_key=args.request_key,
+                    ),
+                )}
+            elif args.command == "report":
+                value = report(store, args.id)
+            else:
+                value = {"cancel_requested": cancel(store, args.id)}
+        except ValueError as error:
+            parser.error(str(error))
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 

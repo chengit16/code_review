@@ -9,7 +9,6 @@ import { DesignProvider } from "../app/DesignProvider";
 import { ConfigHistoryPage } from "../pages/ConfigHistoryPage";
 import { ListStatusNav } from "../ui/ListControls";
 import { ListTable } from "../ui/ListTable";
-import { listReturnSearch, listReturnTarget } from "../ui/listReturn";
 import { useLocalList } from "../ui/useLocalList";
 
 it("查询数量未知时显示横线，已确认的零状态不冒充未知", async () => {
@@ -36,13 +35,6 @@ it("本地完整数组先搜索再计数，重置本列表页码但保留其他�
   expect(screen.getByText("已确认 1 条 / 当前 0 条 / 第 1 页")).toBeVisible();
   expect(screen.getByText(/repo_q=/)).toHaveTextContent("audit_page=3");
   expect(screen.getByText(/repo_q=/)).not.toHaveTextContent("repo_page");
-});
-
-it("详情返回只接受列表白名单，不携带任意路径、令牌或过长正文", () => {
-  const source = new URLSearchParams({ status: "open", page: "3", q: "合成", token: "synthetic-secret", return: "https://outside.invalid", category: "x".repeat(201) });
-  const target = listReturnTarget(listReturnSearch(source));
-  expect(target).toBe("/improvements?status=open&page=3&q=%E5%90%88%E6%88%90");
-  expect(listReturnTarget("?list=theme_page%3D2", true)).toBe("/improvements?theme_page=2&view=themes");
 });
 
 it("表格一个单元格保留多项事实并包为一个窄屏内容区", () => {

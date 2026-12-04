@@ -150,7 +150,7 @@ def register_auth(app: FastAPI, store: Store,
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM management_sessions WHERE expires_at<=CURRENT_TIMESTAMP")
-            row = db.execute("SELECT * FROM management_users WHERE username=? COLLATE NOCASE",
+            row = db.execute("SELECT * FROM management_users WHERE lower(username)=lower(?)",
                              (payload.username,)).fetchone()
             now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
             locked = bool(row and row["locked_until"] and row["locked_until"] > now)
@@ -234,7 +234,7 @@ def register_auth(app: FastAPI, store: Store,
         password_hash = hash_password(payload.password)
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            if db.execute("SELECT 1 FROM management_users WHERE username=? COLLATE NOCASE",
+            if db.execute("SELECT 1 FROM management_users WHERE lower(username)=lower(?)",
                           (payload.username,)).fetchone():
                 raise HTTPException(409, "用户名已存在")
             cursor = db.execute("""INSERT INTO management_users(username,password_hash,role)

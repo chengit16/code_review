@@ -23,8 +23,10 @@ def overview_snapshot(store: Store) -> dict[str, Any]:
     with store.connection() as db:
         db.execute("BEGIN")
         summary = dict(db.execute(f"""SELECT COUNT(*) AS total,
-            SUM(status='queued') AS queued, SUM(status='running') AS running,
-            SUM({status_sql()}='complete') AS complete, SUM(status='failed') AS historical_failed
+            COUNT(*) FILTER(WHERE status='queued') AS queued,
+            COUNT(*) FILTER(WHERE status='running') AS running,
+            COUNT(*) FILTER(WHERE {status_sql()}='complete') AS complete,
+            COUNT(*) FILTER(WHERE status='failed') AS historical_failed
             FROM review_jobs j""").fetchone())
         summary = {key: value or 0 for key, value in summary.items()}
         summary["repositories"] = db.execute("SELECT COUNT(*) FROM repositories").fetchone()[0]
@@ -47,11 +49,11 @@ def overview_snapshot(store: Store) -> dict[str, Any]:
                       "severity_counts": severity_counts}
         # 与活动视图共用集合；多条活动补审仍只计一个任务，运行优先。
         activity = dict(db.execute(f"""SELECT COUNT(*) AS total,
-            COALESCE(SUM(is_running),0) AS running,
-            COALESCE(SUM(NOT is_running),0) AS queued FROM (
+            COUNT(*) FILTER(WHERE is_running) AS running,
+            COUNT(*) FILTER(WHERE NOT is_running) AS queued FROM (
                 SELECT j.status='running' OR EXISTS (SELECT 1 FROM review_recoveries b
                     WHERE b.job_id=j.id AND b.status='running') AS is_running
-                FROM review_jobs j WHERE {task_view_clause('active')})""").fetchone())
+                FROM review_jobs j WHERE {task_view_clause('active')}) AS tasks""").fetchone())
         for key, view in (("attention", "attention"),
                           ("notification_failed", "notification_failed")):
             summary[key] = db.execute(

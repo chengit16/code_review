@@ -15,7 +15,7 @@ CUTOFF = "2026-11-08 16:00:00"
 
 @pytest.fixture
 def database(tmp_path: Path) -> Iterator[sqlite3.Connection]:
-    """仅建临时 schema 54 库；一条旧任务、一条恰好零点的任务及各自反馈。"""
+    """在当前版本的临时库保存旧任务、恰好零点的任务及各自反馈。"""
 
     path = tmp_path / "app.db"
     Store(path).migrate()

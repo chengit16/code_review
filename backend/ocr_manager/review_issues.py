@@ -323,8 +323,9 @@ def register_review_issues(app: FastAPI, store: Store, admin: Any) -> None:
                        (payload.target_id, issue_id))
             db.execute("""UPDATE review_issues SET status='merged',merged_into_id=?,
                 closed_at=CURRENT_TIMESTAMP WHERE id=?""", (payload.target_id, issue_id))
-            db.execute("""UPDATE review_issues SET last_seen_at=MAX(last_seen_at,?) WHERE id=?""",
-                       (source["last_seen_at"], payload.target_id))
+            db.execute("""UPDATE review_issues SET last_seen_at=?
+                WHERE id=? AND last_seen_at<?""",
+                       (source["last_seen_at"], payload.target_id, source["last_seen_at"]))
             db.execute("""INSERT INTO review_issue_events
                 (issue_id,old_status,new_status,actor,note) VALUES(?,'open','merged',?,?)""",
                 (issue_id, request.state.identity["username"], f"并入问题 #{payload.target_id}"))
