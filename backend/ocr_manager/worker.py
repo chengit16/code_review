@@ -100,6 +100,20 @@ def worker_is_running(data_dir: Path) -> bool:
         os.close(descriptor)
 
 
+def worker_is_running_for_settings(store: Store, settings: Settings) -> bool:
+    """单节点沿用本机进程锁；路线 B 多 Worker 通过 PostgreSQL 节点租约判定在线状态。"""
+
+    if settings.worker_mode == "multi":
+        from ocr_manager.multi_worker_leases import has_active_worker_nodes
+        from ocr_manager.postgres_store import PostgresStore
+
+        if not isinstance(store, PostgresStore):
+            return False
+        store.require_multi_worker_schema()
+        return has_active_worker_nodes(store)
+    return worker_is_running(settings.data_dir)
+
+
 def review_settings(
     store: Store, settings: Settings, repository_id: int | None = None
 ) -> tuple[Settings, int]:
@@ -1043,7 +1057,7 @@ def execute_backfill(store: Store, settings: Settings, backfill: dict[str, Any])
 
 
 def main() -> None:
-    """启动单实例 Worker 并在重启后恢复未确认任务。"""
+    """按配置启动单协调器（路线 A）或多 Worker 租约调度器（路线 B）。"""
 
     logging.basicConfig(level=logging.INFO)
     # 飞书 Webhook 的完整 URL 含令牌，禁止 HTTP 客户端在 INFO 日志中记录请求地址。
@@ -1055,14 +1069,26 @@ def main() -> None:
         LOGGER.warning("Agent 影子评审未启用：%s", settings.agent_review_error)
     with worker_lock(settings.data_dir), closing(Store.from_settings(settings)) as store:
         store.migrate()
-        from ocr_manager.worker_scheduler import WorkerScheduler
+        if settings.worker_mode == "multi":
+            from ocr_manager.multi_worker_scheduler import MultiWorkerScheduler
+            from ocr_manager.postgres_store import PostgresStore
 
-        with store.worker_owner():
-            store.recover()
-            with WorkerScheduler(store, settings) as scheduler:
+            if not isinstance(store, PostgresStore):
+                raise RuntimeError("多 Worker 模式必须使用 PostgreSQL 存储")
+            store.require_multi_worker_schema()
+            with MultiWorkerScheduler(store, settings) as scheduler:
                 while True:
                     scheduler.tick()
                     time.sleep(0.25)
+        else:
+            from ocr_manager.worker_scheduler import WorkerScheduler
+
+            with store.worker_owner():
+                store.recover()
+                with WorkerScheduler(store, settings) as scheduler:
+                    while True:
+                        scheduler.tick()
+                        time.sleep(0.25)
 
 
 if __name__ == "__main__":

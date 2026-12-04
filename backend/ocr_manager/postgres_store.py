@@ -13,9 +13,15 @@ from psycopg.types.json import set_json_loads
 from psycopg_pool import ConnectionPool, PoolTimeout
 
 from ocr_manager.postgres_backup import database_identity
-from ocr_manager.postgres_schema import PG_OPTIONS, WORKER_LOCK, WRITER_LOCK
+from ocr_manager.postgres_schema import (
+    PG_OPTIONS,
+    ROUTE_B_PG_SCHEMA_VERSION,
+    SUPPORTED_PG_SCHEMA_VERSIONS,
+    WORKER_LOCK,
+    WRITER_LOCK,
+)
 from ocr_manager.postgres_sql import compile_sql
-from ocr_manager.storage import SCHEMA_VERSION, Store
+from ocr_manager.storage import Store
 
 RowTuple = tuple[Any, ...]
 Parameters = Sequence[Any] | Mapping[str, Any]
@@ -153,13 +159,34 @@ class PostgresStore(Store):
 
     def __init__(self, path: Path, dsn: str) -> None:
         super().__init__(path)
+        self._dsn = dsn
         self._owner: int | None = None
+        self._schema_version: int | None = None
         self._pool: ConnectionPool[psycopg.Connection[RowTuple]] = ConnectionPool(
             dsn, kwargs={"options": PG_OPTIONS + " -c statement_timeout=30000",
                          "connect_timeout": 5, "cursor_factory": psycopg.ClientCursor},
             min_size=0, max_size=16, timeout=5, open=False, configure=_configure_connection,
         )
         self._pool.open()
+
+    @property
+    def dsn(self) -> str:
+        """向受控多 Worker 租约仓储暴露当前连接串，不写入日志或监控输出。"""
+
+        return self._dsn
+
+    @property
+    def schema_version(self) -> int | None:
+        """返回最近一次 migrate 核对到的 PostgreSQL schema 版本。"""
+
+        return self._schema_version
+
+    @contextmanager
+    def raw_connection(self) -> Iterator[psycopg.Connection[RowTuple]]:
+        """借用原生 Psycopg 连接供方案 B 行锁与 SKIP LOCKED 事务使用，不附加单写栅栏。"""
+
+        with self._pool.connection() as db:
+            yield db
 
     def close(self) -> None:
         """释放本进程的连接池资源。"""
@@ -195,8 +222,17 @@ class PostgresStore(Store):
                 version = db.execute("SELECT MAX(version) FROM ocr_schema_migrations").fetchone()
         except sqlite3.Error:
             raise RuntimeError("无法读取 PostgreSQL 库版本，请核对连接和迁移状态") from None
-        if version is None or version[0] != SCHEMA_VERSION:
+        if version is None or version[0] not in SUPPORTED_PG_SCHEMA_VERSIONS:
             raise RuntimeError("PostgreSQL 库版本与当前程序不匹配")
+        self._schema_version = int(version[0])
+
+    def require_multi_worker_schema(self) -> None:
+        """路线 B 多 Worker 启动前必须确认 PostgreSQL 已升级至 v60。"""
+
+        if self._schema_version is None:
+            self.migrate()
+        if (self._schema_version or 0) < ROUTE_B_PG_SCHEMA_VERSION:
+            raise RuntimeError("多 Worker 模式需要 PostgreSQL v60 迁移，请先执行 --upgrade-v60")
 
     @contextmanager
     def worker_owner(self) -> Iterator[None]:

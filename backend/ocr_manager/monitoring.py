@@ -49,7 +49,13 @@ def backup_conditions(backup: dict[str, Any]) -> dict[str, bool]:
     return conditions
 
 
-def operations_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[str, Any]:
+def operations_snapshot(
+    store: Store,
+    data_dir: Path,
+    backup_dir: Path,
+    *,
+    worker_mode: str = "single",
+) -> dict[str, Any]:
     """由活动库计算指标，备份只检查当前数据库的最近归档。"""
 
     with store.connection() as db:
@@ -109,7 +115,7 @@ def operations_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[
                 alerts.append("最早任务已等待超过 30 分钟")
         except ValueError:
             alerts.append("队列时间格式无效")
-    return {"scheduler": scheduler_snapshot(store),
+    return {"scheduler": scheduler_snapshot(store, worker_mode=worker_mode),
             "conclusion_candidates": conclusions,
             "execution_jobs": execution_jobs, "recovery_jobs": recovery_jobs,
             "recovery_deliveries": recovery_deliveries,

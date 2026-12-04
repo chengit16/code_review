@@ -109,9 +109,31 @@ def stop_slots(store: Store, owner: str) -> None:
             heartbeat_at=CURRENT_TIMESTAMP,finished_at=CURRENT_TIMESTAMP WHERE owner=?""", (owner,))
 
 
-def scheduler_snapshot(store: Store) -> dict[str, Any]:
-    """返回受保护运维页所需的安全执行事实，心跳过期只提示异常，不自动抢占。"""
+def scheduler_snapshot(store: Store, *, worker_mode: str = "single") -> dict[str, Any]:
+    """返回受保护运维页所需的安全执行事实；单节点为进程栅栏，多节点为租约栅栏。"""
 
+    if worker_mode == "multi":
+        from ocr_manager.multi_worker_leases import multi_worker_cluster_snapshot
+        from ocr_manager.postgres_store import PostgresStore
+
+        config = read_scheduler_config(store)
+        if isinstance(store, PostgresStore):
+            store.require_multi_worker_schema()
+            cluster = multi_worker_cluster_snapshot(store)
+            active_workers = int(cluster["active_worker_count"])
+            running = int(cluster["running_model_tasks"])
+            limit = config["model_task_concurrency"] if active_workers > 0 else None
+            return {
+                "model_task_concurrency": config["model_task_concurrency"],
+                "config_version": config["version"],
+                "applied_concurrency": limit,
+                "applied_version": config["version"] if active_workers > 0 else None,
+                "running_model_tasks": running,
+                "draining": limit is not None and running > limit,
+                "slots": [],
+                "recovery_policy": "multi_worker_lease_fence",
+                **cluster,
+            }
     with store.connection() as db:
         slots = [dict(row) for row in db.execute("""SELECT *,
             MAX(0,CAST((julianday('now')-julianday(heartbeat_at))*86400 AS INTEGER))

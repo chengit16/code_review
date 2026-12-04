@@ -21,14 +21,16 @@ from ocr_manager.storage import Store
 def alert_conditions(store: Store, settings: Settings, queue_minutes: int) -> dict[str, bool]:
     """Worker 锁检查独立于评审循环，因此长评审不会阻止检测进程停止。"""
 
-    from ocr_manager.worker import worker_is_running
+    from ocr_manager.worker import worker_is_running_for_settings
 
-    metrics = operations_snapshot(store, settings.data_dir, settings.backup_path)
+    metrics = operations_snapshot(
+        store, settings.data_dir, settings.backup_path, worker_mode=settings.worker_mode
+    )
     oldest = metrics["oldest_pending_at"]
     delayed = bool(oldest and datetime.now(UTC) - datetime.strptime(
         oldest, "%Y-%m-%d %H:%M:%S"
     ).replace(tzinfo=UTC) > timedelta(minutes=queue_minutes))
-    return {"Worker 未运行": not worker_is_running(settings.data_dir),
+    return {"Worker 未运行": not worker_is_running_for_settings(store, settings),
             "队列等待超时": delayed,
             "存在失败或部分完成的评审": bool(metrics["jobs"].get("failed") or
                                           metrics["jobs"].get("partial")),

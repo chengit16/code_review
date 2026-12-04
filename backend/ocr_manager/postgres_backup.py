@@ -21,8 +21,7 @@ import psycopg
 from cryptography.fernet import InvalidToken
 
 from ocr_manager.postgres_backup_tools import run_tool, validate_credentials
-from ocr_manager.postgres_schema import PG_OPTIONS
-from ocr_manager.storage import SCHEMA_VERSION
+from ocr_manager.postgres_schema import PG_OPTIONS, SUPPORTED_PG_SCHEMA_VERSIONS
 
 BACKUP_MAX_AGE = 48 * 3600
 BACKUP_ALERT = "备份缺失、损坏或超过 48 小时"
@@ -48,7 +47,7 @@ def database_identity(db: psycopg.Connection[Any]) -> str:
     row = db.execute("""SELECT current_database(), d.oid, m.version, m.installed_at
         FROM pg_database d CROSS JOIN public.ocr_schema_migrations m
         WHERE d.datname=current_database() ORDER BY m.version DESC LIMIT 1""").fetchone()
-    if not row or row[2] != SCHEMA_VERSION:
+    if not row or row[2] not in SUPPORTED_PG_SCHEMA_VERSIONS:
         raise RuntimeError("PostgreSQL 库版本与当前归档工具不匹配")
     identity = (db.info.host, db.info.port, row[0], row[1], row[3].astimezone(UTC).isoformat())
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()[:32]
@@ -126,7 +125,8 @@ def _inspect(bundle: Path) -> tuple[datetime, str]:
     _directory(bundle)
     metadata = _read_json(bundle / MANIFEST)
     expected = metadata.get("digests")
-    if (metadata.get("version") != SCHEMA_VERSION or not isinstance(expected, dict)
+    if (metadata.get("version") not in SUPPORTED_PG_SCHEMA_VERSIONS
+            or not isinstance(expected, dict)
             or any(expected.get(name) != _checksum(bundle / name) for name in (ARCHIVE, PRIVATE))):
         raise ValueError("PostgreSQL 归档版本、配对文件或校验摘要不一致")
     key = _read_json(bundle / PRIVATE).get("OCR_APP_MASTER_KEY")
@@ -225,6 +225,10 @@ def create_backup(
                 with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
                     db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
                     identity = database_identity(db)
+                    version_row = db.execute(
+                        "SELECT MAX(version) FROM public.ocr_schema_migrations"
+                    ).fetchone()
+                    schema_version = int(version_row[0]) if version_row else 59
                     validate_credentials(db, key)
                     exported = db.execute(
                         "SELECT pg_export_snapshot(),transaction_timestamp()"
@@ -239,7 +243,7 @@ def create_backup(
                 run_tool("pg_restore", ["--file=-", str(archive)], bin_dir=bin_dir)
                 _sync(archive)
                 _write_json(bundle / PRIVATE, {"OCR_APP_MASTER_KEY": key})
-                _write_json(bundle / MANIFEST, {"version": SCHEMA_VERSION,
+                _write_json(bundle / MANIFEST, {"version": schema_version,
                     "snapshot_at": timestamp.astimezone(UTC).isoformat(),
                     "digests": {name: _checksum(bundle / name) for name in (ARCHIVE, PRIVATE)}})
                 _sync(bundle)

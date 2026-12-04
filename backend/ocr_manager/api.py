@@ -58,7 +58,7 @@ from ocr_manager.setup_api import register_setup
 from ocr_manager.storage import Store
 from ocr_manager.task_control import register_task_control
 from ocr_manager.webhook import parse_merge_event, verify_webhook
-from ocr_manager.worker import config_hash, worker_is_running
+from ocr_manager.worker import config_hash, worker_is_running_for_settings
 
 LOGGER = logging.getLogger(__name__)
 
@@ -559,7 +559,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "status": "ok",
             "auth_mode": "users" if users_mode(store) else "dev" if config.dev_mode else "admin",
-            "worker": "running" if worker_is_running(config.data_dir) else "stopped",
+            "worker": "running" if worker_is_running_for_settings(store, config) else "stopped",
         }
 
     @app.get("/api/repositories", dependencies=[admin])

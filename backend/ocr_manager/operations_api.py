@@ -107,7 +107,9 @@ def register_operations(app: FastAPI, store: Store, settings: Settings, admin: A
     def operations() -> dict[str, Any]:
         """展示队列、失败、磁盘和同目录约定下的成对备份状态。"""
 
-        return operations_snapshot(store, settings.data_dir, settings.backup_path)
+        return operations_snapshot(
+            store, settings.data_dir, settings.backup_path, worker_mode=settings.worker_mode
+        )
 
     @app.get("/api/reconciliation", dependencies=[admin])
     def reconciliation_report() -> dict[str, Any]:

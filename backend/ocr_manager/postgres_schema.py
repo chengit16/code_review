@@ -1,4 +1,4 @@
-"""显式安装 PostgreSQL v59，或登记当前轮已恢复并核对的 v59 基线。"""
+"""显式安装 PostgreSQL v59/v60，或升级、登记当前已验证的基线。"""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ SQL_DIR = Path(__file__).parent
 PG_OPTIONS = "-c search_path=pg_catalog,public -c timezone=UTC -c lock_timeout=5000"
 WRITER_LOCK = (59160, 1)
 WORKER_LOCK = (59160, 2)
+BASE_PG_SCHEMA_VERSION = 59
+ROUTE_B_PG_SCHEMA_VERSION = 60
+SUPPORTED_PG_SCHEMA_VERSIONS = frozenset({BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION})
 
 SEEDS = """
 INSERT INTO alert_config(id) VALUES(1);
@@ -48,14 +51,22 @@ def _check_catalog(db: psycopg.Connection, schema: str, triggers: str) -> None:
         raise RuntimeError("现有 PostgreSQL 库与已迁移并安装触发器的 v59 基线不一致")
 
 
-def install_schema(dsn: str, *, adopt_v59: bool = False) -> None:
+def install_schema(
+    dsn: str,
+    *,
+    adopt_v59: bool = False,
+    target_version: int = BASE_PG_SCHEMA_VERSION,
+) -> None:
     """在一个事务中安装空库；登记已有副本时先核对表、约束、索引和触发器。"""
 
     if not dsn:
         raise RuntimeError("请配置 OCR_APP_POSTGRES_DSN")
+    if target_version not in SUPPORTED_PG_SCHEMA_VERSIONS:
+        raise RuntimeError(f"不支持的 PostgreSQL 目标版本：{target_version}")
     schema = (SQL_DIR / "postgres_v59_schema.sql").read_text(encoding="utf-8")
     triggers = (SQL_DIR / "postgres_v59_triggers.sql").read_text(encoding="utf-8")
     runtime = (SQL_DIR / "postgres_v59_runtime.sql").read_text(encoding="utf-8")
+    v60_sql = (SQL_DIR / "postgres_v60_multi_worker.sql").read_text(encoding="utf-8")
     # 迁移角色持有写栅栏，业务进程只检查已登记的版本，不在启动时执行 DDL。
     with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
         if db.info.server_version < 160000:
@@ -63,8 +74,20 @@ def install_schema(dsn: str, *, adopt_v59: bool = False) -> None:
         db.execute("SELECT pg_advisory_xact_lock(%s, %s)", WRITER_LOCK)
         marker = db.execute("SELECT to_regclass('public.ocr_schema_migrations')").fetchone()
         if marker and marker[0]:
-            versions = db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
-            if versions.fetchall() != [(59,)]:
+            versions = [
+                int(row[0])
+                for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
+            ]
+            if versions == [BASE_PG_SCHEMA_VERSION] and target_version == ROUTE_B_PG_SCHEMA_VERSION:
+                db.execute("SET LOCAL search_path TO public")
+                db.execute(v60_sql, prepare=False)
+                return
+            expected = (
+                [BASE_PG_SCHEMA_VERSION]
+                if target_version == BASE_PG_SCHEMA_VERSION
+                else [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION]
+            )
+            if versions != expected:
                 raise RuntimeError("PostgreSQL 库版本与当前迁移不匹配")
             return
         db.execute("SET LOCAL search_path TO public")
@@ -75,23 +98,68 @@ def install_schema(dsn: str, *, adopt_v59: bool = False) -> None:
             db.execute(SEEDS, prepare=False)
             db.execute(triggers, prepare=False)
         db.execute(runtime, prepare=False)
+        if target_version == ROUTE_B_PG_SCHEMA_VERSION:
+            db.execute(v60_sql, prepare=False)
+
+
+def upgrade_to_v60(dsn: str) -> None:
+    """将已安装的 PostgreSQL v59 库单事务升级至路线 B 多 Worker 所需的 v60。"""
+
+    if not dsn:
+        raise RuntimeError("请配置 OCR_APP_POSTGRES_DSN")
+    v60_sql = (SQL_DIR / "postgres_v60_multi_worker.sql").read_text(encoding="utf-8")
+    with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
+        if db.info.server_version < 160000:
+            raise RuntimeError("PostgreSQL 需要版本 16 或以上")
+        db.execute("SELECT pg_advisory_xact_lock(%s, %s)", WRITER_LOCK)
+        marker = db.execute("SELECT to_regclass('public.ocr_schema_migrations')").fetchone()
+        if not marker or not marker[0]:
+            raise RuntimeError("目标 PostgreSQL 库尚未完成 v59 基线安装")
+        versions = [
+            int(row[0])
+            for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
+        ]
+        if versions == [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION]:
+            return
+        if versions != [BASE_PG_SCHEMA_VERSION]:
+            raise RuntimeError("PostgreSQL 库版本不是可升级的 v59 基线")
+        db.execute("SET LOCAL search_path TO public")
+        db.execute(v60_sql, prepare=False)
 
 
 def main() -> None:
     """通过进程私有配置定位 PostgreSQL；错误输出只包含类别。"""
 
-    parser = argparse.ArgumentParser(description="安装或登记 PostgreSQL v59 数据库")
+    parser = argparse.ArgumentParser(description="安装、升级或登记 PostgreSQL 数据库")
     parser.add_argument(
         "--adopt-v59", action="store_true", help="登记已经恢复且包含触发器的 v59 副本"
     )
+    parser.add_argument(
+        "--target-version",
+        type=int,
+        choices=(BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION),
+        default=BASE_PG_SCHEMA_VERSION,
+        help="目标 PostgreSQL schema 版本（59 为路线 A，60 启用路线 B 多 Worker）",
+    )
+    parser.add_argument(
+        "--upgrade-v60",
+        action="store_true",
+        help="将已安装的 PostgreSQL v59 升级至 v60（路线 B 多 Worker 租约表与索引）",
+    )
     args = parser.parse_args()
     try:
-        install_schema(load_settings().postgres_dsn, adopt_v59=args.adopt_v59)
+        dsn = load_settings().postgres_dsn
+        if args.upgrade_v60:
+            upgrade_to_v60(dsn)
+            ready_version = ROUTE_B_PG_SCHEMA_VERSION
+        else:
+            install_schema(dsn, adopt_v59=args.adopt_v59, target_version=args.target_version)
+            ready_version = args.target_version
     except psycopg.Error as error:
         parser.exit(1, f"PostgreSQL 迁移失败（{error.sqlstate or type(error).__name__}）\n")
     except RuntimeError as error:
         parser.exit(1, f"{error}\n")
-    print("PostgreSQL v59 已就绪")
+    print(f"PostgreSQL v{ready_version} 已就绪")
 
 
 if __name__ == "__main__":

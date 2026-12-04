@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlparse
 
 from ocr_manager.agent_review_config import AgentReviewConfig, load_agent_config
+
+WORKER_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+WorkerMode = Literal["single", "multi"]
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,10 @@ class Settings:
     agent_review_error: str | None = None
     postgres_dsn: str = field(default="", repr=False)
     backup_dir: Path | None = None
+    worker_mode: WorkerMode = "single"
+    worker_id: str = ""
+    worker_lease_seconds: int = 30
+    shared_artifact_dir: Path | None = None
 
     @property
     def backup_path(self) -> Path:
@@ -159,6 +168,27 @@ def load_settings() -> Settings:
     except ValueError as error:
         agent_review_error = str(error)
     backup_dir = setting("OCR_APP_BACKUP_DIR").strip()
+    postgres_dsn = setting("OCR_APP_POSTGRES_DSN").strip()
+    raw_worker_mode = setting("OCR_APP_WORKER_MODE", "single").strip().lower()
+    if raw_worker_mode not in {"single", "multi"}:
+        raise RuntimeError("OCR_APP_WORKER_MODE 必须是 single 或 multi")
+    worker_mode: WorkerMode = "multi" if raw_worker_mode == "multi" else "single"
+    worker_id = setting("OCR_APP_WORKER_ID").strip()
+    if worker_id and not WORKER_ID_PATTERN.fullmatch(worker_id):
+        raise RuntimeError("OCR_APP_WORKER_ID 仅支持 1 至 64 位字母、数字、点、下划线或连字符")
+    try:
+        worker_lease_seconds = int(setting("OCR_APP_WORKER_LEASE_SECONDS", "30"))
+    except ValueError as error:
+        raise RuntimeError("OCR_APP_WORKER_LEASE_SECONDS 必须是整数") from error
+    if not 2 <= worker_lease_seconds <= 600:
+        raise RuntimeError("OCR_APP_WORKER_LEASE_SECONDS 必须在 2 到 600 秒之间")
+    shared_artifact_raw = setting("OCR_APP_SHARED_ARTIFACT_DIR").strip()
+    shared_artifact_dir = Path(shared_artifact_raw).resolve() if shared_artifact_raw else None
+    if worker_mode == "multi":
+        if not postgres_dsn:
+            raise RuntimeError("多 Worker 模式必须配置 OCR_APP_POSTGRES_DSN")
+        if shared_artifact_dir is None:
+            raise RuntimeError("多 Worker 模式必须配置跨机可读的 OCR_APP_SHARED_ARTIFACT_DIR")
     return Settings(
         data_dir=Path(setting("OCR_APP_DATA_DIR", ".local-data")).resolve(),
         admin_token=admin_token,
@@ -182,6 +212,10 @@ def load_settings() -> Settings:
         review_recovery_max_total_tokens=recovery_tokens,
         agent_review=agent_review,
         agent_review_error=agent_review_error,
-        postgres_dsn=setting("OCR_APP_POSTGRES_DSN").strip(),
+        postgres_dsn=postgres_dsn,
         backup_dir=Path(backup_dir).resolve() if backup_dir else None,
+        worker_mode=worker_mode,
+        worker_id=worker_id,
+        worker_lease_seconds=worker_lease_seconds,
+        shared_artifact_dir=shared_artifact_dir,
     )

@@ -183,3 +183,73 @@ PYTHONPATH=backend .venv/bin/python "$drill_dir/cutover_drill.py"
 - 正式备份任务加载即成功归档。恢复到空库后逐表校验行内容、触发器和序列，主备运维接口均显示备份健康。已加载的日历为每天 03:00，下一次定时结果待 2026-12-05 核对。正式飞书告警配置处于关闭状态，尚无告警收件目标。
 - 核对了 5 个启用项目的目标分支和 Push 活动，停写窗口内没有发现匹配的 Push。现有 GitLab 令牌没有 Webhook 投递日志读取权限。公网回调路径的只读探测返回 `405`、`Allow: POST` 和应用请求标识，确认请求可到达应用。真实评审和飞书送达随下一笔合格业务事件验收。
 - 最终 SQLite 成对快照和原工件目录已保留。正式流量恢复后，如需回退，依照首写后流程转回 PostgreSQL 新增事实及工件。脱敏核对与备份恢复结果存放在运行目录下的 `maintenance` 切库记录中。
+
+## 路线 B 双 Worker 接管副本演练
+
+2026-12-04 在隔离的 PostgreSQL 16 演练实例上，从 `ocr-rehearsal-with-store.dump` 恢复独立副本库 `ocr_route_b_rehearsal`，在不修改现有 v59 业务表、20 个业务触发器及线上路线 A 程序与实例的前提下，附加方案 B 租约原型表（`worker_nodes`、`task_leases`、`task_takeover_audit`、`shared_artifacts`）与数据库层部分唯一索引（`uq_task_leases_active_model_repo`、`uq_task_leases_active_event_repo`），启动两个独立 Worker 子进程（各自维护独立本机数据与 Git 缓存目录，统一使用受限运行角色 `ocr_pg_rehearsal_runtime`，共用受控共享工件目录与本地合成飞书服务）完成全场景演练，总耗时 21.466 秒。
+
+| 验收项 | 实际结果 |
+| --- | --- |
+| 副本基线与权限 | 恢复并校验 67 张原业务表、14,819 历史行、20 个 v59 业务触发器与版本 `59`。受限运行角色 `ocr_pg_rehearsal_runtime` 执行建表 DDL 被拒绝。演练结束后 20 个触发器保持有效。 |
+| 双 Worker 并发、配额、FIFO 与互斥 | 全局配额为 2 时，两个 Worker 子进程在 3 个本地合成 Git 仓库上真实并行执行（峰值活跃模型任务为 2，5 次评审由 `worker-a` 完成 3 次、`worker-b` 完成 2 次），各自维护独立 Git 缓存与本机 `flock`。同仓库提交严格按 `(101,0) → (101,1) → (102,0)` 串行。同仓库存在在途初审时，另一 Worker 无法领取补审或 Agent，且部分唯一索引在数据库层直接拒绝同仓库第二条活跃模型租约。配额调降至 1 后未出现超领。 |
+| `SIGKILL` 失联与过期接管 | `worker-a` 领取事件、评审与飞书投递（代次均为 1）后，租约到期前 `worker-b` 回收与领取均为 0。向 `worker-a` 发送 `SIGKILL`（退出码 `-9`）并等待 2.0 秒租约到期后，`worker-b` 原子回收 3 项任务并以代次 2 接管完成（崩溃到接管完成共 4.064 秒）。`review_attempts` 记录了第 1 次 `failed/interrupted` 与第 2 次 `complete/complete`（v59 触发器自动回填）。 |
+| `SIGSTOP` 脑裂与过期写回拦截 | 向持锁的 `worker-a` 发送 `SIGSTOP` 模拟冻结，租约过期后 `worker-b` 以代次 2 接管完成评审、共享工件落盘与飞书投递。`SIGCONT` 唤醒 `worker-a` 后，其发起的过期续租、过期共享工件覆写、过期评审写回与过期投递写回全部被代次栅栏拒绝（`StaleLeaseError`），并在独立审计事务中持久化 4 条拒绝记录（`stale_renew_rejected: 1`、`stale_artifact_rejected: 1`、`stale_write_rejected: 2`）；`worker-b` 的结论、共享工件与已发送状态未被覆盖。 |
+| 跨机工件可读性 | `worker-a` 完成任务 `977` 并将完整工件写入跨机受控存储后删除 `worker-a` 全部本机目录；`worker-b` 在空白本机目录领取后续投递，通过 `shared_artifacts` 元数据读取共享工件并校验 SHA-256 摘要一致后完成投递。 |
+| 外部副作用与回执丢失 | 投递事务提交后模拟应用层回执丢失时，`worker-b` 不重复发送（合成飞书共收 1 次）。付费补审、Agent（保留 `unknown` 调用与 `reserved_tokens=120`）和补充通知在跨过外部边界后遭遇 `SIGKILL`，租约过期只落失败终态并写 `finalize_uncertain_external` 审计，自动重放为 0。初审通知在写库提交前崩溃时，租约过期触发有限重发，两次请求保留相同 `job_id` 与 `correlation_id` 供核对。 |
+| 演练清理与线上隔离 | 演练脚本退出时已自动停止隔离 PostgreSQL 实例。演练前后线上路线 A 的 `8781` 与 `8000` 健康检查均返回 `ok` 且 `worker: running`，线上程序、数据与配置未受任何改动。 |
+
+演练脚本、SQL 原型及 JSON 报告保存在 `.local-data/postgresql-rehearsal-v59.7kV4cC/route-b-drill/`（含 `route_b_leases.sql`、`route_b_coordinator.py`、`route_b_worker_proc.py`、`route_b_drill.py`、`run_route_b_drill.sh` 与 `route-b-takeover-report.json`）。本轮演练同时暴露并修正了两个在正式设计路线 B 时必须保留的实现要点：代次栅栏拒绝审计必须在独立短事务中提交（避免随被回滚的业务写回事务一同丢失），以及 `review_issue_occurrences.finding_id` 为 PostgreSQL 生成列，写入时不得显式插入。
+
+可从项目根目录直接复跑本轮演练（自动启动隔离演练 PostgreSQL 并在结束后停止）：
+
+```bash
+zsh .local-data/postgresql-rehearsal-v59.7kV4cC/route-b-drill/run_route_b_drill.sh
+```
+
+## 路线 B 正式设计与代码实现
+
+2026-12-04 在副本演练基础上完成路线 B 的正式后端设计与实现。路线 B 以显式配置开启（默认仍为路线 A 单协调器 `OCR_APP_WORKER_MODE=single`），保持对 SQLite 与 PostgreSQL v59 的完全向后兼容，线上现网实例继续运行路线 A，未做发布切换。
+
+| 模块 | 实现内容 | 关键边界与不变量 |
+| --- | --- | --- |
+| 配置与启动校验 | [config.py](../backend/ocr_manager/config.py) 新增 `OCR_APP_WORKER_MODE`（`single`/`multi`，默认 `single`）、`OCR_APP_WORKER_ID`、`OCR_APP_WORKER_LEASE_SECONDS`（2～600 秒，默认 30 秒）与 `OCR_APP_SHARED_ARTIFACT_DIR`。 | `multi` 模式强制要求同时配置 PostgreSQL DSN 与跨机共享工件目录，启动阶段 fail-fast 校验，不允许静默退回本机目录或 SQLite。 |
+| PostgreSQL v60 迁移与备份兼容 | 新增 [postgres_v60_multi_worker.sql](../backend/ocr_manager/postgres_v60_multi_worker.sql)，扩展 [postgres_schema.py](../backend/ocr_manager/postgres_schema.py)、[postgres_store.py](../backend/ocr_manager/postgres_store.py) 与 [postgres_backup.py](../backend/ocr_manager/postgres_backup.py)。 | 新增 `worker_nodes`、`task_leases`、`task_takeover_audit`、`shared_artifacts` 与部分唯一索引 `uq_task_leases_active_model_repo`、`uq_task_leases_active_event_repo`，不改写 v59 原表与 20 个触发器。支持空库 `--target-version 60` 与旧库单事务 `--upgrade-v60`；v59 与 v60 均支持在线归档与恢复校验。 |
+| 跨机受控共享工件 | 新增 [shared_artifacts.py](../backend/ocr_manager/shared_artifacts.py)（`SharedArtifactStore`）。 | 先写 `.staging/` 并计算 SHA-256，仅在数据库代次栅栏事务确认所有权后原子落盘至 `jobs/<id>/attempt-<n>-gen-<g>/result.json`；跨机读取强制校验相对键格式、目录边界、非符号链接及 SHA-256 摘要。 |
+| 多 Worker 租约与代次栅栏 | 新增 [multi_worker_leases.py](../backend/ocr_manager/multi_worker_leases.py)（`MultiWorkerLeaseStore`）。 | 不持单协调器会话锁；模型通道行锁锁定 `worker_scheduler_settings(id=1)` 保障跨 Worker 全局配额，结合 `FOR UPDATE SKIP LOCKED` 与部分唯一索引实现同仓库 FIFO 和跨初审/补审/Agent 互斥；续租与写回拦截审计均在独立短事务提交，避免随回滚丢失；过期租约回收保持付费补审、Agent 与补充通知不自动重放。 |
+| 带栅栏写回与调度器 | 新增 [multi_worker_writeback.py](../backend/ocr_manager/multi_worker_writeback.py) 与 [multi_worker_scheduler.py](../backend/ocr_manager/multi_worker_scheduler.py)。 | 所有事件、评审、共享工件、通知写回均在 `fenced_transaction` 内与租约推进原子提交；`MultiWorkerScheduler` 定期刷新节点心跳与在途任务租约、回收过期租约并按全局配额并发领取。 |
+| 运行入口与监控 | 接入 [worker.py](../backend/ocr_manager/worker.py)、[api.py](../backend/ocr_manager/api.py)、[alerts.py](../backend/ocr_manager/alerts.py)、[monitoring.py](../backend/ocr_manager/monitoring.py)、[operations_api.py](../backend/ocr_manager/operations_api.py) 与 [scheduler_state.py](../backend/ocr_manager/scheduler_state.py)。 | `multi` 模式仍用本机 `worker.lock` 防止同主机目录冲突，不申请单协调器数据库会话锁；`/api/health` 与告警通过 `worker_nodes` 活跃租约判定集群 Worker 在线状态；`/api/operations` 保持原有字段兼容并返回 `recovery_policy: "multi_worker_lease_fence"`、在线节点、活跃租约与接管审计计数。 |
+
+### 路线 B 可执行验证与结果
+
+| 检查项 | 实际结果 |
+| --- | --- |
+| 静态检查与契约 | `ruff check backend/ocr_manager backend/tests` 全量通过；`mypy backend/ocr_manager` 162 个源文件 0 错误；`python -m ocr_manager.openapi_contract` 校验通过。 |
+| 默认后端测试套件 | `pytest -q backend/tests` 762 项通过、12 项跳过（含 2 项路线 B 配置与共享工件单测，原有 SQLite 行为零回归）。 |
+| PostgreSQL v59 向后兼容 | 空库 `--target-version 59` 安装后，`test_postgres_store.py` 与 `test_postgres_backup.py` 共 10 项全部通过。 |
+| PostgreSQL v60 安装、升级与双进程集成 | 空库 `--target-version 60` 与 v59 副本 `--upgrade-v60` 均通过；在升级后的隔离副本上运行 `test_multi_worker_route_b.py` 与 `test_postgres_backup.py` 共 9 项全部通过（覆盖双调度器并发配额/FIFO/部分唯一索引、真实子进程 `SIGKILL` 接管、`SIGSTOP`/`SIGCONT` 脑裂 4 类写回拦截与独立审计、跨机工件读取、付费外部任务不重放、多 Worker `/api/health` 与 `/api/operations`，以及 v60 备份恢复）。 |
+| 线上部署状态 | 隔离演练 PostgreSQL 已停止；线上已切换至路线 B（见下节正式上线记录）。 |
+
+```bash
+# 空库直接安装 PostgreSQL v60，或将现有 v59 升级至 v60
+PYTHONPATH=backend .venv/bin/python -m ocr_manager.postgres_schema --target-version 60
+PYTHONPATH=backend .venv/bin/python -m ocr_manager.postgres_schema --upgrade-v60
+
+# 静态检查、契约与默认测试套件
+.venv/bin/ruff check backend/ocr_manager backend/tests
+.venv/bin/mypy backend/ocr_manager
+PYTHONPATH=backend .venv/bin/python -m ocr_manager.openapi_contract
+PYTHONPATH=backend .venv/bin/pytest -q backend/tests
+
+# 指向隔离 ocr_pg_test_ 专用库执行路线 B 与备份恢复集成测试
+OCR_APP_PG_TEST_DSN="host=<socket> port=<port> dbname=ocr_pg_test_route_b" \
+  PYTHONPATH=backend .venv/bin/pytest -q backend/tests/test_multi_worker_route_b.py backend/tests/test_postgres_backup.py
+```
+
+## 路线 B 正式上线结果
+
+2026-12-04（北京时间 21:12–21:24）确认上线，已将本机运行实例从路线 A（PostgreSQL v59 单协调器）平滑升级至路线 B（PostgreSQL v60 双 Worker 租约调度与跨机受控共享工件存储）。
+
+- **升级前成对备份**：在停服前使用运行中 v59 版本生成最新在线归档（`pg-11161ded43ca5768fa12a86a4b6a07ce-20261204T131227858562Z-0a403ff5`），同时保留原 `v59-20261204.oR7Av0` 发布目录、旧 `launchd` 清单及 `private.json` 副本于 `maintenance/route-b-cutover-20261204/` 供回退。
+- **发布与数据库升级**：在独立目录 `releases/v60-route-b-20261204` 通过锁定依赖离线构建 `.venv`；确认无在途评审/事件/投递后停止旧应用进程，由迁移角色单事务执行 `postgres_schema --upgrade-v60` 升级 `ocr_application`（`ocr_schema_migrations` 为 `59`、`60`），并向受限运行角色 `ocr_app` 仅授予 4 张 v60 新表的读写权限与 `task_takeover_audit_id_seq` 序列使用权限。
+- **双 Worker 与全服务验收**：启用共享工件目录 `shared-artifacts/` 与双独立 Worker 进程（`ai.open-code-review.worker` 标识 `worker-1`、`ai.open-code-review.worker-2` 标识 `worker-2` 且使用独立本机数据/Git 缓存目录 `data-worker-2/`），同步切换 `api`（8781）、`api-secondary`（8000）、`monitor`、`backup` 与 `cutover-watch-20261205` 至 v60 发布目录。
+- **线上运行事实**：`8781` 与 `8000` 的静态页面均返回 `200`，`/api/health` 均返回 `ok` 且 `worker: running`；`/api/operations` 报告 `recovery_policy: "multi_worker_lease_fence"`、`active_worker_count: 2`（`worker-1` 与 `worker-2` 均在线）、`single_worker_advisory_locks: 0`；`backup` 加载后自动产出首份 v60 在线归档（`pg-7652258e6bfd596f4534b139ecd3a2c5-20261204T132434909525Z-73bb08cc`），双端运维接口显示 `backup.healthy: true` 且 `latest_attempt_failed: false`。历史业务记录（553 条已完成评审、1,003 条已完成事件、295 条已发送通知）保持完整。
