@@ -20,6 +20,7 @@ import { formatTime } from "../ui/format";
 import { AttemptReports } from "./AttemptReports";
 import { EffectiveReview } from "./EffectiveReview";
 import { FindingsPanel } from "./FindingsPanel";
+import { GitLabGatePanel } from "./GitLabGatePanel";
 import { GitLabPublications } from "./GitLabPublications";
 import { JobDiagnosticSections } from "./JobDiagnosticSections";
 import { AttemptTimeline } from "./JobExecution";
@@ -115,6 +116,7 @@ function JobDetail({ token, canEdit }: {
       </nav>
       {download.error && <p className="form-error" role="alert">{download.error.message}</p>}
       {job.error && <div className="detail-error" role="alert">{job.error}<p>{["configuration", "ocr_configuration"].includes(job.failure_stage ?? "") ? <Link to="/settings?tab=model">检查模型配置 →</Link> : <Link to="/repositories">打开项目配置，查看接入诊断 →</Link>}</p></div>}
+      <GitLabGatePanel token={token} job={job} canEdit={canEdit} />
       <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
         {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} initialIssueState={openFindings ? "open" : "all"} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts })} />}
       </section>

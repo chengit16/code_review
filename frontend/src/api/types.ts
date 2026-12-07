@@ -293,8 +293,61 @@ export interface ReviewPreview {
   }>;
 }
 
+/** 评审发现的严重级别。 */
+export type SeverityLevel = "critical" | "high" | "medium" | "low";
+
+/** 项目级 MR 合并门禁配置。 */
+export interface GitLabGateSetting {
+  enabled: boolean;
+  block_severities: SeverityLevel[];
+  summary_comment_enabled: boolean;
+  updated_at?: string | null;
+}
+
+/** 项目级 GitLab 行内评论发布配置。 */
+export interface GitLabPublicationSettingData {
+  enabled: boolean;
+  minimum_severity: SeverityLevel;
+}
+
+/** 单次合并前 MR 任务的门禁判定、同步结果与管理员放行事实。 */
+export interface GitLabGateState {
+  job_id: number;
+  repository_id: number;
+  mr_iid: number;
+  head_sha: string;
+  attempt_number: number;
+  decision: "pending" | "running" | "pass" | "blocked_findings" | "blocked_partial" | "blocked_failed" | "overridden" | "superseded";
+  base_decision: string;
+  block_severities: SeverityLevel[];
+  blocking_counts: Record<string, number>;
+  total_findings: number;
+  desired_state: "pending" | "running" | "success" | "failed";
+  desired_description: string;
+  desired_revision: number;
+  synced_revision: number;
+  synced_state: string | null;
+  pipeline_id: number | null;
+  sync_status: "pending" | "sending" | "synced" | "failed" | "skipped";
+  sync_attempts: number;
+  sync_error: string | null;
+  synced_at: string | null;
+  summary_enabled: boolean;
+  summary_note_id: number | null;
+  summary_sync_status: "pending" | "sending" | "synced" | "failed" | "skipped";
+  summary_attempts: number;
+  summary_error: string | null;
+  summary_synced_at: string | null;
+  override_by: string | null;
+  override_reason: string | null;
+  override_at: string | null;
+  updated_at: string | null;
+}
+
 /** 评审详情包含 OCR 的机器可读发现与覆盖情况。 */
 export interface ReviewJobDetail extends ReviewJob {
+  /** 合并前 MR 门禁状态与管理员放行事实。 */
+  gitlab_gate?: GitLabGateState | null;
   /** 当前有效发现解析到最终合并目标，缺失项保持未知，不由反馈推断。 */ resolved_finding_issues?: Record<string, { id: number; status: "open" | "fixed" | "ignored" | "false_positive" }>;
   /** 稳定主身份的当前人工反馈。 */ finding_feedback?: Record<string, "helpful" | "false_positive" | "ignored" | "fixed">;
   /** 稳定主身份的问题关联，不与初审下标混用。 */ finding_issues?: Record<string, { id: number; status: "open" | "fixed" | "ignored" | "false_positive" | "merged" }>;

@@ -1,5 +1,10 @@
 /* 发布审查分区仅维护局部布局，控件状态与交互由 Ant Design 提供。 */
 .repository-publication-setting { min-width: 0; }
+.publication-sections-stack { display: grid; gap: var(--space-4); }
+.gitlab-gate-panel { display: grid; gap: var(--space-3); }
+.gitlab-gate-description { margin: 0; color: var(--color-ink); font-size: 13px; line-height: 1.65; }
+.gitlab-gate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; color: var(--color-muted); font-size: 12px; }
+.gitlab-gate-modal-note { margin: 0 0 12px; color: var(--color-muted); font-size: 13px; line-height: 1.6; }
 .publication-section-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .publication-section-heading h3 { margin: 0; font-size: 15px; }
 .publication-section-description { margin: var(--space-2) 0 var(--space-4); color: var(--color-muted); font-size: 13px; line-height: 1.65; }

@@ -57,17 +57,29 @@ it("合并前说明展示已保存目标分支，切到诊断不提交草稿", a
 
 it("行内发布失败保留服务端开关，保存期间冻结且不重复提交，确认后更新缓存", async () => {
   let enabled = false;
+  let minimum_severity = "medium";
   let fail = true;
   let writes = 0;
   let finish: (() => void) | undefined;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (String(url).includes("/gitlab-gate")) {
+      return new Response(
+        JSON.stringify({
+          enabled: false,
+          block_severities: ["critical", "high", "medium"],
+          summary_comment_enabled: true,
+        }),
+      );
+    }
     if (options?.method === "PUT") {
       writes += 1;
       if (fail) return new Response(JSON.stringify({ detail: "合成保存冲突" }), { status: 409 });
       await new Promise<void>((resolve) => { finish = resolve; });
-      enabled = JSON.parse(String(options.body)).enabled;
+      const body = JSON.parse(String(options.body));
+      enabled = body.enabled;
+      if (body.minimum_severity) minimum_severity = body.minimum_severity;
     }
-    return new Response(JSON.stringify({ enabled }));
+    return new Response(JSON.stringify({ enabled, minimum_severity }));
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onStatusChange = vi.fn();
@@ -88,8 +100,39 @@ it("行内发布失败保留服务端开关，保存期间冻结且不重复提�
   await act(async () => { finish?.(); });
   expect(await screen.findByText("行内评论配置已保存")).toBeVisible();
   expect(toggle).toBeChecked();
-  expect(client.getQueryData(["gitlab-publication", 1])).toEqual({ enabled: true });
+  expect(client.getQueryData(["gitlab-publication", 1])).toEqual({ enabled: true, minimum_severity: "medium" });
   expect(onStatusChange).toHaveBeenLastCalledWith({ dirty: false, pending: false });
+});
+
+it("MR 合并门禁可勾选阻断级别并显式保存，未选级别阻止保存", async () => {
+  let gate = {
+    enabled: false,
+    block_severities: ["critical", "high", "medium"],
+    summary_comment_enabled: true,
+  };
+  const gateWrites: unknown[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (String(url).includes("/gitlab-gate")) {
+      if (options?.method === "PUT") {
+        gate = JSON.parse(String(options.body));
+        gateWrites.push(gate);
+      }
+      return new Response(JSON.stringify(gate));
+    }
+    return new Response(JSON.stringify({ enabled: false, minimum_severity: "medium" }));
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><GitLabPublicationSetting token="" repositoryId={1} /></QueryClientProvider>);
+  const user = userEvent.setup();
+  const gateToggle = await screen.findByRole("switch", { name: "启用 MR 合并门禁" });
+  await waitFor(() => expect(gateToggle).toBeEnabled());
+  await user.click(gateToggle);
+  await user.click(screen.getByRole("checkbox", { name: "中危" }));
+  await user.click(screen.getByRole("button", { name: "保存门禁配置" }));
+  expect(await screen.findByText("门禁配置已保存")).toBeVisible();
+  expect(gateWrites).toEqual([
+    { enabled: true, block_severities: ["critical", "high"], summary_comment_enabled: true },
+  ]);
 });
 
 it("背景分区没有第二个触发开关，保存时不覆盖基础接入的启用状态", async () => {

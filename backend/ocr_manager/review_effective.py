@@ -48,6 +48,22 @@ def promote(db: sqlite3.Connection, job_id: int) -> None:
     if any(item.origin.recovery_id == document.version.recovery_id for item in document.findings):
         db.execute("""INSERT INTO review_recovery_deliveries
             (job_id,source_attempt,revision,recovery_id,document_json) VALUES(?,?,?,?,?)""", values)
+    job = db.execute(
+        "SELECT id, repository_id, mr_iid, commit_sha, source, superseded "
+        "FROM review_jobs WHERE id=?",
+        (job_id,),
+    ).fetchone()
+    if job is not None and job["source"] == "premerge" and not job["superseded"]:
+        from ocr_manager.gitlab_gate import evaluate_gate_on_finish
+
+        evaluate_gate_on_finish(
+            db,
+            dict(job),
+            int(document.version.source_attempt),
+            str(document.version.terminal_state),
+            [item.model_dump() for item in document.findings],
+            None,
+        )
 
 
 def attach_effective(db: sqlite3.Connection, jobs: list[dict[str, Any]], *,

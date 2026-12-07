@@ -732,6 +732,9 @@ class MultiWorkerLeaseStore:
             (row["id"],),
         ).fetchone()
         assert updated is not None
+        from ocr_manager.gitlab_gate import mark_gate_running_pg
+
+        mark_gate_running_pg(cur, dict(updated), int(updated["attempts"]))
         repo_id = int(updated["repository_id"])
         gen = self._upsert_active_lease(
             cur,

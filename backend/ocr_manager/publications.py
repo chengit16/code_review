@@ -15,6 +15,7 @@ from unidiff.errors import UnidiffParseError
 
 from ocr_manager.config import Settings
 from ocr_manager.gitlab import GitLabClient
+from ocr_manager.gitlab_gate import Severity, comment_meets_minimum_severity
 from ocr_manager.secrets import SecretBox
 
 if TYPE_CHECKING:
@@ -168,65 +169,87 @@ def publish_one(store: Store, settings: Settings, item: dict[str, Any]) -> None:
 
 
 class PublicationSetting(BaseModel):
-    """默认不向 GitLab 写回；启用须显式保存项目级设置。"""
+    """默认不向 GitLab 写回；启用须显式保存项目级设置，可配置最低行内评论严重度。"""
 
     model_config = ConfigDict(extra="forbid")
     enabled: bool
+    minimum_severity: Severity | None = None
 
 
 def register_publications(app: FastAPI, store: Store, admin: Any) -> None:
     """管理设置、准备历史结果和独立重试，绝不在 HTTP 中写 GitLab。"""
 
     @app.get("/api/repositories/{repository_id}/gitlab-publication", dependencies=[admin])
-    def setting(repository_id: int) -> dict[str, bool]:
-        """读取是否允许该项目向 MR 发布行内评论。"""
+    def setting(repository_id: int) -> dict[str, Any]:
+        """读取是否允许该项目向 MR 发布行内评论及最低严重度门槛。"""
 
         if store.get_repository(repository_id) is None:
             raise HTTPException(404, "项目不存在")
         with store.connection() as db:
             row = db.execute(
-                "SELECT enabled FROM gitlab_publication_settings WHERE repository_id=?",
+                "SELECT enabled, minimum_severity FROM gitlab_publication_settings "
+                "WHERE repository_id=?",
                 (repository_id,),
             ).fetchone()
-            return {"enabled": bool(row[0]) if row else False}
+            return {
+                "enabled": bool(row["enabled"]) if row else False,
+                "minimum_severity": str(row["minimum_severity"]) if row else "medium",
+            }
 
     @app.put("/api/repositories/{repository_id}/gitlab-publication", dependencies=[admin])
-    def save_setting(repository_id: int, payload: PublicationSetting) -> dict[str, bool]:
+    def save_setting(repository_id: int, payload: PublicationSetting) -> dict[str, Any]:
         """关闭后待发布项暂停，已发布的 GitLab 评论不自动撤回。"""
 
         with store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM repositories WHERE id=?", (repository_id,)).fetchone():
                 raise HTTPException(404, "项目不存在")
-            db.execute(
-                """INSERT INTO gitlab_publication_settings(repository_id,enabled)
-                VALUES(?,?) ON CONFLICT(repository_id) DO UPDATE SET enabled=excluded.enabled""",
-                (repository_id, payload.enabled),
+            existing = db.execute(
+                "SELECT minimum_severity FROM gitlab_publication_settings WHERE repository_id=?",
+                (repository_id,),
+            ).fetchone()
+            min_sev = payload.minimum_severity or (
+                str(existing["minimum_severity"]) if existing else "medium"
             )
-        return {"enabled": payload.enabled}
+            db.execute(
+                """INSERT INTO gitlab_publication_settings(repository_id, enabled, minimum_severity)
+                VALUES(?, ?, ?)
+                ON CONFLICT(repository_id) DO UPDATE SET
+                    enabled=excluded.enabled,
+                    minimum_severity=excluded.minimum_severity""",
+                (repository_id, 1 if payload.enabled else 0, min_sev),
+            )
+        return {"enabled": payload.enabled, "minimum_severity": min_sev}
 
     @app.post("/api/jobs/{job_id}/gitlab-publications/prepare", dependencies=[admin])
     def prepare(job_id: int) -> dict[str, int]:
-        """为启用后的历史终态结果建立发布项，唯一约束防重复。"""
+        """为启用后的历史终态结果建立发布项，按项目最低严重度过滤且唯一约束防重复。"""
 
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             job = db.execute("SELECT * FROM review_jobs WHERE id=?", (job_id,)).fetchone()
             if job is None:
                 raise HTTPException(404, "任务不存在")
-            enabled = db.execute(
-                "SELECT enabled FROM gitlab_publication_settings WHERE repository_id=?",
+            pub_setting = db.execute(
+                "SELECT enabled, minimum_severity FROM gitlab_publication_settings "
+                "WHERE repository_id=?",
                 (job["repository_id"],),
             ).fetchone()
             if (
-                not enabled
-                or not enabled[0]
+                not pub_setting
+                or not pub_setting["enabled"]
                 or job["mr_iid"] < 1
                 or job["status"] not in {"complete", "partial"}
             ):
                 raise HTTPException(409, "项目未启用发布或任务尚无可发布结果")
+            min_sev = str(pub_setting["minimum_severity"] or "medium")
             comments = json.loads(job["result_json"] or "{}").get("comments", [])
             count = 0
-            for index in range(len(comments)):
+            for index, comment in enumerate(comments):
+                if not isinstance(comment, dict) or not comment_meets_minimum_severity(
+                    comment, min_sev
+                ):
+                    continue
                 changed = db.execute(
                     """INSERT OR IGNORE INTO gitlab_publications
                     (job_id,attempt_number,comment_index) VALUES(?,?,?)""",

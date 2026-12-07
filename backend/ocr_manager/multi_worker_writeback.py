@@ -259,7 +259,8 @@ def finish_job_fenced(
             # 1. 锁定任务记录并按取消优先策略确定终态。
             job = cur.execute(
                 """
-                SELECT id, repository_id, mr_iid, commit_sha, attempts, retry_start_attempts,
+                SELECT id, repository_id, mr_iid, commit_sha, source, superseded,
+                       attempts, retry_start_attempts,
                        failure_stage, cancel_requested, config_snapshot, changed_files,
                        started_at, correlation_id
                 FROM review_jobs WHERE id = %s FOR UPDATE
@@ -349,16 +350,25 @@ def finish_job_fenced(
                     """,
                     (job_id,),
                 )
+            findings: list[dict[str, Any]] = []
             if status in {"complete", "partial"} and projection:
                 comments = projection.get("comments")
                 findings = comments if isinstance(comments, list) else []
                 _capture_findings_pg(cur, dict(job), attempt_number, findings)
                 pub_cfg = cur.execute(
-                    "SELECT enabled FROM gitlab_publication_settings WHERE repository_id = %s",
+                    "SELECT enabled, minimum_severity FROM gitlab_publication_settings "
+                    "WHERE repository_id = %s",
                     (job["repository_id"],),
                 ).fetchone()
                 if pub_cfg and pub_cfg["enabled"] and int(job["mr_iid"]) > 0:
-                    for index, _comment in enumerate(findings):
+                    from ocr_manager.gitlab_gate import comment_meets_minimum_severity
+
+                    min_sev = str(pub_cfg["minimum_severity"] or "medium")
+                    for index, comment in enumerate(findings):
+                        if not isinstance(comment, dict) or not comment_meets_minimum_severity(
+                            comment, min_sev
+                        ):
+                            continue
                         cur.execute(
                             """
                             INSERT INTO gitlab_publications (job_id, attempt_number, comment_index)
@@ -367,6 +377,9 @@ def finish_job_fenced(
                             """,
                             (job_id, attempt_number, index),
                         )
+            from ocr_manager.gitlab_gate import evaluate_gate_on_finish_pg
+
+            evaluate_gate_on_finish_pg(cur, dict(job), attempt_number, status, findings, error)
             cur.execute(
                 """
                 INSERT INTO review_attempts

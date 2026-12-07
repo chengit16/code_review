@@ -2809,6 +2809,56 @@
         "title": "FineTuningReadiness",
         "type": "object"
       },
+      "GateOverridePayload": {
+        "additionalProperties": false,
+        "description": "管理员强制放行请求；必须提供清晰原因以便审计追溯。",
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 2,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "GateOverridePayload",
+        "type": "object"
+      },
+      "GateSettingPayload": {
+        "additionalProperties": false,
+        "description": "项目级 MR 合并门禁设置；严格禁止未知字段。",
+        "properties": {
+          "block_severities": {
+            "items": {
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low"
+              ],
+              "type": "string"
+            },
+            "title": "Block Severities",
+            "type": "array"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "summary_comment_enabled": {
+            "default": true,
+            "title": "Summary Comment Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "GateSettingPayload",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4011,11 +4061,28 @@
       },
       "PublicationSetting": {
         "additionalProperties": false,
-        "description": "默认不向 GitLab 写回；启用须显式保存项目级设置。",
+        "description": "默认不向 GitLab 写回；启用须显式保存项目级设置，可配置最低行内评论严重度。",
         "properties": {
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
+          },
+          "minimum_severity": {
+            "anyOf": [
+              {
+                "enum": [
+                  "critical",
+                  "high",
+                  "medium",
+                  "low"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minimum Severity"
           }
         },
         "required": [
@@ -9598,9 +9665,145 @@
         "summary": "Put"
       }
     },
+    "/api/jobs/{job_id}/gitlab-gate/override": {
+      "post": {
+        "description": "管理员填写原因强制放行当前 MR 提交；仅对该提交 SHA 生效。",
+        "operationId": "post_override_api_jobs__job_id__gitlab_gate_override_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateOverridePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Override Api Jobs  Job Id  Gitlab Gate Override Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Override"
+      }
+    },
+    "/api/jobs/{job_id}/gitlab-gate/resync": {
+      "post": {
+        "description": "重新排队同步当前 MR 版本的 Commit Status 与汇总评论。",
+        "operationId": "post_resync_api_jobs__job_id__gitlab_gate_resync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Resync Api Jobs  Job Id  Gitlab Gate Resync Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Resync"
+      }
+    },
+    "/api/jobs/{job_id}/gitlab-gate/revoke-override": {
+      "post": {
+        "description": "撤销管理员强制放行并恢复阻断门禁。",
+        "operationId": "post_revoke_override_api_jobs__job_id__gitlab_gate_revoke_override_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Revoke Override Api Jobs  Job Id  Gitlab Gate Revoke Override Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Revoke Override"
+      }
+    },
     "/api/jobs/{job_id}/gitlab-publications/prepare": {
       "post": {
-        "description": "为启用后的历史终态结果建立发布项，唯一约束防重复。",
+        "description": "为启用后的历史终态结果建立发布项，按项目最低严重度过滤且唯一约束防重复。",
         "operationId": "prepare_api_jobs__job_id__gitlab_publications_prepare_post",
         "parameters": [
           {
@@ -11994,9 +12197,101 @@
         "summary": "Delete Feishu Hook"
       }
     },
+    "/api/repositories/{repository_id}/gitlab-gate": {
+      "get": {
+        "description": "读取项目 MR 合并门禁配置。",
+        "operationId": "get_gate_setting_api_repositories__repository_id__gitlab_gate_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "title": "Repository Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Gate Setting Api Repositories  Repository Id  Gitlab Gate Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Gate Setting"
+      },
+      "put": {
+        "description": "保存项目 MR 合并门禁配置；后续任务生效，不篡改历史结果。",
+        "operationId": "save_gate_setting_api_repositories__repository_id__gitlab_gate_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "repository_id",
+            "required": true,
+            "schema": {
+              "title": "Repository Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateSettingPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Gate Setting Api Repositories  Repository Id  Gitlab Gate Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Gate Setting"
+      }
+    },
     "/api/repositories/{repository_id}/gitlab-publication": {
       "get": {
-        "description": "读取是否允许该项目向 MR 发布行内评论。",
+        "description": "读取是否允许该项目向 MR 发布行内评论及最低严重度门槛。",
         "operationId": "setting_api_repositories__repository_id__gitlab_publication_get",
         "parameters": [
           {
@@ -12014,9 +12309,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "boolean"
-                  },
+                  "additionalProperties": true,
                   "title": "Response Setting Api Repositories  Repository Id  Gitlab Publication Get",
                   "type": "object"
                 }
@@ -12066,9 +12359,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "boolean"
-                  },
+                  "additionalProperties": true,
                   "title": "Response Save Setting Api Repositories  Repository Id  Gitlab Publication Put",
                   "type": "object"
                 }

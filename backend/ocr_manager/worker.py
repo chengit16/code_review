@@ -731,6 +731,21 @@ def run_once(
     if supplement:
         deliver_notification(store, settings, supplement)
         return True, last_repository_id
+    from ocr_manager.gitlab_gate_sync import (
+        next_gate_summary,
+        next_gate_sync,
+        sync_one_gate,
+        sync_one_gate_summary,
+    )
+
+    gate_sync = next_gate_sync(store)
+    if gate_sync:
+        sync_one_gate(store, settings, gate_sync)
+        return True, last_repository_id
+    gate_summary = next_gate_summary(store)
+    if gate_summary:
+        sync_one_gate_summary(store, settings, gate_summary)
+        return True, last_repository_id
     publication = next_publication(store)
     if publication:
         publish_one(store, settings, publication)

@@ -1,41 +1,335 @@
-/** @description GitLab 行内发布单独授权，默认关闭且不会改动飞书投递。 */
+/**
+ * @description 项目级 GitLab MR 合并门禁与行内评论配置
+ *
+ * 负责读取并保存 MR Commit Status 强门禁策略、汇总评论开关及行内评论最低级别；
+ * 不修改飞书通知，不自动修改远端 GitLab 项目的合并检查开关。
+ */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Switch, Tag } from "antd";
-import { useId } from "react";
+import { Alert, Button, Checkbox, Select, Switch, Tag } from "antd";
+import { useId, useState } from "react";
 
 import { apiRequest } from "../api/client";
+import type {
+  GitLabGateSetting,
+  GitLabPublicationSettingData,
+  SeverityLevel,
+} from "../api/types";
+import { QueryState } from "../ui/QueryState";
 import { useDraftStatus } from "../ui/useConfigurationDraft";
 import type { DraftStatus } from "../ui/useConfigurationDraft";
-import { QueryState } from "../ui/QueryState";
 
-/** 项目编辑时显示当前授权；关闭后待发布项暂停。 */
-export function GitLabPublicationSetting({ token, repositoryId, onStatusChange }: {
-  /** 内存口令。 */ token: string;
-  /** 项目 ID。 */ repositoryId: number;
-  /** 自动保存期间阻止外层关闭。 */ onStatusChange?: (status: DraftStatus) => void;
-}) {
+const SEVERITY_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
+  { label: "严重", value: "critical" },
+  { label: "高危", value: "high" },
+  { label: "中危", value: "medium" },
+  { label: "低危", value: "low" },
+];
+
+const INLINE_MIN_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
+  { label: "仅严重（critical）", value: "critical" },
+  { label: "高危及以上（high+）", value: "high" },
+  { label: "中危及以上（medium+，推荐）", value: "medium" },
+  { label: "全部级别（含低危）", value: "low" },
+];
+
+function sameSeverities(left: SeverityLevel[], right: SeverityLevel[]): boolean {
+  return left.length === right.length && left.every((item, index) => item === right[index]);
+}
+
+/** GitLabPublicationSetting 组件参数。 */
+export interface GitLabPublicationSettingProps {
+  /** 内存口令。 */
+  token: string;
+  /** 项目 ID。 */
+  repositoryId: number;
+  /** 未保存草稿或保存期间阻止外层关闭。 */
+  onStatusChange?: (status: DraftStatus) => void;
+}
+
+/** 项目编辑「结果发布」页签：集中配置 MR 合并门禁与行内评论过滤。 */
+export function GitLabPublicationSetting({
+  token,
+  repositoryId,
+  onStatusChange,
+}: GitLabPublicationSettingProps) {
   const client = useQueryClient();
   const fieldId = useId();
-  const query = useQuery({ queryKey: ["gitlab-publication", repositoryId], queryFn: () => apiRequest<{ enabled: boolean }>(token, `/api/repositories/${repositoryId}/gitlab-publication`) });
+  const gateId = useId();
+  const summaryId = useId();
+  const minSevId = useId();
+
+  const query = useQuery({
+    queryKey: ["gitlab-publication", repositoryId],
+    queryFn: () =>
+      apiRequest<GitLabPublicationSettingData>(
+        token,
+        `/api/repositories/${repositoryId}/gitlab-publication`,
+      ),
+  });
+
+  const gateQuery = useQuery({
+    queryKey: ["gitlab-gate", repositoryId],
+    queryFn: () =>
+      apiRequest<GitLabGateSetting>(token, `/api/repositories/${repositoryId}/gitlab-gate`),
+  });
+
+  const [gateDraft, setGateDraft] = useState<{
+    enabled: boolean;
+    block_severities: SeverityLevel[];
+    summary_comment_enabled: boolean;
+  } | null>(null);
+  const [gateSavedNotice, setGateSavedNotice] = useState(false);
+
   const save = useMutation({
-    mutationFn: (enabled: boolean) => apiRequest<{ enabled: boolean }>(token, `/api/repositories/${repositoryId}/gitlab-publication`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+    mutationFn: (payload: { enabled: boolean; minimum_severity?: SeverityLevel }) =>
+      apiRequest<GitLabPublicationSettingData>(
+        token,
+        `/api/repositories/${repositoryId}/gitlab-publication`,
+        { method: "PUT", body: JSON.stringify(payload) },
+      ),
     onSuccess: (result) => {
       // 服务端确认后立即更新显示，避免异步重取期间开关短暂回弹。
       client.setQueryData(["gitlab-publication", repositoryId], result);
       void client.invalidateQueries({ queryKey: ["gitlab-publication", repositoryId] });
     },
   });
-  useDraftStatus(false, save.isPending, onStatusChange);
-  return <section className="section repository-publication-setting">
-    <div className="publication-section-heading"><h3>GitLab 行内评论</h3><Tag>自动保存</Tag></div>
-    <p className="publication-section-description">将合并后评审中可定位的发现发布到 MR，需项目令牌具备创建 discussion 的权限。</p>
-    <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
-    <div className="publication-toggle-row">
-      <div><label htmlFor={fieldId}>向 MR 发布可定位的评审发现</label><p id={`${fieldId}-help`}>仅发布合并后评审结果。</p></div>
-      <Switch id={fieldId} aria-label="向 MR 发布可定位的评审发现" aria-describedby={`${fieldId}-help`} checked={query.data?.enabled ?? false} disabled={save.isPending || !query.data} loading={save.isPending} onChange={(enabled) => save.mutate(enabled)} />
+
+  const saveGate = useMutation({
+    mutationFn: (payload: {
+      enabled: boolean;
+      block_severities: SeverityLevel[];
+      summary_comment_enabled: boolean;
+    }) =>
+      apiRequest<GitLabGateSetting>(token, `/api/repositories/${repositoryId}/gitlab-gate`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (result) => {
+      client.setQueryData(["gitlab-gate", repositoryId], result);
+      setGateDraft(null);
+      setGateSavedNotice(true);
+      void client.invalidateQueries({ queryKey: ["gitlab-gate", repositoryId] });
+    },
+  });
+
+  const serverGate: {
+    enabled: boolean;
+    block_severities: SeverityLevel[];
+    summary_comment_enabled: boolean;
+  } = gateQuery.data ?? {
+    enabled: false,
+    block_severities: ["critical", "high", "medium"],
+    summary_comment_enabled: true,
+  };
+  const currentGate = gateDraft ?? serverGate;
+  const gateDirty =
+    gateDraft !== null &&
+    (gateDraft.enabled !== serverGate.enabled ||
+      gateDraft.summary_comment_enabled !== serverGate.summary_comment_enabled ||
+      !sameSeverities(gateDraft.block_severities, serverGate.block_severities));
+  const gateInvalid = currentGate.block_severities.length === 0;
+
+  useDraftStatus(gateDirty, save.isPending || saveGate.isPending, onStatusChange);
+
+  const updateGateDraft = (
+    patch: Partial<{
+      enabled: boolean;
+      block_severities: SeverityLevel[];
+      summary_comment_enabled: boolean;
+    }>,
+  ) => {
+    setGateSavedNotice(false);
+    setGateDraft({ ...currentGate, ...patch });
+  };
+
+  return (
+    <div className="publication-sections-stack">
+      <section className="section repository-publication-setting">
+        <div className="publication-section-heading">
+          <h3>GitLab 行内评论</h3>
+          <Tag>自动保存</Tag>
+        </div>
+        <p className="publication-section-description">
+          将可定位的新增行发现发布到 MR，需项目令牌具备创建 discussion 的权限。
+        </p>
+        <QueryState
+          loading={query.isLoading}
+          error={query.error}
+          onRetry={() => void query.refetch()}
+        />
+        <div className="publication-fields">
+          <div className="publication-toggle-row">
+            <div>
+              <label htmlFor={fieldId}>向 MR 发布可定位的评审发现</label>
+              <p id={`${fieldId}-help`}>合并前与合并后 MR 均可按严重度门槛发布行内评论。</p>
+            </div>
+            <Switch
+              id={fieldId}
+              aria-label="向 MR 发布可定位的评审发现"
+              aria-describedby={`${fieldId}-help`}
+              checked={query.data?.enabled ?? false}
+              disabled={save.isPending || !query.data}
+              loading={save.isPending}
+              onChange={(enabled) =>
+                save.mutate({
+                  enabled,
+                  ...(query.data?.minimum_severity
+                    ? { minimum_severity: query.data.minimum_severity }
+                    : {}),
+                })
+              }
+            />
+          </div>
+          <div className="publication-toggle-row">
+            <div>
+              <label htmlFor={minSevId}>行内评论最低级别</label>
+              <p>低于此级别的发现不发至代码行，仅保留在报告与 MR 汇总评论中。</p>
+            </div>
+            <Select<SeverityLevel>
+              id={minSevId}
+              aria-label="行内评论最低级别"
+              value={query.data?.minimum_severity ?? "medium"}
+              options={INLINE_MIN_OPTIONS}
+              disabled={save.isPending || !query.data}
+              style={{ width: 230 }}
+              onChange={(minimum_severity) =>
+                save.mutate({ enabled: query.data?.enabled ?? false, minimum_severity })
+              }
+            />
+          </div>
+        </div>
+        {save.isPending && (
+          <p className="publication-save-status" role="status">
+            正在保存行内评论配置…
+          </p>
+        )}
+        {save.error && (
+          <Alert
+            type="error"
+            showIcon
+            title={`保存失败：${save.error.message}`}
+            description="配置未确认更新，请重新操作开关。"
+          />
+        )}
+        {save.isSuccess && (
+          <p className="publication-save-status" role="status">
+            行内评论配置已保存
+          </p>
+        )}
+      </section>
+
+      <section className="section repository-publication-setting">
+        <div className="publication-section-heading">
+          <h3>MR 合并门禁</h3>
+          <Tag color={serverGate.enabled ? "blue" : "default"}>
+            {serverGate.enabled ? "已开启" : "未开启"}
+          </Tag>
+        </div>
+        <p className="publication-section-description">
+          通过 Commit Status（<code>open-code-review/gate</code>）绑定 MR 流水线；命中阻断级别、部分完成或评审失败时阻断合并，需修复重审或由管理员填写原因放行。
+        </p>
+        <QueryState
+          loading={gateQuery.isLoading}
+          error={gateQuery.error}
+          onRetry={() => void gateQuery.refetch()}
+        />
+        <div className="publication-fields">
+          <div className="publication-toggle-row">
+            <div>
+              <label htmlFor={gateId}>启用 MR 合并门禁</label>
+              <p id={`${gateId}-help`}>
+                需先开启「合并前 MR 评审」，并在 GitLab 勾选 Pipelines must succeed 正式强阻断。
+              </p>
+            </div>
+            <Switch
+              id={gateId}
+              aria-label="启用 MR 合并门禁"
+              aria-describedby={`${gateId}-help`}
+              checked={currentGate.enabled}
+              disabled={saveGate.isPending || !gateQuery.data}
+              onChange={(enabled) => updateGateDraft({ enabled })}
+            />
+          </div>
+
+          <div className="publication-context">
+            <span className="publication-field-label">阻断合并的严重级别</span>
+            <Checkbox.Group
+              aria-label="阻断合并的严重级别"
+              options={SEVERITY_OPTIONS}
+              value={currentGate.block_severities}
+              disabled={saveGate.isPending || !gateQuery.data}
+              onChange={(values) =>
+                updateGateDraft({
+                  block_severities: SEVERITY_OPTIONS.map((item) => item.value).filter((level) =>
+                    values.includes(level),
+                  ),
+                })
+              }
+            />
+            {gateInvalid && (
+              <p className="publication-validation" role="alert">
+                请至少选择一个阻断级别
+              </p>
+            )}
+          </div>
+
+          <div className="publication-toggle-row">
+            <div>
+              <label htmlFor={summaryId}>原地更新 MR 汇总评论</label>
+              <p id={`${summaryId}-help`}>
+                在 MR 顶层维护单条评审摘要与阻断项清单，新提交自动更新不刷屏。
+              </p>
+            </div>
+            <Switch
+              id={summaryId}
+              aria-label="原地更新 MR 汇总评论"
+              aria-describedby={`${summaryId}-help`}
+              checked={currentGate.summary_comment_enabled}
+              disabled={saveGate.isPending || !gateQuery.data}
+              onChange={(summary_comment_enabled) => updateGateDraft({ summary_comment_enabled })}
+            />
+          </div>
+
+          <div className="publication-save-row">
+            <p className={`publication-save-status${gateDirty ? " is-dirty" : ""}`} role="status">
+              {saveGate.isPending
+                ? "正在保存门禁配置…"
+                : gateDirty
+                  ? "有未保存的门禁更改，保存后对后续任务生效"
+                  : gateSavedNotice
+                    ? "门禁配置已保存"
+                    : ""}
+            </p>
+            <Button
+              type="primary"
+              disabled={!gateDirty || gateInvalid || saveGate.isPending}
+              loading={saveGate.isPending}
+              onClick={() => saveGate.mutate(currentGate)}
+            >
+              保存门禁配置
+            </Button>
+          </div>
+        </div>
+        {saveGate.error && (
+          <Alert type="error" showIcon title={`门禁配置保存失败：${saveGate.error.message}`} />
+        )}
+        <details className="publication-trigger-help">
+          <summary>GitLab 侧如何生效强阻断？</summary>
+          <div className="publication-setup-help">
+            <ol>
+              <li>
+                确认项目访问令牌具备 <code>api</code> scope 且角色为 <strong>Developer 及以上</strong>，并在「接入诊断」重新验证 GitLab API。
+              </li>
+              <li>
+                先在本页开启门禁作为观察模式，确认 MR 流水线中正常挂载 <code>open-code-review/gate</code> 状态。
+              </li>
+              <li>
+                进入 GitLab 项目的 <strong>Settings → Merge requests → Merge checks</strong>，勾选 <strong>Pipelines must succeed</strong> 即可强制阻断不合规 MR 合并。
+              </li>
+            </ol>
+          </div>
+        </details>
+      </section>
     </div>
-    {save.isPending && <p className="publication-save-status" role="status">正在保存行内评论配置…</p>}
-    {save.error && <Alert type="error" showIcon title={`保存失败：${save.error.message}`} description="配置未确认更新，请重新操作开关。" />}
-    {save.isSuccess && <p className="publication-save-status" role="status">行内评论配置已保存</p>}
-  </section>;
+  );
 }

@@ -21,8 +21,15 @@ class GitLabClient:
         self.base_url = base_url.rstrip("/")
         self.token = token
 
-    def check_access(self, project_id: int, branch: str, remote_url: str) -> None:
-        """确认只读凭据、项目路径与目标分支一致，防止 SSH 指向同实例的别处仓库。"""
+    def check_access(
+        self,
+        project_id: int,
+        branch: str,
+        remote_url: str,
+        *,
+        require_gate_write: bool = False,
+    ) -> None:
+        """确认凭据、项目路径与目标分支一致；开启合并门禁时额外核对写状态角色。"""
 
         branch_path = quote(branch, safe="")
         base = f"{self.base_url}/api/v4/projects/{project_id}"
@@ -47,6 +54,19 @@ class GitLabClient:
             or remote_path.removesuffix(".git") != expected_path
         ):
             raise ValueError("GitLab 项目或目标分支与配置不符")
+        if require_gate_write:
+            # GitLab 提交状态接口要求 Developer(30) 及以上角色；仅在返回权限字段时校验。
+            permissions = project_data.get("permissions")
+            if isinstance(permissions, dict):
+                levels: list[int] = []
+                for key in ("project_access", "group_access"):
+                    entry = permissions.get(key)
+                    if isinstance(entry, dict) and isinstance(entry.get("access_level"), int):
+                        levels.append(int(entry["access_level"]))
+                if levels and max(levels) < 30:
+                    raise ValueError(
+                        "GitLab 令牌权限不足：开启 MR 合并门禁需 Developer 及以上角色与 api scope"
+                    )
 
     def get_merge_request(self, project_id: int, mr_iid: int) -> dict[str, Any]:
         """从 GitLab 重新读取 MR 末态与最终合并 SHA。"""
@@ -188,6 +208,112 @@ class GitLabClient:
         if not isinstance(data, dict) or not isinstance(data.get("id"), str):
             raise ValueError("GitLab discussion 创建响应无效")
         return str(data["id"])
+
+    def set_commit_status(
+        self,
+        project_id: int,
+        sha: str,
+        *,
+        state: str,
+        name: str,
+        description: str,
+        target_url: str | None = None,
+        ref: str | None = None,
+        pipeline_id: int | None = None,
+    ) -> dict[str, Any]:
+        """向提交写入外部流水线门禁状态；同态重复提交返回幂等结果。"""
+
+        url = f"{self.base_url}/api/v4/projects/{project_id}/statuses/{quote(sha, safe='')}"
+        payload: dict[str, Any] = {
+            "state": state,
+            "name": name,
+            "description": description[:250],
+        }
+        if target_url:
+            payload["target_url"] = target_url
+        if ref:
+            payload["ref"] = ref
+        if pipeline_id is not None and pipeline_id > 0:
+            payload["pipeline_id"] = pipeline_id
+        with httpx.Client(timeout=20, headers={"PRIVATE-TOKEN": self.token}) as client:
+            check_cancellation()
+            response = client.post(url, json=payload)
+            if response.status_code == 400:
+                message = ""
+                try:
+                    raw = response.json()
+                    message = str(raw.get("message", "")) if isinstance(raw, dict) else ""
+                except ValueError:
+                    message = response.text
+                # GitLab 对同一非终态重复写入会返回 400，视为已处于目标态以保证幂等。
+                if "Cannot transition status" in message and f"from :{state}" in message:
+                    return {"state": state, "pipeline_id": pipeline_id}
+            response.raise_for_status()
+            data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError("GitLab commit status 响应无效")
+        return data
+
+    def upsert_mr_note(
+        self,
+        project_id: int,
+        mr_iid: int,
+        body: str,
+        marker: str,
+        *,
+        existing_note_id: int | None = None,
+    ) -> int:
+        """按隐藏标记原地更新单条 MR 汇总评论，避免每次提交重复刷屏。"""
+
+        base_url = f"{self.base_url}/api/v4/projects/{project_id}/merge_requests/{mr_iid}/notes"
+        full_body = f"{body}\n\n{marker}"
+        with httpx.Client(timeout=20, headers={"PRIVATE-TOKEN": self.token}) as client:
+            # 1. 已知评论 ID 时优先原地更新；若人工删除返回 404 则回退扫描新建。
+            if existing_note_id is not None and existing_note_id > 0:
+                check_cancellation()
+                updated = client.put(f"{base_url}/{existing_note_id}", json={"body": full_body})
+                if updated.status_code != 404:
+                    updated.raise_for_status()
+                    data = updated.json()
+                    if isinstance(data, dict) and isinstance(data.get("id"), int):
+                        return int(data["id"])
+                    return existing_note_id
+
+            # 2. 按隐藏标记分页查重，防止前一次响应丢失导致重复建楼。
+            matched_id: int | None = None
+            for page in range(1, 101):
+                check_cancellation()
+                listed = client.get(base_url, params={"per_page": 100, "page": page})
+                listed.raise_for_status()
+                rows = listed.json()
+                if not isinstance(rows, list):
+                    raise ValueError("GitLab MR 评论列表响应无效")
+                for row in rows:
+                    if (
+                        isinstance(row, dict)
+                        and isinstance(row.get("id"), int)
+                        and marker in str(row.get("body", ""))
+                    ):
+                        matched_id = int(row["id"])
+                        break
+                if matched_id is not None:
+                    break
+                if not listed.headers.get("x-next-page"):
+                    break
+            else:
+                raise ValueError("GitLab MR 评论超过 100 页，无法确认幂等")
+
+            # 3. 命中已有评论原地 PUT 更新，否则 POST 新建汇总评论。
+            check_cancellation()
+            if matched_id is not None:
+                response = client.put(f"{base_url}/{matched_id}", json={"body": full_body})
+            else:
+                response = client.post(base_url, json={"body": full_body})
+            response.raise_for_status()
+            data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("id"), int):
+            raise ValueError("GitLab MR 汇总评论响应无效")
+        return int(data["id"])
 
     def commit_merge_requests(self, project_id: int, sha: str) -> list[int]:
         """分页读取引入提交的 MR，不依赖较新版本的 state 参数，状态由详情复核。"""

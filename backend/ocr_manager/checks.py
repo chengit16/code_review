@@ -114,9 +114,20 @@ def run_connection_check(store: Store, settings: Settings, check: dict[str, Any]
                 if repository["gitlab_token_ciphertext"]
                 else settings.gitlab_api_token
             )
+            with store.connection() as db:
+                gate_row = db.execute(
+                    "SELECT enabled FROM gitlab_gate_settings WHERE repository_id=?",
+                    (repository["id"],),
+                ).fetchone()
+            gate_enabled = bool(gate_row and gate_row["enabled"])
             client = GitLabClient(repository["gitlab_url"], token)
             for branch in branches(repository):
-                client.check_access(repository["project_id"], branch, repository["remote_url"])
+                client.check_access(
+                    repository["project_id"],
+                    branch,
+                    repository["remote_url"],
+                    require_gate_write=gate_enabled,
+                )
         elif kind == "feishu":
             webhook_ciphertext = (
                 target["webhook_ciphertext"] if target else repository["feishu_webhook"]

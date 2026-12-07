@@ -62,6 +62,12 @@ class WorkerScheduler:
         from ocr_manager.agent_review_store import claim as claim_agent
         from ocr_manager.agent_review_worker import execute as execute_agent
         from ocr_manager.checks import run_connection_check
+        from ocr_manager.gitlab_gate_sync import (
+            next_gate_summary,
+            next_gate_sync,
+            sync_one_gate,
+            sync_one_gate_summary,
+        )
         from ocr_manager.publications import next_publication
         from ocr_manager.repository_discovery import claim_discovery, execute_discovery
         from ocr_manager.review_recovery_notifications import claim_delivery
@@ -109,7 +115,10 @@ class WorkerScheduler:
                         action("rule_preview", store.next_rule_preview, worker.preview_rule),
                         action("agent_capability_check", lambda: claim_check(store),
                                execute_check)],
-            "delivery": [Action("notification", store.next_delivery, self._deliver),
+            "delivery": [action("gitlab_gate", lambda: next_gate_sync(store), sync_one_gate),
+                         action("gitlab_gate_summary", lambda: next_gate_summary(store),
+                                sync_one_gate_summary),
+                         Action("notification", store.next_delivery, self._deliver),
                          Action("recovery_notification", lambda: claim_delivery(store),
                              self._deliver_supplement),
                          Action("publication", lambda: next_publication(store),

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ocr_manager.artifact_lock import artifact_lock
 from ocr_manager.connection_targets import check_is_current, connection_fingerprint
-from ocr_manager.postgres_schema import AGENT_SHADOW_PG_SCHEMA_VERSION
+from ocr_manager.postgres_schema import MR_GATE_PG_SCHEMA_VERSION
 from ocr_manager.repository_branches import branches, normalize_branches
 from ocr_manager.review_failures import attempt_limit
 from ocr_manager.review_issues import capture_findings
@@ -25,7 +25,7 @@ from ocr_manager.task_issue_summary import attach_task_facts
 if TYPE_CHECKING:
     from ocr_manager.config import Settings
 
-SCHEMA_VERSION = AGENT_SHADOW_PG_SCHEMA_VERSION
+SCHEMA_VERSION = MR_GATE_PG_SCHEMA_VERSION
 
 
 class Store:
@@ -1223,6 +1223,9 @@ class Store:
                     scope_json=NULL, attempt_ready_at=next_run_at WHERE id=?""",
                     (row["id"],),
                 )
+                from ocr_manager.gitlab_gate import mark_gate_running
+
+                mark_gate_running(db, dict(row), int(row["attempts"]) + 1)
             return dict(row) if row else None
 
     def finish_job(
@@ -1240,7 +1243,8 @@ class Store:
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             job = db.execute(
-                "SELECT id, repository_id, mr_iid, commit_sha, attempts, retry_start_attempts, "
+                "SELECT id, repository_id, mr_iid, commit_sha, source, superseded, "
+                "attempts, retry_start_attempts, "
                 "failure_stage, cancel_requested, config_snapshot, changed_files, started_at "
                 "FROM review_jobs WHERE id=?",
                 (job_id,),
@@ -1275,23 +1279,34 @@ class Store:
                     SELECT id, correlation_id FROM review_jobs WHERE id=?""",
                     (job_id,),
                 )
+            findings: list[dict[str, Any]] = []
             if status in {"complete", "partial"} and projection:
                 comments = projection.get("comments")
                 findings = comments if isinstance(comments, list) else []
                 capture_findings(db, dict(job), findings)
-                enabled = db.execute(
-                    """SELECT enabled FROM gitlab_publication_settings
+                pub_setting = db.execute(
+                    """SELECT enabled, minimum_severity FROM gitlab_publication_settings
                     WHERE repository_id=(SELECT repository_id FROM review_jobs WHERE id=?)""",
                     (job_id,),
                 ).fetchone()
                 mr = db.execute("SELECT mr_iid FROM review_jobs WHERE id=?", (job_id,)).fetchone()
-                if enabled and enabled["enabled"] and mr and mr["mr_iid"] > 0:
-                    for index, _comment in enumerate(findings):
+                if pub_setting and pub_setting["enabled"] and mr and mr["mr_iid"] > 0:
+                    from ocr_manager.gitlab_gate import comment_meets_minimum_severity
+
+                    min_sev = str(pub_setting["minimum_severity"] or "medium")
+                    for index, comment in enumerate(findings):
+                        if not isinstance(comment, dict) or not comment_meets_minimum_severity(
+                            comment, min_sev
+                        ):
+                            continue
                         db.execute(
                             """INSERT OR IGNORE INTO gitlab_publications
                             (job_id,attempt_number,comment_index) VALUES(?,?,?)""",
                             (job_id, job["attempts"], index),
                         )
+            from ocr_manager.gitlab_gate import evaluate_gate_on_finish
+
+            evaluate_gate_on_finish(db, dict(job), int(job["attempts"]), status, findings, error)
             # 3. 保存本次用量与尝试证据，不能用后续重试覆盖本次事实。
             usage = projection.get("usage") if projection else None
             db.execute(
@@ -1517,6 +1532,9 @@ class Store:
                     (job_id,),
                 )
             ]
+            from ocr_manager.gitlab_gate import read_gate_state
+
+            result["gitlab_gate"] = read_gate_state(db, job_id)
             issues = db.execute(
                 """SELECT o.comment_index,o.issue_id,i.status
                 FROM review_issue_occurrences o JOIN review_issue_states i ON i.id=o.issue_id
@@ -1628,6 +1646,17 @@ class Store:
                             "AND status='pending'",
                             (job_id,),
                         )
+                        from ocr_manager.gitlab_gate import ensure_gate_pending, supersede_gate
+
+                        supersede_gate(db, int(old["repository_id"]), int(old["mr_iid"]))
+                        ensure_gate_pending(
+                            db,
+                            int(cursor.lastrowid or 0),
+                            int(old["repository_id"]),
+                            int(old["mr_iid"]),
+                            str(old["commit_sha"]),
+                            attempt_number=0,
+                        )
                 return cursor.lastrowid if cursor.rowcount else None
             if old["source"] == "premerge":
                 from ocr_manager.premerge import premerge_policy
@@ -1650,6 +1679,17 @@ class Store:
                 # 旧投递不得在重审期间发送，新的评审结论完成后再生成通知。
                 db.execute("DELETE FROM notification_deliveries WHERE job_id=?", (job_id,))
                 db.execute("DELETE FROM review_feedback WHERE job_id=?", (job_id,))
+                if old["source"] == "premerge":
+                    from ocr_manager.gitlab_gate import ensure_gate_pending
+
+                    ensure_gate_pending(
+                        db,
+                        job_id,
+                        int(old["repository_id"]),
+                        int(old["mr_iid"]),
+                        str(old["commit_sha"]),
+                        attempt_number=int(old["attempts"]),
+                    )
             return job_id if cursor.rowcount else None
 
     def next_delivery(self) -> dict[str, Any] | None:
@@ -1773,6 +1813,13 @@ class Store:
                     ("failed" if final else "queued", final, review["id"]),
                 )
             db.execute("UPDATE gitlab_publications SET status='pending' WHERE status='sending'")
+            db.execute(
+                "UPDATE gitlab_gate_states SET sync_status='pending' WHERE sync_status='sending'"
+            )
+            db.execute(
+                "UPDATE gitlab_gate_states SET summary_sync_status='pending' "
+                "WHERE summary_sync_status='sending'"
+            )
             db.execute("""UPDATE mr_backfills SET status='queued' WHERE status='running'""")
             db.execute(
                 """UPDATE rule_previews SET status='failed',

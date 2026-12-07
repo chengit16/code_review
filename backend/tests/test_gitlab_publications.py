@@ -38,14 +38,15 @@ def test_publication_queue_is_independent(client: TestClient, settings: Settings
         db.execute("UPDATE repositories SET gitlab_token_ciphertext=? WHERE id=?",
                    (SecretBox(settings.master_key).encrypt("synthetic-token"), repository_id))
     assert client.get(f"/api/repositories/{repository_id}/gitlab-publication",
-                      headers=ADMIN).json() == {"enabled": False}
+                      headers=ADMIN).json() == {"enabled": False, "minimum_severity": "medium"}
     assert client.put(f"/api/repositories/{repository_id}/gitlab-publication", headers=ADMIN,
                       json={"enabled": True}).status_code == 200
     job = store.next_job()
     assert job and job["id"] == 1
     store.finish_job(1, "complete", None, {"comments": [
-        {"path": "app.py", "start_line": 2, "content": "发现"},
-        {"path": "app.py", "start_line": 1, "content": "旧行"},
+        {"path": "app.py", "start_line": 2, "severity": "high", "content": "发现"},
+        {"path": "app.py", "start_line": 1, "severity": "medium", "content": "旧行"},
+        {"path": "app.py", "start_line": 2, "severity": "low", "content": "低危忽略"},
     ]}, None)
     calls: list[tuple[str, str]] = []
 

@@ -375,6 +375,12 @@ class MultiWorkerScheduler:
         from ocr_manager import worker
         from ocr_manager.agent_capability_checks import claim_check, execute_check
         from ocr_manager.checks import run_connection_check
+        from ocr_manager.gitlab_gate_sync import (
+            next_gate_summary,
+            next_gate_sync,
+            sync_one_gate,
+            sync_one_gate_summary,
+        )
         from ocr_manager.publications import next_publication, publish_one
         from ocr_manager.repository_discovery import claim_discovery, execute_discovery
 
@@ -391,6 +397,10 @@ class MultiWorkerScheduler:
                 return lambda: execute_check(self.store, self.settings, cap)
             return None
         if lane == "delivery":
+            if (gate_sync := next_gate_sync(self.store)) is not None:
+                return lambda: sync_one_gate(self.store, self.settings, gate_sync)
+            if (gate_summary := next_gate_summary(self.store)) is not None:
+                return lambda: sync_one_gate_summary(self.store, self.settings, gate_summary)
             if (pub := next_publication(self.store)) is not None:
                 return lambda: publish_one(self.store, self.settings, pub)
             if (feishu_check := self.store.next_connection_check(("feishu",))) is not None:

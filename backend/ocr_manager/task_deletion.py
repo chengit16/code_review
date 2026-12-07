@@ -63,7 +63,10 @@ def delete_task(
             SELECT 1 FROM review_recovery_deliveries WHERE job_id=?
               AND status IN ('pending','sending') UNION ALL
             SELECT 1 FROM gitlab_publications WHERE job_id=?
-              AND status IN ('pending','sending') LIMIT 1""", (job_id,) * 5).fetchone()
+              AND status IN ('pending','sending') UNION ALL
+            SELECT 1 FROM gitlab_gate_states WHERE job_id=?
+              AND (sync_status='sending' OR summary_sync_status='sending') LIMIT 1""",
+            (job_id,) * 6).fetchone()
         if active:
             raise ValueError("任务仍有补审、执行或通知待处理，请等待结束后删除")
         if db.execute("""SELECT 1 FROM worker_execution_slots

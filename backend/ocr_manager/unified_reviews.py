@@ -47,6 +47,9 @@ def supersede(
         "AND mr_iid=? AND superseded=1) AND status IN ('queued','running')",
         (repository_id, mr_iid),
     )
+    from ocr_manager.gitlab_gate import supersede_gate
+
+    supersede_gate(db, repository_id, mr_iid)
 
 
 def attach_premerge(db: sqlite3.Connection, legacy_id: int) -> int:
@@ -102,6 +105,16 @@ def attach_premerge(db: sqlite3.Connection, legacy_id: int) -> int:
     db.execute(
         "INSERT INTO review_event_links(event_id,job_id,relation) VALUES(?,?,'created')",
         (event, identity),
+    )
+    from ocr_manager.gitlab_gate import ensure_gate_pending
+
+    ensure_gate_pending(
+        db,
+        int(identity or 0),
+        int(row["repository_id"]),
+        int(row["mr_iid"]),
+        str(row["head_sha"]),
+        attempt_number=0,
     )
     return int(identity or 0)
 

@@ -35,6 +35,7 @@ from ocr_manager.auth import register_auth, session_identity, users_mode
 from ocr_manager.config import Settings, load_settings
 from ocr_manager.event_search import register_event_search
 from ocr_manager.gitlab import project_web_url
+from ocr_manager.gitlab_gate_sync import register_gitlab_gate
 from ocr_manager.model_catalog import fetch_model_catalog
 from ocr_manager.model_pricing import estimate_cost
 from ocr_manager.operations_api import register_operations
@@ -554,6 +555,7 @@ def create_app(
     register_setup(app, store, config, admin)
     register_event_search(app, store, admin)
     register_publications(app, store, admin)
+    register_gitlab_gate(app, store, admin)
     register_review_issues(app, store, admin)
     register_effectiveness(app, store, admin)
     register_review_findings(app, store, admin)
