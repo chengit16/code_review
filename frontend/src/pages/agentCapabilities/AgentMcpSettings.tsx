@@ -1,7 +1,7 @@
 /** @description 管理 MCP 服务、后台发现及仓库授权。 */
 
 import { Alert, App, Button, Card, Empty, Form, Input, InputNumber, Select, Space, Tag } from "antd";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { checkMcp, registerMcp, revokeGrant, saveGrant, updateMcp } from "../../api/agentCapabilities";
 import type { AgentMcpService } from "../../api/agentCapabilities";
@@ -15,10 +15,18 @@ function ServiceCard({ token, service, repositories, onDiscovered }: {
   const { modal } = App.useApp();
   const [checkId, setCheckId] = useState<number | null>(null);
   const check = useCapabilityCheck(token, checkId);
-  const [grantForm] = Form.useForm<{ repository_id: number; tool: string }>();
+  const [grantForm] = Form.useForm<{ repository_ids: number[]; tool: string }>();
+  const syncedCheck = useRef<number | null>(null);
   const tools = check.data?.result?.tools ?? service.tools;
   const pending = check.data?.status === "queued" || check.data?.status === "running" ||
     (checkId !== null && check.isPending);
+
+  useEffect(() => {
+    if (checkId !== null && check.data?.status === "complete" && syncedCheck.current !== checkId) {
+      syncedCheck.current = checkId;
+      onDiscovered();
+    }
+  }, [checkId, check.data?.status, onDiscovered]);
 
   function toggle() {
     modal.confirm({
@@ -42,19 +50,20 @@ function ServiceCard({ token, service, repositories, onDiscovered }: {
     {check.error && <Alert type="error" showIcon title={check.error.message} />}
     {check.data?.status === "failed" && <Alert type="error" showIcon title={check.data.result?.message} />}
     {check.data?.status === "complete" && <Alert type="success" showIcon
-      title={`连接成功，发现 ${Object.keys(tools).length} 个可用只读工具`}
-      action={<Button size="small" onClick={onDiscovered}>刷新目录</Button>} />}
+      title={`连接成功，已自动同步 ${Object.keys(tools).length} 个可用只读工具`} />}
     {Object.entries(tools).map(([name, tool]) => <p key={name} className="agent-break">
       <Tag>{name}</Tag>{tool.description}
     </p>)}
     {Object.keys(tools).length > 0 && service.enabled &&
       <Form form={grantForm} layout="vertical" disabled={action.isPending} onFinish={(input) =>
         action.mutate(async () => {
-          await saveGrant(token, service.id, input);
+          for (const repository_id of input.repository_ids) {
+            await saveGrant(token, service.id, { repository_id, tool: input.tool });
+          }
           grantForm.resetFields();
         })}>
-        <Form.Item name="repository_id" label="授权仓库" rules={[{ required: true, message: "请选择仓库" }]}>
-          <Select options={repositories.map((item) => ({ value: item.id, label: `${item.name} · #${item.id}` }))} />
+        <Form.Item name="repository_ids" label="授权仓库（支持多选）" rules={[{ required: true, message: "请至少选择一个仓库" }]}>
+          <Select mode="multiple" placeholder="选择一个或多个仓库" options={repositories.map((item) => ({ value: item.id, label: `${item.name} · #${item.id}` }))} />
         </Form.Item>
         <Form.Item name="tool" label="允许的工具" rules={[{ required: true, message: "请选择只读工具" }]}>
           <Select options={Object.keys(tools).map((name) => ({ value: name, label: name }))} />
@@ -87,7 +96,7 @@ export function AgentMcpSettings({ token, services, repositories, onDiscovered }
       <span>{services.length} 个已登记服务</span>
       <Button type="primary" disabled={open} onClick={() => setOpen(true)}>登记 MCP 服务</Button>
     </div>
-    {open && <Card size="small" title="登记规范检索服务">
+    {open && <Card size="small" title="登记 MCP 服务">
       <Form form={form} layout="vertical" initialValues={{ token: "", timeout_seconds: 8 }}
         disabled={action.isPending} onFinish={(input) => action.mutate(async () => {
           await registerMcp(token, input);

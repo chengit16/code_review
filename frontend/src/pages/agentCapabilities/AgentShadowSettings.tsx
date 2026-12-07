@@ -10,6 +10,7 @@ import {
   Button,
   Card,
   Col,
+  Collapse,
   Form,
   Input,
   InputNumber,
@@ -199,57 +200,8 @@ function ShadowEditor({
             </Form.Item>
           </Card>
 
-          <Card size="small" title="分页预算与每日自动进化">
+          <Card size="small" title="预算熔断与每日自动进化">
             <Row gutter={12}>
-              <Col span={12}>
-                <Form.Item label="单页差异行数" htmlFor="shadow-page-lines">
-                  <InputNumber
-                    id="shadow-page-lines"
-                    min={20}
-                    max={200}
-                    value={input.page_lines}
-                    onChange={(v) => draft.setValue({ ...input, page_lines: Number(v ?? 80) })}
-                  />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item label="最大翻页数（0 为不限）" htmlFor="shadow-max-reads">
-                  <InputNumber
-                    id="shadow-max-reads"
-                    min={0}
-                    max={1000}
-                    value={input.max_reads}
-                    onChange={(v) => draft.setValue({ ...input, max_reads: Number(v ?? 0) })}
-                  />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item label="单页输出 Token 上限（0 为不限）" htmlFor="shadow-max-output">
-                  <InputNumber
-                    id="shadow-max-output"
-                    min={0}
-                    max={65536}
-                    step={256}
-                    value={input.max_output_tokens}
-                    onChange={(v) =>
-                      draft.setValue({ ...input, max_output_tokens: Number(v ?? 0) })
-                    }
-                  />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item label="单次超时秒数（0 为不限）" htmlFor="shadow-timeout">
-                  <InputNumber
-                    id="shadow-timeout"
-                    min={0}
-                    max={3600}
-                    value={input.timeout_seconds}
-                    onChange={(v) =>
-                      draft.setValue({ ...input, timeout_seconds: Number(v ?? 0) })
-                    }
-                  />
-                </Form.Item>
-              </Col>
               <Col span={12}>
                 <Form.Item label="影子日 Token 熔断上限" htmlFor="shadow-daily-limit">
                   <InputNumber
@@ -284,6 +236,7 @@ function ShadowEditor({
                 id="shadow-schedule-time"
                 value={input.evolution_schedule_time}
                 maxLength={5}
+                placeholder="02:00"
                 onChange={(event) =>
                   draft.setValue({ ...input, evolution_schedule_time: event.target.value })
                 }
@@ -309,6 +262,76 @@ function ShadowEditor({
                 />
               </Form.Item>
             </Space>
+            <Collapse
+              size="small"
+              ghost
+              items={[
+                {
+                  key: "advanced",
+                  label: "高级分页与超时限制",
+                  children: (
+                    <Row gutter={12}>
+                      <Col span={12}>
+                        <Form.Item label="单页差异行数" htmlFor="shadow-page-lines">
+                          <InputNumber
+                            id="shadow-page-lines"
+                            min={20}
+                            max={200}
+                            value={input.page_lines}
+                            onChange={(v) =>
+                              draft.setValue({ ...input, page_lines: Number(v ?? 80) })
+                            }
+                          />
+                        </Form.Item>
+                      </Col>
+                      <Col span={12}>
+                        <Form.Item label="最大翻页数（0 为不限）" htmlFor="shadow-max-reads">
+                          <InputNumber
+                            id="shadow-max-reads"
+                            min={0}
+                            max={1000}
+                            value={input.max_reads}
+                            onChange={(v) =>
+                              draft.setValue({ ...input, max_reads: Number(v ?? 0) })
+                            }
+                          />
+                        </Form.Item>
+                      </Col>
+                      <Col span={12}>
+                        <Form.Item
+                          label="单页输出 Token 上限（0 为不限）"
+                          htmlFor="shadow-max-output"
+                        >
+                          <InputNumber
+                            id="shadow-max-output"
+                            min={0}
+                            max={65536}
+                            step={256}
+                            value={input.max_output_tokens}
+                            onChange={(v) =>
+                              draft.setValue({ ...input, max_output_tokens: Number(v ?? 0) })
+                            }
+                          />
+                        </Form.Item>
+                      </Col>
+                      <Col span={12}>
+                        <Form.Item label="单次超时秒数（0 为不限）" htmlFor="shadow-timeout">
+                          <InputNumber
+                            id="shadow-timeout"
+                            min={0}
+                            max={3600}
+                            value={input.timeout_seconds}
+                            onChange={(v) =>
+                              draft.setValue({ ...input, timeout_seconds: Number(v ?? 0) })
+                            }
+                          />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                  ),
+                },
+              ]}
+            />
           </Card>
         </div>
 
@@ -325,7 +348,6 @@ function ShadowEditor({
           type="error"
           showIcon
           title={save.error.message}
-          description="本地修改已保留，若提示版本冲突请刷新后再保存。"
         />
       )}
       {save.isSuccess && !draft.dirty && <Alert type="success" showIcon title="全局影子配置已保存" />}

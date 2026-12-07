@@ -42,13 +42,13 @@ it("切换分区与当前视图刷新不清空并发草稿，隐藏配置查询�
   const capacity = await screen.findByRole("spinbutton", { name: "模型任务并发上限（1～10）" });
   await user.clear(capacity); await user.type(capacity, "7");
   await user.click(screen.getByRole("tab", { name: "告警与通知" }));
-  await screen.findByRole("checkbox", { name: "主动飞书告警" });
+  await screen.findByRole("switch", { name: "主动飞书告警" });
   const count = calls.filter((url) => url.endsWith("worker-scheduler/config")).length;
   await act(async () => { await client.invalidateQueries({ queryKey: ["worker-scheduler-config"] }); });
   expect(calls.filter((url) => url.endsWith("worker-scheduler/config"))).toHaveLength(count);
   await user.click(screen.getByRole("tab", { name: "运行与并发" }));
   expect(await screen.findByRole("spinbutton", { name: "模型任务并发上限（1～10）" })).toHaveValue(7);
-  await user.click(screen.getByRole("button", { name: "刷新当前视图" }));
+  await user.click(screen.getByRole("button", { name: "刷新" }));
   await waitFor(() => expect(capacity).toHaveValue(7));
 });
 
@@ -58,10 +58,10 @@ it("告警后台更新不重建编辑器，跨分区保留阈值草稿", async (
   const threshold = await screen.findByRole("spinbutton", { name: "队列等待阈值（分钟）" });
   await user.clear(threshold); await user.type(threshold, "71");
   act(() => client.setQueryData(["alerts"], { config: { enabled: false, target_id: null, queue_minutes: 60 }, deliveries: [] }));
-  expect(threshold).toHaveValue(71);
+  expect(threshold).toHaveValue("71");
   await user.click(screen.getByRole("tab", { name: "运行与并发" }));
   await user.click(screen.getByRole("tab", { name: "告警与通知" }));
-  expect(await screen.findByRole("spinbutton", { name: "队列等待阈值（分钟）" })).toHaveValue(71);
+  expect(await screen.findByRole("spinbutton", { name: "队列等待阈值（分钟）" })).toHaveValue("71");
 });
 
 it("旧版未返回原始执行状态时不挪用有效结论或显示假零", async () => {

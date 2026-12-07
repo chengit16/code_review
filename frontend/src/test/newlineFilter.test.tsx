@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 
 import { parsePremergeResult } from "../api/premerge";
@@ -23,13 +24,13 @@ it("旧接口默认关闭，冲突保留开关草稿，重试成功后显示持�
     return new Response(JSON.stringify(value));
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><ProjectReviewLimits token="" repositoryId={1} /></QueryClientProvider>);
+  render(<MemoryRouter><QueryClientProvider client={client}><ProjectReviewLimits token="" repositoryId={1} /></QueryClientProvider></MemoryRouter>);
   const checkbox = await screen.findByRole("checkbox", { name: "自动过滤纯换行文件" });
   expect(checkbox).not.toBeChecked();
   const user = userEvent.setup();
   await user.click(checkbox);
   await user.click(screen.getByRole("button", { name: "保存评审参数" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("草稿已保留");
+  expect(await screen.findByRole("alert")).toHaveTextContent("合成项目仍有在途任务");
   expect(checkbox).toBeChecked();
   expect(bodies[0]).toMatchObject({ newline_filter_enabled: true });
   failSave = false;

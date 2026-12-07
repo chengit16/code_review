@@ -35,7 +35,7 @@ export function OperationsMaintenance({ token, data, active }: {
       <div><dt>可用空间</dt><dd>{(data.disk_free_bytes / 1024 ** 3).toFixed(1)} GB</dd></div>
       <div><dt>最近成对备份</dt><dd>{formatTime(data.backup.last_at)}</dd></div>
       <div><dt>副本检查</dt><dd>{data.backup.healthy ? "副本检查通过" : "待检查"}{data.backup.age_seconds != null && data.backup.age_seconds > 48 * 3600 ? " · 超过 48 小时" : ""}</dd></div>
-    </dl><p className="operations-caption">仅检查 SQLite 副本和配对私有配置存在性，不代表完整恢复演练或全部工件已备份。</p></Card>}
+    </dl><p className="operations-caption">核对最近 PostgreSQL 归档与配对私钥配置的存在性及完整性。</p></Card>}
     <Card title="工件清理">
       <div className="operations-cleanup-row"><label htmlFor="artifact-retention">评审工件保留天数</label><InputNumber id="artifact-retention" min={7} max={3650} precision={0} value={days} onChange={setDays} disabled={prune.isPending} />
         <span>{valid ? preview.data ? `${preview.data.count} 个候选目录 · ${(preview.data.bytes / 1024 ** 2).toFixed(1)} MB` : "尚无可用预览" : "请输入 7～3650 的整数"}</span>
@@ -51,8 +51,8 @@ export function OperationsMaintenance({ token, data, active }: {
     <ServiceAddresses token={token} active={active} />
     <DeploymentSummary token={token} active={active} />
     <Collapse activeKey={expanded} onChange={(keys) => setExpanded(Array.isArray(keys) ? keys : [keys])} items={[
-      { key: "reconciliation", label: "数据对账与诊断包", children: <ReconciliationPanel token={token} active={active && expanded.includes("reconciliation")} /> },
-      { key: "audit", label: "管理操作审计", children: <AuditLogPanel token={token} active={active && expanded.includes("audit")} /> },
+      { key: "reconciliation", label: "数据对账与诊断包", children: <ReconciliationPanel token={token} active={active && expanded.includes("reconciliation")} embedded /> },
+      { key: "audit", label: "管理操作审计", children: <AuditLogPanel token={token} active={active && expanded.includes("audit")} embedded /> },
     ]} />
   </div>;
 }

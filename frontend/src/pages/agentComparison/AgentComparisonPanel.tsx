@@ -125,10 +125,10 @@ export function AgentComparisonPanel({ token, jobId, canEdit }: { token: string;
           expected_scheme_id: mode === "current" ? current.current_scheme_id ?? undefined : undefined })} />}
       {draft && !rerunBasis && current?.current_scheme_id != null &&
         <p>使用方案 #{current.current_scheme_id} · {current.current_scheme_name}</p>}
-      <p>Worker 会发送固定提交差异给配置的模型，可能产生费用。OCR 与通知沿用原记录。</p>
+      <p>将向配置的模型发送本次代码差异（可能产生费用），不影响现有 OCR 结果与通知。</p>
       {enqueue.error && <Alert type="error" showIcon title={enqueue.error.message}
         description={enqueue.error instanceof ApiError && enqueue.error.status === 409
-          ? "请关闭此窗口并核对当前版本。" : "可用原请求键再确认一次，找回已经登记的结果。"} />}
+          ? "请关闭此窗口并核对当前版本。" : "可直接再次点击「确认入队」重试，不会重复计费。"} />}
     </Modal>
   </section>;
 }

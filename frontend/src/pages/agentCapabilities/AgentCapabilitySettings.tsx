@@ -1,7 +1,7 @@
 /** @description 系统设置中的 Agent 方案、Skill、工具和 MCP 入口。 */
 
 import { useQuery } from "@tanstack/react-query";
-import { Alert, App, Button, Card, Collapse, Descriptions, Form, Input, Select, Space, Tabs, Tag } from "antd";
+import { Alert, App, Button, Card, Collapse, Form, Input, Select, Space, Tabs, Tag } from "antd";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
@@ -111,12 +111,20 @@ function Skills({ token, skills }: { token: string; skills: AgentSkill[] }) {
     if (skill) form.setFieldsValue({ name: skill.name, pattern: skill.pattern, body: skill.body });
     setEditing(true);
   }
+  // 按同名聚合 Skill，默认仅展示最新版本，历史版本按需展开，避免列表无限膨胀。
+  const grouped = new Map<string, AgentSkill[]>();
+  for (const item of [...skills].sort((left, right) => right.id - left.id)) {
+    const bucket = grouped.get(item.name) ?? [];
+    bucket.push(item);
+    grouped.set(item.name, bucket);
+  }
+  const groups = [...grouped.values()];
   return <div className="agent-settings-stack">
     <div className="agent-settings-list-heading">
-      <span>{skills.length} 个已发布版本</span>
-      <Button type="primary" onClick={() => edit()}>创建 Skill</Button>
+      <span>{groups.length} 项 Skill（共 {skills.length} 个版本）</span>
+      <Button type="primary" onClick={() => edit()}>新建 Skill</Button>
     </div>
-    <Card size="small" title="编辑检查方法" hidden={!editing}>
+    <Card size="small" title="新建 / 复制 Skill" hidden={!editing}>
       <Form form={form} layout="vertical" disabled={action.isPending} onFinish={(values) => action.mutate(async () => {
         await saveSkill(token, values);
         form.resetFields();
@@ -134,11 +142,22 @@ function Skills({ token, skills }: { token: string; skills: AgentSkill[] }) {
           <Button onClick={() => { form.resetFields(); setEditing(false); }}>取消</Button></Space>
       </Form>
     </Card>
-    {skills.map((skill) => <Card className="agent-skill-card" key={skill.id} size="small" title={`#${skill.id} · ${skill.name}`}
-      extra={<Button size="small" onClick={() => edit(skill)}>复制并编辑</Button>}>
-      <Tag>{skill.pattern}</Tag>
-      <Collapse size="small" ghost items={[{ key: "body", label: "查看检查步骤",
-        children: <p className="agent-skill-body">{skill.body}</p> }]} />
+    {groups.map(([latest, ...history]) => <Card className="agent-skill-card" key={latest.id} size="small" title={`#${latest.id} · ${latest.name}`}
+      extra={<Button size="small" onClick={() => edit(latest)}>复制为新版本</Button>}>
+      <Tag>{latest.pattern}</Tag>
+      <Collapse size="small" ghost items={[
+        { key: "body", label: "查看检查步骤", children: <p className="agent-skill-body">{latest.body}</p> },
+        ...(history.length > 0 ? [{
+          key: "history",
+          label: `历史版本（${history.length}）`,
+          children: <Space direction="vertical" size="small" style={{ width: "100%" }}>
+            {history.map((old) => <div key={old.id} className="agent-settings-list-heading">
+              <span>#{old.id} · <Tag>{old.pattern}</Tag></span>
+              <Button size="small" type="link" onClick={() => edit(old)}>基于此版新建</Button>
+            </div>)}
+          </Space>,
+        }] : []),
+      ]} />
     </Card>)}
     {skills.length === 0 && !editing && <Alert type="info" title="尚未发布 Skill" />}
   </div>;
@@ -153,13 +172,12 @@ export function AgentCapabilitySettings({ token }: { token: string }) {
   const section = params.get("agent_section");
   const activeTab =
     section === "skills" ||
-    section === "tools" ||
     section === "mcp" ||
     section === "shadow" ||
     section === "evolution"
       ? section
       : "schemes";
-  return <Card className="agent-capability-settings" size="small" title="自建 Agent">
+  return <div className="agent-capability-settings">
     <QueryState loading={catalog.isPending || repositories.isPending} error={catalog.error ?? repositories.error}
       onRetry={() => { void catalog.refetch(); void repositories.refetch(); }} />
     {catalog.data && repositories.data && <Tabs size="small" activeKey={activeTab}
@@ -173,12 +191,8 @@ export function AgentCapabilitySettings({ token }: { token: string }) {
       { key: "evolution", label: "追平度与进化", children: <AgentEvolutionDashboard token={token} /> },
       { key: "shadow", label: "全量影子配置", children: <AgentShadowSettings token={token} /> },
       { key: "skills", label: "Skill", children: <Skills token={token} skills={catalog.data.skills} /> },
-      { key: "tools", label: "内置工具", children: <Descriptions layout="vertical" column={1} items={[
-        { key: "diff", label: "读取差异", children: "基础步骤。读取已确认的 Git 变更范围，按页交给模型。" },
-        { key: "file", label: "补查相关文件", children: "在方案中选择此步骤，填入触发匹配式和仓库相对路径。只读取固定头提交的普通文本文件。" },
-      ]} /> },
       { key: "mcp", label: "MCP 服务", children: <AgentMcpSettings token={token} services={catalog.data.services}
         repositories={repositories.data} onDiscovered={() => void catalog.refetch()} /> },
     ]} />}
-  </Card>;
+  </div>;
 }

@@ -306,7 +306,7 @@ function ObservationPoolDrawer({
       width: 210,
       render: (_, item) => (
         <Space wrap size="small">
-          <Link to={`/tasks/${item.job_id}`}>任务 #{item.job_id}</Link>
+          <Link to={`/jobs/${item.job_id}`}>任务 #{item.job_id}</Link>
           <Button
             size="small"
             loading={update.isPending}
@@ -456,7 +456,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
             onClick={() =>
               modal.confirm({
                 title: "入队一次自动 Skill 进化与回放？",
-                content: "任务将在后台 Worker 异步执行，不占用实时 OCR 评审通道。",
+                content: "将在后台独立执行，不影响正常代码评审。",
                 okText: "确认入队",
                 onOk: () => trigger.mutateAsync().then(() => undefined),
               })
@@ -533,7 +533,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
                 title="四维漏报归因分布"
                 extra={
                   crossFileRatio >= 0.4 ? (
-                    <Tag color="volcano">跨文件上下文占比 ≥ 40% · 建议启动 M4</Tag>
+                    <Tag color="volcano">跨文件上下文占比 ≥ 40% · 建议补充补查规则</Tag>
                   ) : null
                 }
               >
@@ -577,7 +577,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
             <Col xs={24} lg={10}>
               <Card
                 size="small"
-                title="M5 模型微调数据准备度"
+                title="微调训练样本积累"
                 extra={
                   <Tag color={data.finetuning.ready ? "green" : "default"}>
                     {data.finetuning.ready ? "已达启动条件" : "持续沉淀中"}

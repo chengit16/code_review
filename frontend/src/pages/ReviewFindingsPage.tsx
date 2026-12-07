@@ -77,7 +77,7 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
     const frozen = targets.map((item) => ({ ...item }));
     setConfirming(true);
     modal.confirm({ title: `确认将 ${frozen.length} 条发现反馈为“${findingFeedbackOptions.find((item) => item.value === verdict)?.label}”？`,
-      content: <><p>仅处理下列勾选发现，替换其价值反馈，不更改代码修复记录。切换筛选或分页会清除勾选。</p><ul>{frozen.map((item) => <li key={item.finding_id}>任务 #{item.job_id} · {item.path} · {item.finding_id} · 版本 {item.source_attempt}/{item.revision}</li>)}</ul></>,
+      content: <><p>仅更新所选发现的价值反馈。</p><ul>{frozen.map((item) => <li key={item.finding_id}>{item.repository_name} · 任务 #{item.job_id} · {item.path}</li>)}</ul></>,
       okText: "确认反馈", cancelText: "返回核对", onOk: async () => {
         try { await batch.mutateAsync(frozen); }
         catch { /* Mutation 已保留失败与冻结目标，在列表中继续核对，不留可重复提交的旧确认框。 */ }
@@ -100,7 +100,7 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
         </form>
         <Button disabled={locked} onClick={() => { setKeyword(""); setParams({ handling: "pending" }); }}>重置筛选</Button>
       </Space>
-      <p>{params.has("since") ? `来源窗口：${params.get("since")} 至 ${params.get("until")}（不含终点，UTC）` : "全部时间 · 仅当前有效发现"}{params.get("category") && ` · 类别 ${params.get("category")}`}{params.get("issue_id") && ` · 原问题 #${params.get("issue_id")} 的关联发现，各条分别反馈`}</p>
+      {(params.has("since") || params.get("category") || params.get("issue_id")) && <p className="list-secondary">{params.has("since") ? `时间范围：${params.get("since")} 至 ${params.get("until")}` : "全部时间"}{params.get("category") && ` · 类别 ${params.get("category")}`}{params.get("issue_id") && ` · 关联问题 #${params.get("issue_id")}`}</p>}
       <QueryState loading={findings.isLoading} error={findings.error || repositories.error} onRetry={() => void findings.refetch()} />
       {targets.length > 0 && <div className="finding-list-batch"><Space wrap><strong>已选 {targets.length} 条</strong><Select aria-label="批量价值反馈" disabled={locked || needsReview} value={verdict} onChange={setVerdict} options={findingFeedbackOptions.map(({ value, label }) => ({ value, label }))} /><Button type="primary" disabled={locked || needsReview || findings.isFetching || Boolean(findings.error)} onClick={submit}>批量反馈</Button><Button disabled={locked} onClick={() => { setTargets([]); setNeedsReview(false); batch.reset(); }}>清除选择</Button></Space></div>}
       {(batch.error || needsReview) && <div role="alert"><p>{batch.error?.message ?? "部分发现未写入，失败项与原版本已保留。"}请核对失败目标，刷新并重新勾选后提交。</p><ul>{targets.map((item) => <li key={item.finding_id}>{item.finding_id} · 版本 {item.source_attempt}/{item.revision}</li>)}</ul><Button disabled={locked} onClick={async () => { await findings.refetch(); setTargets([]); setNeedsReview(false); batch.reset(); }}>刷新并重新选择</Button></div>}

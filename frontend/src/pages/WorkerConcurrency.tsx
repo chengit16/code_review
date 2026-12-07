@@ -28,9 +28,8 @@ export function WorkerConcurrency({ token, active = true, execution }: {
   const valid = value.trim() !== "" && Number.isInteger(number) && number >= 1 && number <= 10;
   const conflict = save.error instanceof ApiError && save.error.status === 409;
   return <div className="coverage-note">
-    <dl className="operations-capacity-facts"><div><dt>Worker 已应用</dt><dd>{execution?.applied_concurrency ?? "未知"}</dd></div><div><dt>模型执行中</dt><dd>{execution?.running_model_tasks ?? "未知"}</dd></div></dl>
-    {execution?.draining && <p className="attention-note">正在排空，等待在途任务自然结束；不会强行中断。</p>}
-    {config.data && execution?.applied_version != null && config.data.version !== execution.applied_version && <p className="attention-note">配置版本与 Worker 快照尚未对齐，等待后续刷新确认；两者独立读取。</p>}
+    {execution?.draining && <p className="attention-note">正在排空，等待在途任务自然结束。</p>}
+    {config.data && execution?.applied_version != null && config.data.version !== execution.applied_version && <p className="attention-note">新并发上限等待 Worker 生效。</p>}
     <QueryState loading={config.isLoading} error={config.error} />
     {config.data && <form className="operations-concurrency-form" onSubmit={(event) => {
       event.preventDefault();
@@ -41,13 +40,13 @@ export function WorkerConcurrency({ token, active = true, execution }: {
         setDraft({ value: event.target.value, version: draft?.version ?? config.data.version });
         if (!conflict) save.reset();
       }} />
-      <p>当前已保存上限 {config.data.model_task_concurrency} · 配置版本 {config.data.version}{draft ? " · 有未保存草稿" : ""}</p>
+      <p>当前上限 {config.data.model_task_concurrency}{draft ? " · 有未保存草稿" : ""}</p>
       <Button type="primary" htmlType="submit" loading={save.isPending} disabled={!draft || !valid || save.isPending || conflict}>保存并发上限</Button>
-      {draft && <Button disabled={save.isPending} onClick={() => { setDraft(null); save.reset(); void config.refetch(); }}>放弃草稿并刷新配置</Button>}
+      {draft && <Button disabled={save.isPending} onClick={() => { setDraft(null); save.reset(); void config.refetch(); }}>放弃草稿并刷新</Button>}
     </form>}
-    {save.isSuccess && <p role="status">配置已保存，等待 Worker 确认应用；不代表已开始或完成评审。</p>}
-    {save.error && <p className="form-error" role="alert">{save.error.message}。草稿保留，不会自动重放。</p>}
-    <p>默认 1，可自由设置 1～10。调高后可自动领取更多已排队任务并产生模型费用；调低只等待在途任务结束，不强行中断。同仓库串行，只有不同仓库可并行；模型诊断也占总配额。</p>
-    <Collapse size="small" items={[{ key: "capacity-help", label: "并发与费用说明", children: <p>任务并发不等于 OCR 内部并发；单任务内部默认 4 路、可由既有配置覆盖。较高上限会增加内存、磁盘及模型额度压力，不保证提速，也不自动扩大补审预算。建议逐步调高，关注限流、超时和费用。</p> }]} />
+    {save.isSuccess && <p role="status">并发上限已保存，将在下一轮调度生效。</p>}
+    {save.error && <p className="form-error" role="alert">{save.error.message}</p>}
+    <p>同仓库任务串行，不同仓库可并行；调低上限会等待在途任务自然结束。</p>
+    <Collapse size="small" ghost items={[{ key: "capacity-help", label: "并发与费用说明", children: <p>调高上限可同时执行更多不同仓库的任务并增加模型调用费用；单任务内部文件并发由进程配置单独控制，建议逐步调高并观察限流与超时。</p> }]} />
   </div>;
 }

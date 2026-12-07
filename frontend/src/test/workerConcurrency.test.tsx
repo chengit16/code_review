@@ -25,8 +25,9 @@ it("支持自由设置 10，保存携带读取版本并明确不代表已应用"
   await userEvent.type(input, "10");
   await userEvent.click(button);
   await waitFor(() => expect(save).toHaveBeenCalledWith("synthetic-token", { model_task_concurrency: 10, version: 1 }));
-  expect(await screen.findByRole("status")).toHaveTextContent("等待 Worker 确认应用");
-  expect(screen.getByText(/调高后可自动领取更多已排队任务并产生模型费用/)).toBeVisible();
+  expect(await screen.findByRole("status")).toHaveTextContent("将在下一轮调度生效");
+  await userEvent.click(screen.getByRole("button", { name: /并发与费用说明/ }));
+  expect(await screen.findByText(/增加模型调用费用/)).toBeInTheDocument();
 });
 
 it.each(["", "0", "11", "1.5"])("非法容量 %s 不发送保存请求", async (value) => {
@@ -47,13 +48,13 @@ it("后台刷新不覆盖草稿及旧版本，409 保留输入且禁止自动重
   act(() => client.setQueryData(["worker-scheduler-config"], { model_task_concurrency: 2, version: 2 }));
   expect(input).toHaveValue(7);
   await userEvent.click(screen.getByRole("button", { name: "保存并发上限" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("草稿保留");
+  expect(await screen.findByRole("alert")).toHaveTextContent("配置版本冲突");
   expect(save).toHaveBeenCalledWith("synthetic-token", { model_task_concurrency: 7, version: 1 });
   await userEvent.clear(input);
   await userEvent.type(input, "8");
   expect(screen.getByRole("button", { name: "保存并发上限" })).toBeDisabled();
   expect(save).toHaveBeenCalledTimes(1);
-  await userEvent.click(screen.getByRole("button", { name: "放弃草稿并刷新配置" }));
+  await userEvent.click(screen.getByRole("button", { name: "放弃草稿并刷新" }));
   await waitFor(() => expect(input).toHaveValue(1));
 });
 

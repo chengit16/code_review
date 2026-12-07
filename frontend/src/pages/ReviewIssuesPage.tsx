@@ -119,7 +119,7 @@ function ReviewIssuesContent({ token, canEdit }: { token: string; canEdit: boole
   ];
   return <div className="page">
     <PageHeader title="历史问题与修复记录" actions={<button className="icon-button" type="button" title="刷新问题" aria-label="刷新问题" disabled={batch.mutation.isPending} onClick={() => { batch.selectAll(false); batch.mutation.reset(); refresh(); }}><RefreshCw size={18} /></button>} />
-    <p>这里保留原问题处置，不代表发现反馈进度。<Link to={`/findings?handling=all${selectedId ? `&issue_id=${selectedId}` : ""}`}>{selectedId ? `查看问题 #${selectedId} 关联的全部当前发现` : "进入评审发现"}</Link>；一个问题可能关联多条发现，请逐条反馈。</p>
+    <p className="list-secondary"><Link to={`/findings?handling=all${selectedId ? `&issue_id=${selectedId}` : ""}`}>{selectedId ? `查看问题 #${selectedId} 关联的全部当前发现 →` : "前往评审发现 →"}</Link></p>
     <section className="list-surface"><ListStatusNav label="问题处置状态" value={status} labels={{ all: "全部（不含已合并）", ...labels }} counts={issues.error ? undefined : issues.data?.status_counts} disabled={batch.mutation.isPending} onChange={(value) => updateFilter("status", value)} />
       <div className="issue-filter-grid">
         <div><Select aria-label="项目" value={repositoryId || "all"} disabled={batch.mutation.isPending} onChange={(value) => updateFilter("repository_id", value === "all" ? "" : value)} options={[{ value: "all", label: "全部项目" }, ...(repositories.data ?? []).map((item) => ({ value: String(item.id), label: item.name }))]} /></div>
@@ -134,7 +134,6 @@ function ReviewIssuesContent({ token, canEdit }: { token: string; canEdit: boole
     {batch.mutation.error && <p className="form-error" role="alert">{batch.mutation.error.message}；勾选和处理说明已保留，可刷新列表后重新确认。</p>}
     {batch.mutation.data && <p className="form-success" role="status">批量处理完成：更新 {batch.mutation.data.updated} 条，状态未变化 {batch.mutation.data.unchanged} 条。</p>}
     <ListConditions disabled={batch.mutation.isPending} items={[{ key: "repository_id", label: "项目", value: repositories.data?.find((item) => String(item.id) === repositoryId)?.name ?? repositoryId }, { key: "severity", label: "级别", value: severity }, { key: "q", label: "搜索", value: params.get("q") ?? "" }]} onClear={(key) => updateFilter(key, "")} />
-      <p className="issue-table-note">“提交人”是最近一次出现记录中的 Git 作者，不代表问题责任人；标记“已修复”是人工处理状态，不代表系统已验证修复。</p>
       {canEdit && narrow && <div className="list-mobile-selection"><Checkbox aria-label="全选当前页" checked={batch.allSelected} disabled={issues.isFetching || Boolean(issues.error) || batch.mutation.isPending || batch.selectableCount === 0} onChange={(event) => batch.selectAll(event.target.checked)}>全选当前页可处理问题</Checkbox></div>}
       <ListTable onOpenRow={(item) => selectIssue(item.id)} rowLabel={(item) => `查看问题 ${item.id}`} rowKey="id" columns={columns} dataSource={issues.data?.items ?? []} loading={issues.isFetching} locale={{ emptyText: issues.error ? "无法读取问题" : "当前筛选下没有问题" }} scroll={{ x: 1080 }} pagination={false} />
       <Pagination label="问题分页" total={issues.error ? undefined : issues.data?.total} page={page} pageSize={issues.data?.page_size ?? 25} disabled={issues.isFetching || batch.mutation.isPending || Boolean(issues.error)} onPage={changePage} onPageSize={(size) => updateFilter("page_size", String(size))} />

@@ -64,9 +64,8 @@ it("批量确认显示冻结目标，成功移除选择，冲突项保留旧版�
   await userEvent.click(within(rows[2]).getByRole("checkbox"));
   await userEvent.click(screen.getByRole("button", { name: "批量反馈" }));
   const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("j1:a2:c0");
-  expect(dialog).toHaveTextContent("j2:a2:c0");
-  expect(dialog).toHaveTextContent("版本 2/3");
+  expect(dialog).toHaveTextContent("合成项目 · 任务 #1 · src/main.py");
+  expect(dialog).toHaveTextContent("合成项目 · 任务 #2 · src/main.py");
   await userEvent.click(within(dialog).getByRole("button", { name: "确认反馈" }));
   expect(await screen.findByText("批量反馈成功 1 条，失败 1 条。")).toBeVisible();
   expect(screen.getByText("已选 1 条")).toBeVisible();
@@ -89,7 +88,14 @@ it("刷新列表后再增加勾选，原目标仍保留勾选时版本，不随�
   await userEvent.click(screen.getByRole("button", { name: "批量反馈" }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    expect.stringContaining("j1:a2:c0 · 版本 2/3"), expect.stringContaining("j2:a2:c0 · 版本 2/4"),
+    expect.stringContaining("合成项目 · 任务 #1 · src/main.py"), expect.stringContaining("合成项目 · 任务 #2 · src/main.py"),
   ]);
-  await userEvent.click(within(dialog).getByRole("button", { name: "返回核对" }));
+  await userEvent.click(within(dialog).getByRole("button", { name: "确认反馈" }));
+  await waitFor(() => expect(requests.find((item) => item.path.includes("batch-feedback"))?.body).toEqual({
+    verdict: "helpful",
+    targets: [
+      { job_id: 1, finding_id: "j1:a2:c0", source_attempt: 2, revision: 3 },
+      { job_id: 2, finding_id: "j2:a2:c0", source_attempt: 2, revision: 4 },
+    ],
+  }));
 });

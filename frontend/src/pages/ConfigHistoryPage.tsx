@@ -19,7 +19,7 @@ import { localDateInput } from "../ui/listDates";
 const kinds = [
   { value: "repository", label: "项目配置", path: "/api/repositories" },
   { value: "notification_target", label: "飞书配置", path: "/api/notification-targets" },
-  { value: "model_profile", label: "Agent 模型", path: "/api/model-profiles" },
+  { value: "model_profile", label: "评审模型", path: "/api/model-profiles" },
 ];
 const actions: Record<string, string> = { baseline: "初始版本", created: "新增", updated: "修改", deleted: "删除" };
 
@@ -73,10 +73,11 @@ export function ConfigHistoryPage({ token }: { /** 内存中的管理口令。 *
         { title: "对象", key: "object", width: 200, render: (_, revision) => <>{objects.data?.find((item) => item.id === revision.object_id)?.name ?? (objects.isSuccess ? `已删除对象 #${revision.object_id}` : `对象 #${revision.object_id} · 名称待确认`)}<span className="list-secondary">{kinds.find((item) => item.value === kind)?.label}</span></> },
         { title: "操作人", dataIndex: "actor", key: "actor", width: 130 },
         { title: "记录时间", key: "time", width: 140, render: (_, revision) => <ListTime value={revision.created_at} /> },
-        { title: "变更摘要", key: "changes", render: (_, revision) => <Button type="link" onClick={() => setDetail(revision)}>{revision.changes.length} 个字段 · 查看差异</Button> },
-        { title: "操作", key: "action", width: 150, render: (_, revision) => {
-          const reason = !revision.restorable ? "删除版本不可恢复" : !objects.isSuccess ? "对象状态待确认" : !objects.data.some((item) => item.id === revision.object_id) ? "对象已删除，不可恢复" : "";
-          return <><Button type="link" aria-label={`恢复版本 ${revision.id}`} disabled={restore.isPending || !!reason} onClick={() => modal.confirm({ title: `恢复对象 #${revision.object_id} 到版本 #${revision.id}？`, content: "会建立新版本；历史凭据可能已被外部撤销，模型启用状态保持当前设置。", onOk: () => restore.mutateAsync({ kind, revision }) })}>恢复</Button>{reason && <span className="list-secondary">{reason}</span>}</>;
+        { title: "变更摘要", key: "changes", render: (_, revision) => <Button type="link" onClick={(event) => { event.stopPropagation(); setDetail(revision); }}>{revision.changes.length} 个字段 · 查看差异</Button> },
+        { title: "操作", key: "action", width: 140, render: (_, revision) => {
+          if (!revision.restorable) return <span className="list-secondary">—</span>;
+          const reason = !objects.isSuccess ? "状态待确认" : !objects.data.some((item) => item.id === revision.object_id) ? "对象已删除" : "";
+          return <><Button type="link" aria-label={`恢复版本 ${revision.id}`} disabled={restore.isPending || !!reason} onClick={(event) => { event.stopPropagation(); modal.confirm({ title: `恢复对象 #${revision.object_id} 到版本 #${revision.id}？`, content: "将生成新版本；如涉及外部凭据请随后核对连接状态。", onOk: () => restore.mutateAsync({ kind, revision }) }); }}>恢复</Button>{reason && <span className="list-secondary">{reason}</span>}</>;
         } },
       ]} />
       <Pagination label="配置历史分页" page={page} pageSize={pageSize} total={history.error ? undefined : history.data?.total} disabled={history.isFetching || !!history.error || restore.isPending} onPage={(value) => update("page", String(value))} onPageSize={(value) => update("page_size", String(value))} />

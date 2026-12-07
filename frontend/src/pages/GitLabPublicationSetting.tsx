@@ -12,6 +12,7 @@ import { apiRequest } from "../api/client";
 import type {
   GitLabGateSetting,
   GitLabPublicationSettingData,
+  ReviewFeedbackSummary,
   SeverityLevel,
 } from "../api/types";
 import { QueryState } from "../ui/QueryState";
@@ -29,6 +30,13 @@ const INLINE_MIN_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
   { label: "仅严重（critical）", value: "critical" },
   { label: "高危及以上（high+）", value: "high" },
   { label: "中危及以上（medium+，推荐）", value: "medium" },
+  { label: "全部级别（含低危）", value: "low" },
+];
+
+const FEISHU_MIN_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
+  { label: "仅严重（critical）", value: "critical" },
+  { label: "高危及以上（high+）", value: "high" },
+  { label: "中危及以上（medium+）", value: "medium" },
   { label: "全部级别（含低危）", value: "low" },
 ];
 
@@ -57,6 +65,7 @@ export function GitLabPublicationSetting({
   const gateId = useId();
   const summaryId = useId();
   const minSevId = useId();
+  const feishuSevId = useId();
 
   const query = useQuery({
     queryKey: ["gitlab-publication", repositoryId],
@@ -71,6 +80,26 @@ export function GitLabPublicationSetting({
     queryKey: ["gitlab-gate", repositoryId],
     queryFn: () =>
       apiRequest<GitLabGateSetting>(token, `/api/repositories/${repositoryId}/gitlab-gate`),
+  });
+
+  const feedbackSummary = useQuery({
+    queryKey: ["review-feedback-summary"],
+    queryFn: () => apiRequest<ReviewFeedbackSummary[]>(token, "/api/review-feedback/summary"),
+  });
+  const feishuSeverity: SeverityLevel =
+    (Array.isArray(feedbackSummary.data) ? feedbackSummary.data : []).find(
+      (item) => item.repository_id === repositoryId,
+    )?.minimum_severity ?? "medium";
+  const saveFeishuSeverity = useMutation({
+    mutationFn: (minimum_severity: SeverityLevel) =>
+      apiRequest<{ minimum_severity: SeverityLevel }>(
+        token,
+        `/api/repositories/${repositoryId}/notification-policy`,
+        { method: "PUT", body: JSON.stringify({ minimum_severity }) },
+      ),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ["review-feedback-summary"] });
+    },
   });
 
   const [gateDraft, setGateDraft] = useState<{
@@ -139,7 +168,11 @@ export function GitLabPublicationSetting({
       !sameSeverities(gateDraft.block_severities, serverGate.block_severities));
   const gateInvalid = currentGate.block_severities.length === 0;
 
-  useDraftStatus(gateDirty, save.isPending || saveGate.isPending, onStatusChange);
+  useDraftStatus(
+    gateDirty,
+    save.isPending || saveGate.isPending || saveFeishuSeverity.isPending,
+    onStatusChange,
+  );
 
   const updateGateDraft = (
     patch: Partial<{
@@ -339,6 +372,38 @@ export function GitLabPublicationSetting({
             </ol>
           </div>
         </details>
+      </section>
+
+      <section className="section repository-publication-setting">
+        <div className="publication-section-heading">
+          <h3>飞书通知摘要级别</h3>
+          <Tag>自动保存</Tag>
+        </div>
+        <div className="publication-fields">
+          <div className="publication-toggle-row">
+            <div>
+              <label htmlFor={feishuSevId}>飞书重点发现最低级别</label>
+              <p>控制飞书通知卡片重点摘录的最低严重级别。</p>
+            </div>
+            <Select<SeverityLevel>
+              id={feishuSevId}
+              aria-label="飞书重点发现最低级别"
+              value={feishuSeverity}
+              options={FEISHU_MIN_OPTIONS}
+              disabled={saveFeishuSeverity.isPending || !Array.isArray(feedbackSummary.data)}
+              style={{ width: 230 }}
+              onChange={(minimum_severity) => saveFeishuSeverity.mutate(minimum_severity)}
+            />
+          </div>
+        </div>
+        {saveFeishuSeverity.error && (
+          <Alert type="error" showIcon title={`保存失败：${saveFeishuSeverity.error.message}`} />
+        )}
+        {saveFeishuSeverity.isSuccess && (
+          <p className="publication-save-status" role="status">
+            飞书通知级别已保存
+          </p>
+        )}
       </section>
     </div>
   );

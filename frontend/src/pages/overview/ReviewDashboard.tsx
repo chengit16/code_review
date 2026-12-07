@@ -17,7 +17,7 @@ import { DiagnosisDetails, QualityDetails } from "./OverviewDetails";
 const metrics = [
   { key: "completion", label: "评审完成率", basis: "覆盖完整的评审 / 已结束的完成、部分完成和失败任务" },
   { key: "publication", label: "评论发布率", basis: "成功发送的 GitLab 行内评论 / 生成记录" },
-  { key: "helpful", label: "有帮助占明确评价的比例", basis: "有帮助 /（有帮助 + 误报）" },
+  { key: "helpful", label: "有效认可率", basis: "有帮助 /（有帮助 + 误报）" },
   { key: "feedback", label: "反馈处理率", basis: "已反馈的发现 / 有效发现" },
   { key: "coverage", label: "文件评审覆盖率", basis: "已评审及复用的文件 / 已知应审文件，豁免单列" },
 ] as const;

@@ -133,7 +133,7 @@ it("只读角色保留资格与历史说明，不出现补审写操作", async (
   panel(false);
   await screen.findByText(/剩余 2 个文件/);
   expect(screen.queryByRole("button", { name: "继续审核剩余部分" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "调整本任务补审额度" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "调整补审额度" })).not.toBeInTheDocument();
 });
 
 it("预算未知时不填低默认值，超时沿用源快照而非固定30秒", async () => {
@@ -164,11 +164,11 @@ it("额度保存需要原因且不排队，409保留草稿并阻止盲目重试"
   const write = vi.spyOn(recovery, "setRecoveryBudget").mockRejectedValue(new ApiError(409, "冲突", "budget_authorization_changed"));
   const create = vi.spyOn(recovery, "createRecovery");
   panel(true, { ...eligibility, eligible: false, reason_code: "recovery_limit" });
-  await userEvent.click(await screen.findByRole("button", { name: "调整本任务补审额度" }));
-  const dialog = within(screen.getByRole("dialog", { name: "确认调整任务额度" }));
-  const save = dialog.getByRole("button", { name: "确认保存额度（不排队）" });
+  await userEvent.click(await screen.findByRole("button", { name: "调整补审额度" }));
+  const dialog = within(screen.getByRole("dialog", { name: "调整任务 #1 补审额度" }));
+  const save = dialog.getByRole("button", { name: "保存额度" });
   expect(save).toBeDisabled();
-  expect(dialog.getByLabelText("累计批准 Token 上限")).toHaveValue(6000);
+  expect(dialog.getByLabelText("累计批准 Token 上限")).toHaveValue("6000");
   await userEvent.type(dialog.getByLabelText("调整原因"), "合成授权原因");
   await userEvent.click(save);
   expect(await dialog.findByRole("alert")).toHaveTextContent("额度版本已变化");
@@ -182,11 +182,11 @@ it("保存额度成功后仍需单独确认补审", async () => {
   vi.spyOn(recovery, "setRecoveryBudget").mockResolvedValue({ status: "saved", version: 1 });
   const create = vi.spyOn(recovery, "createRecovery");
   panel();
-  await userEvent.click(await screen.findByRole("button", { name: "调整本任务补审额度" }));
+  await userEvent.click(await screen.findByRole("button", { name: "调整补审额度" }));
   await userEvent.type(screen.getByLabelText("调整原因"), "合成授权");
-  await userEvent.click(screen.getByRole("button", { name: "确认保存额度（不排队）" }));
-  expect(await screen.findByText(/额度已保存，未排队或调用模型/)).toBeVisible();
-  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "保存额度" }));
+  expect(await screen.findByText(/额度已保存，可继续发起补审/)).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(create).not.toHaveBeenCalled();
 });
 

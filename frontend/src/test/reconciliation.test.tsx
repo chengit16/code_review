@@ -18,7 +18,7 @@ describe("数据对账", () => {
     render(<QueryClientProvider client={queryClient}><ReconciliationPanel token="" /></QueryClientProvider>);
     expect(await screen.findByText("artifact_without_job")).toBeVisible();
     expect(screen.getByText(/工件目录没有对应/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "下载诊断包" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "下载脱敏诊断包" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /自动修复/ })).not.toBeInTheDocument();
   });
 });

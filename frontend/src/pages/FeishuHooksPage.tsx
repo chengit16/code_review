@@ -1,7 +1,7 @@
 /** @description 飞书机器人作为独立通知通道，可被多个 GitLab 仓库共享。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Tag } from "antd";
+import { Button, Card, Checkbox, Input, Tag } from "antd";
 import { Plus, Save, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -13,7 +13,6 @@ import { ConfigurationCards } from "../ui/ConfigurationCards";
 import { ListSearch } from "../ui/ListControls";
 import { Modal } from "../ui/Modal";
 import { PageHeader } from "../ui/PageHeader";
-import { RouteButton } from "../ui/RouteButton";
 import { QueryState } from "../ui/QueryState";
 import { ReadFeedback } from "../ui/ReadFeedback";
 import { confirmDiscard, UnsavedChangesGuard } from "../ui/UnsavedChangesGuard";
@@ -118,18 +117,16 @@ export function FeishuHooksPage({ token, embedded = false }: {
             <div className="configuration-card-actions"><Button type="text" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button><Button type="text" danger aria-label={`删除 ${target.name}`} disabled={remove.isPending} onClick={() => deleteTarget(target)}>删除</Button></div></footer>
           </article></Card>;
       }} />
-      <RouteButton to="/repositories">关联项目</RouteButton>
-      <p className="form-note">签名配置不代表通道可用；测试会向真实群发送消息，须显式确认，不会自动发送。</p>
     </section>
     {open && <Modal titleId="target-title" onClose={closeEditor}>
       <div className="modal-heading"><h2 id="target-title">{editing ? `编辑 ${editing.name}` : "新增飞书配置"}</h2><button className="icon-button" type="button" title="关闭" aria-label="关闭" onClick={closeEditor}><X size={19} /></button></div>
       <form className="settings-form hook-form" onSubmit={submit}><fieldset className="form-fields" disabled={save.isPending}>
-        <label>配置名称<input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} required /></label>
-        <label>Webhook URL<input type="password" autoComplete="new-password" value={form.webhookUrl} onChange={(event) => setForm((current) => ({ ...current, webhookUrl: event.target.value }))} placeholder={editing ? "留空则保留当前地址" : "https://open.feishu.cn/open-apis/bot/v2/hook/…"} required={!editing} /></label>
-        <label>签名密钥<input type="password" autoComplete="new-password" value={form.signingSecret} onChange={(event) => setForm((current) => ({ ...current, signingSecret: event.target.value, clearSigning: false }))} placeholder={editing?.has_signing_secret ? "留空则保留当前密钥" : "未启用签名校验时留空"} disabled={form.clearSigning} /></label>
-        {editing?.has_signing_secret && <label className="checkbox-label"><input type="checkbox" checked={form.clearSigning} onChange={(event) => setForm((current) => ({ ...current, clearSigning: event.target.checked, signingSecret: "" }))} />移除签名密钥</label>}
+        <label>配置名称<Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} required /></label>
+        <label>Webhook URL<Input.Password autoComplete="new-password" value={form.webhookUrl} onChange={(event) => setForm((current) => ({ ...current, webhookUrl: event.target.value }))} placeholder={editing ? "留空则保留当前地址" : "https://open.feishu.cn/open-apis/bot/v2/hook/…"} required={!editing} /></label>
+        <label>签名密钥<Input.Password autoComplete="new-password" value={form.signingSecret} onChange={(event) => setForm((current) => ({ ...current, signingSecret: event.target.value, clearSigning: false }))} placeholder={editing?.has_signing_secret ? "留空则保留当前密钥" : "未启用签名校验时留空"} disabled={form.clearSigning} /></label>
+        {editing?.has_signing_secret && <Checkbox checked={form.clearSigning} onChange={(event) => setForm((current) => ({ ...current, clearSigning: event.target.checked, signingSecret: "" }))}>移除签名密钥</Checkbox>}
         {save.error && <p className="form-error" role="alert">{save.error.message}</p>}
-        <div className="form-actions"><button className="button button-secondary" type="button" onClick={closeEditor}>取消</button><button className="button button-primary" type="submit" disabled={save.isPending}><Save size={16} />保存通知通道</button></div>
+        <div className="form-actions"><Button onClick={closeEditor}>取消</Button><Button type="primary" htmlType="submit" icon={<Save size={15} />} loading={save.isPending}>保存通知通道</Button></div>
       </fieldset></form>
       {editing && <div className="hook-form"><ConnectionChecks token={token} kinds={["feishu"]} notificationTargetId={editing.id} enabled={!dirty} /></div>}
     </Modal>}

@@ -13,7 +13,6 @@ import { PageHeader } from "../ui/PageHeader";
 import { ReadFeedback } from "../ui/ReadFeedback";
 
 import { MrBatchEnqueue } from "./MrTriggerControls";
-import { BatchTaskRetry } from "./TaskControls";
 import { TaskFilters } from "./TaskFilters";
 import { TaskSelectionBar } from "./TaskSelectionBar";
 import { JobsPagination } from "./jobs/JobsPagination";
@@ -88,6 +87,6 @@ function JobsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
     <JobsTable token={token} items={items} canEdit={canEdit} selectable={selectable} targets={targets} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onSelect={setSelected} detailPath={detailPath} loading={jobs.isPending} failed={Boolean(jobs.error)} />
     <JobsPagination total={jobs.isSuccess ? jobs.data.total : undefined} page={page} pageSize={pageSize} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onPage={changePage} onPageSize={(size) => { const next = new URLSearchParams(params); next.set("page_size", String(size)); next.delete("page"); applyFilters(next); }} />
     </Card>
-    {canEdit && <Collapse className="jobs-commands" items={[{ key: "commands", label: "补触发与高级操作", children: <fieldset className="configuration-fields" disabled={batchPending || !repositories.isSuccess}><div className="task-command-grid"><MrBatchEnqueue token={token} repositories={repositories.data ?? []} /><BatchTaskRetry token={token} /></div></fieldset> }]} />}
+    {canEdit && <Collapse className="jobs-commands" items={[{ key: "commands", label: "补触发已合并 MR", children: <fieldset className="configuration-fields" disabled={batchPending || !repositories.isSuccess}><MrBatchEnqueue token={token} repositories={repositories.data ?? []} /></fieldset> }]} />}
   </div>;
 }

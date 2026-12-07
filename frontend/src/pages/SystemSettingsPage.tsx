@@ -6,7 +6,6 @@ import { Link, useSearchParams } from "react-router-dom";
 import { FeishuHooksPage } from "./FeishuHooksPage";
 import { ReviewRulesPage } from "./ReviewRulesPage";
 import { UsersPage } from "./UsersPage";
-import { RouteButton } from "../ui/RouteButton";
 import { SettingsPage } from "./SettingsPage";
 import { PageHeader } from "../ui/PageHeader";
 import { AgentCapabilitySettings } from "./agentCapabilities/AgentCapabilitySettings";
@@ -44,7 +43,7 @@ export function SystemSettingsPage({ token }: {
   const tab = tabs.find((item) => item.id === params.get("tab"))?.id ?? "model";
 
   return <div className="page system-settings-page">
-    <PageHeader title="系统设置" actions={<RouteButton to="/onboarding">接入帮助</RouteButton>} />
+    <PageHeader title="系统设置" />
     <div className="settings-tabs" role="tablist" aria-label="系统设置分类">
       {tabs.map((item) => {
         const target = new URLSearchParams(params);

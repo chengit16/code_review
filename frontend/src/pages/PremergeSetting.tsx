@@ -77,13 +77,13 @@ export function PremergeSetting({ token, repositoryId, targetBranch, onOpenDiagn
     </>}
     <div className="publication-trigger-help">
       <Collapse ghost size="small" items={[{ key: "setup", label: "自动触发需要哪些配置？", children: <div className="publication-setup-help">
-        <p>开启并保存后，新建 MR 可自动进入审查队列。结果在「评审任务」查看，按项目配置通知飞书；合入相同版本时复用原任务。GitLab 行内发布独立控制，不强制阻止合并。</p>
+        <p>开启并保存后，新建或更新 MR 自动进入审查队列，按项目配置通知飞书与同步 MR 门禁；合入相同版本时自动复用结果。</p>
         <ol>
-          <li>在 GitLab 的 Settings → Webhooks 填写本项目回调地址和对应 Token，勾选 <strong>Merge request events</strong>；只勾选 Push events 不够。</li>
+          <li>在 GitLab 的 Settings → Webhooks 填写本项目回调地址和对应 Token，勾选 <strong>Merge request events</strong>。</li>
           <li>保持项目的 Webhook 接收开关开启，MR 目标分支须属于{targetBranch ? <>已保存的目标分支：<code>{targetBranch}</code></> : "基础接入中选择的目标分支"}。</li>
-          <li>在接入诊断中验证 Git 与 GitLab API 权限，配置可用的评审模型，并确认 Worker 正常运行。</li>
+          <li>在接入诊断中验证 Git 与 GitLab API 权限，并确认评审模型可用。</li>
         </ol>
-        <p>无需配置 GitLab CI。未收到过事件的已有 MR 不会自动补扫，需后续更新触发。目标分支 Push 评审用于接收合并或直接推送后的变更。</p>
+        <p>未收到过事件的已有 MR 不会自动补扫，需后续更新触发。</p>
         {onOpenDiagnosis && <Button type="link" size="small" onClick={onOpenDiagnosis}>查看接入诊断</Button>}
       </div> }]} />
     </div>

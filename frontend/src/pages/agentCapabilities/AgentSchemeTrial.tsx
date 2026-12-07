@@ -1,20 +1,24 @@
 /** @description 预览历史任务命中范围，确认后独立运行草稿。 */
 
 import { useQuery } from "@tanstack/react-query";
-import { Alert, App, Button, Card, InputNumber, Space, Table } from "antd";
+import { Alert, App, AutoComplete, Button, Card, Space, Table } from "antd";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { getSchemeTrials, previewScheme } from "../../api/agentCapabilities";
 import { createAgentComparison, getAgentComparisons } from "../../api/agentComparisons";
+import { apiRequest } from "../../api/client";
 import { createCommandId } from "../../api/commandId";
+import type { ReviewJob } from "../../api/types";
 import { Status } from "../../ui/Status";
 import { formatTime } from "../../ui/format";
 import { useCapabilityAction, useCapabilityCheck } from "./capabilityActions";
 
 /** 预览由 Worker 读取固定提交，用户另行确认试跑。 */
 export function AgentSchemeTrial({ token, schemeId }: { token: string; schemeId: number }) {
-  const [job, setJob] = useState<number | null>(null);
+  const [jobText, setJobText] = useState("");
+  const parsedJob = /^\d+$/.test(jobText.trim()) ? Number(jobText.trim()) : null;
+  const job = parsedJob && parsedJob >= 1 ? parsedJob : null;
   const [checkId, setCheckId] = useState<number | null>(null);
   const action = useCapabilityAction();
   const check = useCapabilityCheck(token, checkId);
@@ -23,6 +27,18 @@ export function AgentSchemeTrial({ token, schemeId }: { token: string; schemeId:
   const navigate = useNavigate();
   const trials = useQuery({ queryKey: ["agent-scheme-trials", schemeId], staleTime: 0,
     queryFn: ({ signal }) => getSchemeTrials(token, schemeId, signal) });
+  const recentJobs = useQuery({
+    queryKey: ["agent-trial-recent-jobs"],
+    staleTime: 30000,
+    queryFn: ({ signal }) => apiRequest<ReviewJob[]>(token, "/api/jobs", { signal }),
+  });
+  const jobOptions = (recentJobs.data ?? [])
+    .filter((item) => ["complete", "partial"].includes(item.status))
+    .slice(0, 30)
+    .map((item) => ({
+      value: String(item.id),
+      label: `#${item.id} · ${item.repository_name ?? `项目 #${item.repository_id}`}${item.mr_iid > 0 ? ` · MR !${item.mr_iid}` : ""}`,
+    }));
 
   function trial() {
     if (!preview?.job_id) return;
@@ -59,9 +75,21 @@ export function AgentSchemeTrial({ token, schemeId }: { token: string; schemeId:
 
   return <Card size="small" className="agent-trial" title="预览与试跑">
     <Space wrap>
-      <InputNumber aria-label="评审任务编号" placeholder="任务编号" value={job} onChange={(value) => {
-        setJob(value); setCheckId(null);
-      }} min={1} precision={0} style={{ width: 120 }} />
+      <AutoComplete
+        aria-label="评审任务编号"
+        placeholder="选择最近任务或输入编号"
+        value={jobText}
+        options={jobOptions}
+        filterOption={(input, option) =>
+          (option?.label ?? "").toLowerCase().includes(input.toLowerCase()) ||
+          (option?.value ?? "").includes(input.trim())
+        }
+        onChange={(value) => {
+          setJobText(value);
+          setCheckId(null);
+        }}
+        style={{ width: 260 }}
+      />
       <Button disabled={!job} loading={action.isPending} onClick={() => {
         if (job) action.mutate(async () => setCheckId(
           (await previewScheme(token, schemeId, job)).id,
@@ -71,7 +99,7 @@ export function AgentSchemeTrial({ token, schemeId }: { token: string; schemeId:
         disabled={preview?.mcp_authorized === false} onClick={trial}>试跑此方案</Button>}
     </Space>
     {(check.data?.status === "queued" || check.data?.status === "running" || (checkId && check.isPending))
-      && <p role="status">Worker 正在准备预览…</p>}
+      && <p role="status">正在计算命中范围…</p>}
     {check.error && <Alert type="error" showIcon title={check.error.message} />}
     {check.data?.status === "failed" && <Alert type="error" showIcon title={preview?.message} />}
     {preview?.mcp_authorized === false && <Alert type="warning" showIcon

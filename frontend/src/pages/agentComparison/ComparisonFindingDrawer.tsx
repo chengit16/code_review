@@ -111,7 +111,7 @@ export function ComparisonFindingDrawer({ comparison, finding, evaluation, onClo
   const citations = new Set(finding?.capability_refs);
   const references = comparison.agent.capability_events?.filter((event) => citations.has(event.id)) ?? [];
 
-  return <Drawer open={finding !== null} destroyOnHidden title="固定版本证据" size="min(744px, 100vw)"
+  return <Drawer open={finding !== null} destroyOnHidden title="发现详情与证据" size="min(744px, 100vw)"
     rootClassName="comparison-proof-drawer" onClose={onClose} focusable={{ focusTriggerAfterClose: false }}
     extra={finding && onEvaluate && <Button type="primary" onClick={() => onEvaluate(finding)}>裁定发现</Button>}>
     {finding && <article className="comparison-proof" key={finding.id}>

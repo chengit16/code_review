@@ -62,6 +62,9 @@ it("行内发布失败保留服务端开关，保存期间冻结且不重复提�
   let writes = 0;
   let finish: (() => void) | undefined;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (String(url).includes("/review-feedback/summary")) {
+      return new Response("[]");
+    }
     if (String(url).includes("/gitlab-gate")) {
       return new Response(
         JSON.stringify({
@@ -113,6 +116,9 @@ it("MR 合并门禁可勾选阻断级别并显式保存，未选级别阻止保�
   };
   const gateWrites: unknown[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (String(url).includes("/review-feedback/summary")) {
+      return new Response("[]");
+    }
     if (String(url).includes("/gitlab-gate")) {
       if (options?.method === "PUT") {
         const body = JSON.parse(String(options.body));

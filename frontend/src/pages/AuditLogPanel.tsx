@@ -10,9 +10,10 @@ import { Pagination } from "../ui/Pagination";
 import { QueryState } from "../ui/QueryState";
 
 /** 隐藏维护视图不轮询；审计不可在列表修改，授权仍由服务端负责。 */
-export function AuditLogPanel({ token, active = true }: {
+export function AuditLogPanel({ token, active = true, embedded = false }: {
   /** 内存会话。 */ token: string;
   /** 当前分区可见时读取。 */ active?: boolean;
+  /** 嵌入折叠面板时省略重复标题。 */ embedded?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get("audit_page")) || 1);
@@ -24,8 +25,8 @@ export function AuditLogPanel({ token, active = true }: {
     const next = new URLSearchParams(params); if (value) next.set(`audit_${key}`, value); else next.delete(`audit_${key}`);
     if (key !== "page") next.delete("audit_page"); setParams(next);
   }
-  return <section className="section list-surface"><div className="section-head"><h2>管理操作审计</h2><span>{query.error ? "—" : query.data?.total ?? "—"} 条</span></div>
-    <div className="list-toolbar"><ListSearch key={q} label="搜索审计" value={q} onSearch={(value) => update("q", value)} placeholder="操作人、动作、对象类型或编号" /></div>
+  return <section className="section list-surface">{!embedded && <div className="section-head"><h2>管理操作审计</h2><span>{query.error ? "—" : query.data?.total ?? "—"} 条</span></div>}
+    <div className="list-toolbar"><ListSearch key={q} label="搜索审计" value={q} onSearch={(value) => update("q", value)} placeholder="操作人、动作、对象类型或编号" />{embedded && <span className="list-secondary">共 {query.error ? "—" : query.data?.total ?? "—"} 条</span>}</div>
     <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     <ListTable rowKey="id" dataSource={query.data?.items ?? []} loading={query.isFetching} pagination={false} scroll={{ x: 750 }} locale={{ emptyText: query.error ? "无法读取审计" : "暂无匹配操作" }} columns={[
       { title: "时间", key: "time", width: 140, render: (_, entry) => <ListTime value={entry.created_at} /> },

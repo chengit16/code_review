@@ -1,7 +1,7 @@
 /** @description 管理 OCR 模型配置与连接测试；密钥只留在编辑草稿，启用约束和写入授权由服务端执行。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Collapse, Input, Tag } from "antd";
+import { AutoComplete, Button, Card, Collapse, Input, Space, Tag } from "antd";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -122,24 +122,34 @@ export function SettingsPage({ token, embedded = false }: {
     {open && <Modal titleId="model-title" onClose={closeEditor}>
       <div className="modal-heading"><h2 id="model-title">{editing ? `编辑 ${editing.name}` : "新增模型"}</h2><button className="icon-button" type="button" title="关闭" aria-label="关闭" onClick={closeEditor}><X size={19} /></button></div>
       <form className="settings-form hook-form" noValidate onSubmit={submit}><fieldset className="form-fields" disabled={create.isPending || update.isPending}>
-        <p className="form-note">可保存为草稿，补全后测试模型。</p>
-        <label>配置名称<input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} /></label>
+        <label>配置名称<Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="例如：百练主力模型" /></label>
         <SelectField label="Provider" value={form.provider} onValueChange={(value) => { catalog.reset(); setForm((current) => ({ ...current, provider: value })); }} options={[{ value: "dashscope", label: "百练 / DashScope" }, { value: "openai", label: "OpenAI" }, { value: "anthropic", label: "Anthropic" }]} />
-        <Collapse defaultActiveKey={form.base_url ? ["endpoint"] : []} items={[{ key: "endpoint", label: form.base_url ? "自定义端点（已设置）" : "可选：自定义服务端点", children: <>        <label>Base URL<Input value={form.base_url} onChange={(event) => { catalog.reset(); setForm((current) => ({ ...current, base_url: event.target.value })); }} placeholder="内置 Provider 可留空" /></label>
-<p className="form-note">兼容服务需填写完整端点。</p></> }]} />
-        <label>API Key<input type="password" autoComplete="new-password" value={form.api_key} onChange={(event) => { catalog.reset(); setForm((current) => ({ ...current, api_key: event.target.value })); }} placeholder={editing ? "留空则保留现有密钥" : "可留空，后续补充"} /></label>
-        <div className="form-actions"><button className="button button-secondary" type="button" disabled={(!form.api_key.trim() && !editing?.has_api_key) || catalog.isPending} onClick={() => catalog.mutate({ provider: form.provider, base_url: form.base_url, api_key: form.api_key, profile_id: editing?.id })}><RefreshCw size={16} />{catalog.isPending ? "获取中…" : "自动获取模型"}</button></div>
-        <p className="form-note">更换 Provider 或 Base URL 后需重新填写 API Key。</p>
+        <Collapse defaultActiveKey={form.base_url ? ["endpoint"] : []} items={[{ key: "endpoint", label: form.base_url ? "自定义端点（已设置）" : "可选：自定义服务端点", children: <label>Base URL<Input value={form.base_url} onChange={(event) => { catalog.reset(); setForm((current) => ({ ...current, base_url: event.target.value })); }} placeholder="内置 Provider 可留空，OpenAI 兼容服务填写完整 /v1 地址" /></label> }]} />
+        <label>API Key<Input.Password autoComplete="new-password" value={form.api_key} onChange={(event) => { catalog.reset(); setForm((current) => ({ ...current, api_key: event.target.value })); }} placeholder={editing ? "留空则保留现有密钥（改端点需重填）" : "填写 API Key（可先留空存草稿）"} /></label>
+        <label htmlFor="model-identifier">模型标识
+          <Space.Compact style={{ width: "100%" }}>
+            <AutoComplete
+              id="model-identifier"
+              aria-label="模型标识"
+              style={{ flex: 1 }}
+              value={form.model}
+              options={catalogModels.map((model) => ({ value: model, label: model }))}
+              filterOption={(input, option) => (option?.value ?? "").toLowerCase().includes(input.toLowerCase())}
+              onChange={(value) => setForm((current) => ({ ...current, model: value }))}
+              placeholder={catalogModels.length > 0 ? `已获取 ${catalogModels.length} 个模型，可直接选择或输入` : "填写模型标识，或点击右侧自动获取"}
+            />
+            <Button icon={<RefreshCw size={15} />} loading={catalog.isPending} disabled={(!form.api_key.trim() && !editing?.has_api_key) || catalog.isPending} onClick={() => catalog.mutate({ provider: form.provider, base_url: form.base_url, api_key: form.api_key, profile_id: editing?.id })}>自动获取模型</Button>
+          </Space.Compact>
+        </label>
         {catalogMatches && catalog.error && <p className="form-error" role="alert">{catalog.error.message}</p>}
-        {catalogModels.length > 0 && <><p className="form-success" role="status">已获取 {catalogModels.length} 个模型，请选择</p><SelectField label="选择模型" placeholder="请选择模型" value={catalogModels.includes(form.model) ? form.model : ""} onValueChange={(value) => setForm((current) => ({ ...current, model: value }))} options={catalogModels.map((model) => ({ value: model, label: model }))} /></>}
-        <label>模型标识<input value={form.model} onChange={(event) => setForm((current) => ({ ...current, model: event.target.value }))} /></label>
-        <Collapse items={[{ key: "pricing", label: "可选：费用估算单价", children: <div className="form-fields">        <SelectField label="计费币种" value={form.price_currency} onValueChange={(value) => setForm((current) => ({ ...current, price_currency: value === "USD" ? "USD" : "CNY" }))} options={[{ value: "CNY", label: "人民币 CNY" }, { value: "USD", label: "美元 USD" }]} />
-        <label>输入单价（每百万 Token）<input type="text" inputMode="decimal" value={form.input_price_per_million} onChange={(event) => setForm((current) => ({ ...current, input_price_per_million: event.target.value }))} placeholder="可选" /></label>
-        <label>输出单价（每百万 Token）<input type="text" inputMode="decimal" value={form.output_price_per_million} onChange={(event) => setForm((current) => ({ ...current, output_price_per_million: event.target.value }))} placeholder="可选" /></label>
-        <p className="form-note">单价按原文保存；只有输入、输出单价都为有效数字时才估算费用。已有任务的预估费用不会随之后的单价修改变化。</p>
-</div> }]} />
+        {catalogModels.length > 0 && <p className="form-success" role="status">已获取 {catalogModels.length} 个模型，可在上方输入或下拉选择</p>}
+        <Collapse items={[{ key: "pricing", label: "可选：费用估算单价", children: <div className="form-fields">
+          <SelectField label="计费币种" value={form.price_currency} onValueChange={(value) => setForm((current) => ({ ...current, price_currency: value === "USD" ? "USD" : "CNY" }))} options={[{ value: "CNY", label: "人民币 CNY" }, { value: "USD", label: "美元 USD" }]} />
+          <label>输入单价（每百万 Token）<Input type="text" inputMode="decimal" value={form.input_price_per_million} onChange={(event) => setForm((current) => ({ ...current, input_price_per_million: event.target.value }))} placeholder="可选" /></label>
+          <label>输出单价（每百万 Token）<Input type="text" inputMode="decimal" value={form.output_price_per_million} onChange={(event) => setForm((current) => ({ ...current, output_price_per_million: event.target.value }))} placeholder="可选" /></label>
+        </div> }]} />
         {(create.error || update.error) && <p className="form-error" role="alert">{(create.error || update.error)?.message}</p>}
-        <div className="form-actions configuration-save-bar"><button className="button button-secondary" type="button" onClick={closeEditor}>取消</button><button className="button button-primary" type="submit" disabled={create.isPending || update.isPending}>保存模型</button></div>
+        <div className="form-actions configuration-save-bar"><Button onClick={closeEditor}>取消</Button><Button type="primary" htmlType="submit" loading={create.isPending || update.isPending}>保存模型</Button></div>
       </fieldset></form>
     </Modal>}
   </div>;

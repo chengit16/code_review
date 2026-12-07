@@ -88,8 +88,9 @@ it("自动读取模型目录后允许选择模型标识再保存", async () => {
   await user.type(screen.getByLabelText("API Key"), "synthetic-key");
   await user.click(screen.getByRole("button", { name: "自动获取模型" }));
   Element.prototype.scrollIntoView = vi.fn();
-  fireEvent.click(await screen.findByLabelText("选择模型"));
-  fireEvent.click(await screen.findByRole("option", { name: "catalog-model-b" }));
+  await screen.findByText(/可在上方输入或下拉选择/);
+  fireEvent.mouseDown(screen.getByLabelText("模型标识"));
+  fireEvent.click(await screen.findByText("catalog-model-b"));
   await user.click(screen.getByRole("button", { name: "保存模型" }));
   expect(await screen.findByText("模型已保存；请测试此配置，再按需设为全局默认")).toBeVisible();
   expect(writes[0]).toMatchObject({ model: "catalog-model-b", api_key: "synthetic-key" });
