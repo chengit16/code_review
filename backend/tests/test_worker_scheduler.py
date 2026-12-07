@@ -158,7 +158,8 @@ def test_stopping_is_not_user_cancel_and_recovery_is_bounded(
             scheduler = WorkerScheduler(store, settings)
             pump(scheduler, started.is_set)
             scheduler.close()
-            store.recover()
+            with store.worker_owner():
+                store.recover()
         detail = store.get_job(1)
         assert detail and detail["status"] == ("queued" if attempt == 1 else "failed")
         assert len(detail["attempt_history"]) == attempt

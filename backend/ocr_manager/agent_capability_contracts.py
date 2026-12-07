@@ -62,7 +62,7 @@ class SchemeDocument(StrictInput):
     """约束选项与节点依赖，基础差异读取及证据确认由执行器保留。"""
 
     steps: list[Node] = Field(default_factory=list, max_length=3)
-    skill_ids: list[Id] = Field(default_factory=list, max_length=4)
+    skill_ids: list[Id] = Field(default_factory=list, max_length=48)
     files: list[FileLookup] = Field(default_factory=list, max_length=3)
     mcp: McpLookup | None = None
 
@@ -149,6 +149,7 @@ class ProjectAgentInput(StrictInput):
     scheme_id: Id | None = None
     model_profile_id: Id | None = None
     enabled: bool
+    shadow_excluded: bool = False
 
 
 class ProjectAgentSettings(ProjectAgentInput):

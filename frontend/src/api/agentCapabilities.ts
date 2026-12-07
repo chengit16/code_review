@@ -31,7 +31,7 @@ export interface AgentCatalog {
   skills: AgentSkill[]; services: AgentMcpService[];
 }
 export interface AgentProjectInput {
-  version: number; enabled: boolean; scheme_id: number | null; model_profile_id: number | null;
+  version: number; enabled: boolean; shadow_excluded?: boolean; scheme_id: number | null; model_profile_id: number | null;
 }
 export interface AgentProject extends AgentProjectInput {
   manageable: boolean; effective_scheme: AgentScheme; effective_model: string | null;

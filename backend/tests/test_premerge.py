@@ -88,7 +88,7 @@ def test_premerge_is_opt_in_and_versions_supersede(client: TestClient,
         "status": "queued"}
     assert client.post(url, headers=WEBHOOK, json=payload(first)).json() == {
         "status": "duplicate"}
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     claimed = next_premerge(store)
     assert claimed is not None and claimed["attempts"] == 1
     assert premerge_is_current(store, claimed["id"])
@@ -128,11 +128,12 @@ def test_premerge_recover_and_current_result(client: TestClient, settings: Setti
     repo_id = create_repository(client)
     client.put(f"/api/repositories/{repo_id}/premerge", headers=ADMIN,
                json={"enabled": True})
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert enqueue_premerge(store, repo_id, 7, "a" * 40)
     claimed = next_premerge(store)
     assert claimed is not None
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     claimed = next_premerge(store)
     assert claimed is not None and claimed["attempts"] == 2
     result = {"comments": [{"path": "src/a.py", "content": "检查边界",
@@ -154,7 +155,7 @@ def test_premerge_cancel_and_retry_latest_version(client: TestClient,
     repo_id = create_repository(client)
     client.put(f"/api/repositories/{repo_id}/premerge", headers=ADMIN,
                json={"enabled": True})
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert enqueue_premerge(store, repo_id, 7, "a" * 40)
     claimed = next_premerge(store)
     assert claimed is not None
@@ -201,7 +202,7 @@ def test_worker_uses_full_range_and_requeues_authoritative_head(
                  json={"gitlab_token": "synthetic-gitlab-token"})
     client.put(f"/api/repositories/{repo_id}/premerge", headers=ADMIN,
                json={"enabled": True})
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     current = "a" * 40
     seen: list[tuple[str, str | None]] = []
 
@@ -344,7 +345,7 @@ def test_premerge_freezes_verified_context_and_invalidates_changed_settings(
     monkeypatch.setattr(worker, "GitLabClient", FakeGitLab)
     monkeypatch.setattr(worker, "GitRepository", FakeGit)
     monkeypatch.setattr(worker, "run_review", fake_review)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert enqueue_premerge(store, repo_id, 7, head, description_digest(description))
     claimed = next_premerge(store)
     assert claimed is not None
@@ -384,4 +385,4 @@ def test_same_sha_description_update_requeues_review(
     assert client.post(url, headers=WEBHOOK, json=changed).json()["status"] == "queued"
     rows = client.get("/api/premerge-reviews", headers=ADMIN).json()
     assert [row["status"] for row in rows] == ["queued", "superseded"]
-    assert Store(settings.data_dir / "app.db").get_repository(repo_id) is not None
+    assert Store.from_settings(settings).get_repository(repo_id) is not None

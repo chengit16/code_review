@@ -26,7 +26,7 @@ from ocr_manager.review_prototype.demo import create_fixture
 from ocr_manager.review_prototype.graph import AgentProgress
 from ocr_manager.review_prototype.result import HunkCoverage
 from ocr_manager.secrets import SecretBox
-from ocr_manager.storage import SCHEMA_VERSION, Store
+from ocr_manager.storage import Store
 from ocr_manager.worker import worker_lock
 from ocr_manager.worker_scheduler import WorkerScheduler
 from test_task_operations import populate
@@ -228,7 +228,8 @@ def test_resume_checkpoint_only_when_previous_calls_are_confirmed(
     assert reserved
     queue.record_usage(store, reserved, 40, 10)
     assert queue.checkpoint(store, first, AgentProgress((HunkCoverage(1, 25, 5, 5),), (), (), 1, 0))
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     assert agent_state(store, first)["status"] == "queued"
     assert queue.claim(store)
     execute(store, settings, first)
@@ -240,7 +241,8 @@ def test_resume_checkpoint_only_when_previous_calls_are_confirmed(
     second = queue.enqueue(store, config, 1, "uncertain", first)
     assert queue.claim(store)
     assert queue.reserve_call(store, second, 1, 0, 512, 8, 64_000, 128_000)
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     interrupted = agent_state(store, second)
     assert (interrupted["status"], interrupted["reason"]) == ("failed", "worker_interrupted")
     assert interrupted["calls"][0]["status"] == "unknown"
@@ -253,10 +255,10 @@ def test_resume_checkpoint_only_when_previous_calls_are_confirmed(
     assert agent_state(store, third)["reason"] == "model_budget"
 
 
-def test_formal_review_claimed_before_agent(
+def test_formal_review_and_agent_run_concurrently_in_isolated_lanes(
     pilot: tuple[Store, Settings], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """同一个模型槽优先领取正式初审，同仓库 Agent 在空闲后才会运行。"""
+    """正式初审与影子 Agent 分别占用 model 和 agent_shadow 通道，可同仓库物理并发执行。"""
 
     store, settings = pilot
     agent = queue.enqueue(store, config_for(settings), 1, "shadow")
@@ -265,18 +267,24 @@ def test_formal_review_claimed_before_agent(
     assert event is not None
     sha = "3" * 40
     store.finish_event(event["id"], [sha], {sha: ("synthetic", "")}, None)
+    formal_started = threading.Event()
+    release_formal = threading.Event()
     formal_ran = threading.Event()
 
-    def finish_formal(_store: Store, _settings: Settings, task: dict[str, Any]) -> None:
+    def hold_formal(_store: Store, _settings: Settings, task: dict[str, Any]) -> None:
+        formal_started.set()
+        release_formal.wait(timeout=5)
         _store.finish_job(task["id"], "cancelled", None, None, "合成任务结束")
         formal_ran.set()
 
-    monkeypatch.setattr(worker, "review_job", finish_formal)
+    monkeypatch.setattr(worker, "review_job", hold_formal)
     with worker_lock(settings.data_dir), WorkerScheduler(store, settings) as scheduler:
         assert scheduler.tick()
-        assert agent_state(store, agent)["status"] == "queued"
-        pump(scheduler, formal_ran.is_set)
+        assert formal_started.wait(timeout=5)
+        # 正式 OCR 仍在运行期间，影子 Agent 已在独立 agent_shadow 通道并发运行并完成。
         pump(scheduler, lambda: agent_state(store, agent)["status"] == "complete")
+        release_formal.set()
+        pump(scheduler, formal_ran.is_set)
 
 
 def test_cancel_in_flight_preserves_independent_history(
@@ -351,21 +359,11 @@ def test_premerge_changed_after_call_discards_result(
     assert queue.report(store, run_id)["ocr"]["status"] == "complete"
 
 
-def test_migration_retains_ocr_and_requires_explicit_scope(pilot: tuple[Store, Settings]) -> None:
-    """重建第 54 版库形状并迁移，只创建新表，旧任务不会自动触发 Agent。"""
+def test_agent_enqueue_requires_explicit_scope(pilot: tuple[Store, Settings]) -> None:
+    """旧任务缺少固定评审范围时不会自动触发 Agent，显式入队也必须拒绝。"""
 
     store, settings = pilot
     with store.connection() as db:
-        initial_ocr = tuple(db.execute("SELECT * FROM review_attempts").fetchone())
-        db.execute("DROP TABLE agent_review_calls")
-        db.execute("DROP TABLE agent_reviews")
-        db.execute("PRAGMA user_version=54")
-    store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-        assert tuple(db.execute("SELECT * FROM review_attempts").fetchone()) == initial_ocr
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         db.execute("UPDATE review_jobs SET scope_json=NULL")
     assert queue.claim(store) is None
     with pytest.raises(ValueError, match="缺少可核对"):
@@ -398,6 +396,7 @@ def test_invalid_agent_settings_leave_ocr_settings_available(
     monkeypatch.delenv("OCR_APP_CONFIG_FILE", raising=False)
     monkeypatch.setenv("OCR_APP_MASTER_KEY", settings.master_key)
     monkeypatch.setenv("OCR_APP_ADMIN_TOKEN", settings.admin_token)
+    monkeypatch.setenv("OCR_APP_POSTGRES_DSN", settings.postgres_dsn)
     monkeypatch.setenv("OCR_APP_AGENT_ENDPOINT", "https://example.test:wrong/v1/chat/completions")
     loaded = load_settings()
     assert loaded.admin_token == settings.admin_token

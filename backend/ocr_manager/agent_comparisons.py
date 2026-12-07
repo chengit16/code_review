@@ -61,8 +61,10 @@ def comparison_index(store: Store, settings: Settings, job_id: int,
         rows = db.execute("""SELECT a.id,a.previous_id,a.status,a.created_at,a.finished_at,
             COALESCE(json_extract(c.snapshot,'$.trial'),0) AS trial,
             c.snapshot IS NOT NULL AS capability_recorded,
-            o.attempt_number AS source_attempt FROM agent_reviews a
-            JOIN review_attempts o ON o.id=a.source_attempt_id
+            COALESCE(o.attempt_number,a.source_attempt_number,j.attempts) AS source_attempt
+            FROM agent_reviews a
+            JOIN review_jobs j ON j.id=a.job_id
+            LEFT JOIN review_attempts o ON o.id=a.source_attempt_id
             LEFT JOIN agent_run_capabilities c ON c.run_id=a.id
             WHERE a.job_id=? AND (? IS NULL OR a.id<?) ORDER BY a.id DESC LIMIT ?""",
             (job_id, before_id, before_id, limit + 1)).fetchall()

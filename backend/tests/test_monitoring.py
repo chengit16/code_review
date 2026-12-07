@@ -20,7 +20,7 @@ def test_monitor_and_prune_keep_database_history(
         "name": "试点", "gitlab_url": "https://gitlab.example.test", "project_id": 42,
         "remote_url": "git@gitlab.example.test:a/b.git", "target_branch": "main",
     }).json()
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     store.add_event(repository["id"], 7, None, None, None)
     event = store.next_event()
     assert event is not None

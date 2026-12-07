@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from ocr_manager import storage, worker
+from ocr_manager import worker
 from ocr_manager.config import Settings
 from ocr_manager.premerge import enqueue_premerge, next_premerge, retry_premerge
 from ocr_manager.review_failures import ReviewFailure
 from ocr_manager.secrets import SecretBox
 from ocr_manager.storage import Store
-from schema_fixtures import remove_observability_schema
 from test_review_failures import SHA, failed_result
 
 
@@ -23,7 +21,7 @@ from test_review_failures import SHA, failed_result
 def environment(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> tuple[Store, int]:
     """持久化隔离项目并替换所有 Git/GitLab 调用，不读取真实仓库或网络。"""
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     store.migrate()
     repository_id = store.add_repository(
         {
@@ -220,7 +218,8 @@ def test_recovery_and_manual_retry_keep_new_budget(
     with store.connection() as db:
         db.execute("UPDATE review_jobs SET next_run_at=CURRENT_TIMESTAMP WHERE id=?", (job_id,))
     assert store.next_job() is not None
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     detail = store.get_job(job_id)
     assert detail is not None and detail["status"] == "failed"
     assert len(detail["attempt_history"]) == 2
@@ -296,11 +295,11 @@ def test_old_premerge_failure_cannot_requeue_superseded_version(
     assert [row["status"] for row in rows] == ["superseded", "queued"]
 
 
-def test_policy_migration_preserves_legacy_versions_without_guessing_policy(
+def test_legacy_premerge_without_policy_requires_retry(
     environment: tuple[Store, int],
     settings: Settings,
 ) -> None:
-    """模拟 34 版旧队列升级；不回填新策略，旧任务必须人工重建后才能执行。"""
+    """缺少执行策略的旧预审记录不得静默猜测策略，须经人工重建后才可继续执行。"""
 
     store, repository_id = environment
     with store.connection() as db:
@@ -309,14 +308,7 @@ def test_policy_migration_preserves_legacy_versions_without_guessing_policy(
         )
     assert enqueue_premerge(store, repository_id, 7, SHA)
     with store.connection() as db:
-        remove_observability_schema(db)
-        db.execute("ALTER TABLE premerge_reviews DROP COLUMN execution_policy")
-        db.execute("PRAGMA user_version=34")
-    store.migrate()
-    with store.connection() as db:
-        old = db.execute("SELECT * FROM premerge_reviews").fetchone()
-        assert old["execution_policy"] is None and old["head_sha"] == SHA
-        assert db.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
+        db.execute("UPDATE premerge_reviews SET execution_policy=NULL")
     claimed = next_premerge(store)
     assert claimed is not None
     worker.review_premerge(store, settings, claimed)
@@ -330,38 +322,6 @@ def test_policy_migration_preserves_legacy_versions_without_guessing_policy(
             "SELECT execution_policy FROM premerge_reviews WHERE id=?", (new_id,)
         ).fetchone()
         assert json.loads(new["execution_policy"])["review_policy"]["max_attempts"] == 2
-
-
-def test_failed_policy_migration_rolls_back_ddl(
-    environment: tuple[Store, int],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """新增策略列迁移失败时，DDL 与版本号一起回滚，不留下半升级数据库。"""
-
-    store, _repository_id = environment
-    with store.connection() as db:
-        remove_observability_schema(db)
-        db.execute("ALTER TABLE premerge_reviews DROP COLUMN execution_policy")
-        db.execute("PRAGMA user_version=34")
-    monkeypatch.setattr(
-        storage,
-        "REVIEW_POLICY_MIGRATION",
-        """
-        ALTER TABLE premerge_reviews ADD COLUMN execution_policy TEXT;
-        CREATE TABLE invalid_test (id INTEGER);
-        CREATE TABLE invalid_test (id INTEGER);
-    """,
-    )
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 34
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(premerge_reviews)")}
-        assert "execution_policy" not in columns
-        assert (
-            db.execute("SELECT name FROM sqlite_master WHERE name='invalid_test'").fetchone()
-            is None
-        )
 
 
 def test_unified_premerge_executes_once_when_mr_merges_during_ocr(

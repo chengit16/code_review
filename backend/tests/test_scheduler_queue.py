@@ -1,47 +1,15 @@
-"""验证第四期原子领取、三仓库轮转与独立迁移，不运行外部服务。"""
+"""验证第四期原子领取与三仓库轮转，不运行外部服务。"""
 
 from __future__ import annotations
 
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
-import pytest
 from fastapi.testclient import TestClient
-from ocr_manager import storage, worker
+from ocr_manager import worker
 from ocr_manager.config import Settings
 from ocr_manager.premerge import enqueue_premerge, finish_premerge, next_premerge
 from ocr_manager.publications import next_publication
-from schema_fixtures import remove_improvement_schema
 from test_task_operations import populate
-
-
-def test_schema38_transaction_and_existing_running_evidence(
-    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """迁移失败整版回滚；成功只新增调度表，不抢先恢复运行中任务或改写旧策略。"""
-
-    store, _ = populate(client, settings, 1)
-    job = store.next_job()
-    assert job
-    with store.connection() as db:
-        remove_improvement_schema(db)
-        db.execute("DROP TABLE worker_execution_slots")
-        db.execute("PRAGMA user_version=37")
-    migration = storage.SCHEDULER_MIGRATION
-    monkeypatch.setattr(storage, "SCHEDULER_MIGRATION", migration + "\nINVALID SYNTHETIC SQL;")
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 37
-        assert not db.execute("SELECT name FROM sqlite_master WHERE name='worker_execution_slots'")\
-            .fetchone()
-    monkeypatch.setattr(storage, "SCHEDULER_MIGRATION", migration)
-    store.migrate()
-    store.migrate()
-    assert store.get_job(job["id"])["status"] == "running"
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
-        assert db.execute("SELECT COUNT(*) FROM worker_execution_slots").fetchone()[0] == 0
 
 
 def test_three_repository_round_robin_and_event_backoff_preserves_order(

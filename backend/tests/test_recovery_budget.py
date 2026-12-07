@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -12,7 +11,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from ocr_manager import ocr, storage
+from ocr_manager import ocr
 from ocr_manager.config import Settings
 from ocr_manager.newline_filter import VERIFIED_OCR_VERSION
 from ocr_manager.recovery_budget import (
@@ -25,8 +24,6 @@ from ocr_manager.recovery_budget_import import import_budget_evidence
 from ocr_manager.review_failures import ReviewFailure
 from ocr_manager.review_recovery_domain import RecoveryConflict
 from ocr_manager.review_recovery_store import claim, eligibility, enqueue, finish
-from ocr_manager.storage import Store
-from schema_fixtures import remove_recovery_budget_schema
 from test_auth import create_user, enable_users, login
 from test_review_recovery import ADMIN, child_result, command, make_source
 
@@ -196,12 +193,12 @@ def test_historical_import_is_controlled_idempotent_and_preserves_rows(
             result["warnings"][0]["message"] = result["warnings"][0]["message"].replace(
                 "budget 1000", "budget 999")
         path.write_text(json.dumps(result))
-    report = import_budget_evidence(settings.data_dir)
+    report = import_budget_evidence(settings.data_dir, store=store)
     assert report["eligible"] == (0 if fault else 1)
     assert report["inserted"] == 0
-    report = import_budget_evidence(settings.data_dir, apply=True)
+    report = import_budget_evidence(settings.data_dir, apply=True, store=store)
     assert report["inserted"] == (0 if fault else 1)
-    again = import_budget_evidence(settings.data_dir, apply=True)
+    again = import_budget_evidence(settings.data_dir, apply=True, store=store)
     assert again["unchanged"] == (0 if fault else 1)
     with store.connection() as db:
         assert dict(db.execute("SELECT * FROM review_recoveries").fetchone()) == before
@@ -268,37 +265,16 @@ def test_gate_from_different_approved_budget_not_persisted(
         assert db.execute("SELECT count(*) FROM review_recovery_budget_evidence").fetchone()[0] == 0
 
 
-def test_import_does_not_create_missing_database(tmp_path: Path) -> None:
-    """错误实例路径不能悄悄创建空业务库。"""
+def test_import_does_not_create_missing_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """缺少 PostgreSQL 配置时明确失败，绝不创建本地 SQLite 文件。"""
 
-    with pytest.raises(FileNotFoundError):
+    monkeypatch.delenv("OCR_APP_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("OCR_APP_POSTGRES_DSN", raising=False)
+    with pytest.raises((ValueError, RuntimeError)):
         import_budget_evidence(tmp_path, apply=True)
     assert not (tmp_path / "app.db").exists()
-
-
-def test_migration_rolls_back_without_grant(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """迁移失败整体回滚，成功只建结构不自动授权。"""
-
-    store = Store(settings.data_dir / "app.db")
-    store.migrate()
-    with store.connection() as db:
-        remove_recovery_budget_schema(db)
-        db.execute("PRAGMA user_version=47")
-    migration = storage.RECOVERY_BUDGET_MIGRATION
-    monkeypatch.setattr(storage, "RECOVERY_BUDGET_MIGRATION", migration + "INVALID SQL;")
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 47
-        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name="
-                              "'review_recovery_authorizations'").fetchone()
-    monkeypatch.setattr(storage, "RECOVERY_BUDGET_MIGRATION", migration)
-    store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
-        assert db.execute("SELECT count(*) FROM review_recovery_authorizations").fetchone()[0] == 0
 
 
 def test_worker_low_budget_fails_before_paid_command(

@@ -24,7 +24,7 @@ TaskKind = Literal[
     "notification",
     "recovery_notification",
 ]
-LaneName = Literal["ingress", "model", "delivery"]
+LaneName = Literal["ingress", "model", "agent_shadow", "delivery"]
 AuditAction = Literal[
     "requeue_after_lease_expiry",
     "finalize_uncertain_external",
@@ -44,6 +44,10 @@ BUSY_MODEL_REPOS_SQL = """
           JOIN review_jobs j ON j.id = b.job_id WHERE b.status = 'running'
     UNION SELECT repository_id FROM connection_checks
           WHERE kind = 'model' AND status = 'running' AND repository_id IS NOT NULL
+"""
+BUSY_SHADOW_REPOS_SQL = """
+    SELECT repository_id FROM task_leases
+    WHERE lane = 'agent_shadow' AND state = 'active' AND repository_id IS NOT NULL
     UNION SELECT j.repository_id FROM agent_reviews a
           JOIN review_jobs j ON j.id = a.job_id WHERE a.status = 'running'
 """
@@ -783,8 +787,32 @@ class MultiWorkerLeaseStore:
         )
         return ClaimedLease("review_recovery", int(updated["id"]), "model", repo_id, gen, payload)
 
+    def claim_shadow_task(
+        self,
+        last_repository_id: int = 0,
+        *,
+        lease_seconds: float | None = None,
+    ) -> ClaimedLease | None:
+        """在独立 agent_shadow 通道按影子并发上限领取 Agent 任务，与正式 OCR 物理并发。"""
+
+        with self.store.raw_connection() as db, db.transaction(), self._dict_cursor(db) as cur:
+            settings_row = cur.execute(
+                "SELECT shadow_concurrency FROM agent_shadow_settings WHERE id = 1 FOR UPDATE"
+            ).fetchone()
+            limit = int(settings_row["shadow_concurrency"]) if settings_row else 2
+            active_row = cur.execute(
+                "SELECT count(*) AS cnt FROM task_leases "
+                "WHERE lane = 'agent_shadow' AND state = 'active'"
+            ).fetchone()
+            if int(active_row["cnt"] if active_row else 0) >= limit:
+                return None
+            return self._claim_agent_review(cur, lease_seconds, last_repository_id)
+
     def _claim_agent_review(
-        self, cur: psycopg.Cursor[dict[str, Any]], lease_seconds: float | None
+        self,
+        cur: psycopg.Cursor[dict[str, Any]],
+        lease_seconds: float | None,
+        last_repository_id: int = 0,
     ) -> ClaimedLease | None:
         row = cur.execute(
             f"""
@@ -793,11 +821,13 @@ class MultiWorkerLeaseStore:
             JOIN review_jobs j ON j.id = a.job_id
             JOIN repositories r ON r.id = j.repository_id
             WHERE a.status = 'queued' AND r.enabled = 1
-              AND j.repository_id NOT IN ({BUSY_MODEL_REPOS_SQL})
-            ORDER BY a.id
+              AND j.repository_id NOT IN ({BUSY_SHADOW_REPOS_SQL})
+            ORDER BY CASE WHEN j.repository_id > %s THEN 0 ELSE 1 END,
+                     j.repository_id, a.id
             FOR UPDATE OF a SKIP LOCKED
             LIMIT 1
-            """
+            """,
+            (last_repository_id,),
         ).fetchone()
         if row is None:
             return None
@@ -816,11 +846,13 @@ class MultiWorkerLeaseStore:
             cur,
             task_kind="agent_review",
             task_id=int(updated["id"]),
-            lane="model",
+            lane="agent_shadow",
             repository_id=repo_id,
             lease_seconds=lease_seconds,
         )
-        return ClaimedLease("agent_review", int(updated["id"]), "model", repo_id, gen, payload)
+        return ClaimedLease(
+            "agent_review", int(updated["id"]), "agent_shadow", repo_id, gen, payload
+        )
 
     def claim_delivery(self, *, lease_seconds: float | None = None) -> ClaimedLease | None:
         """投递通道使用 FOR UPDATE SKIP LOCKED 并发领取，不等待模型配额行锁。"""
@@ -996,5 +1028,6 @@ def multi_worker_cluster_snapshot(store: PostgresStore) -> dict[str, Any]:
         "active_worker_count": sum(1 for node in nodes if node["alive"]),
         "active_leases": active_leases,
         "running_model_tasks": sum(1 for item in active_leases if item["lane"] == "model"),
+        "running_shadow_tasks": sum(1 for item in active_leases if item["lane"] == "agent_shadow"),
         "takeover_audit_counts": audit_counts,
     }

@@ -19,7 +19,10 @@ function Editor({ token, repositoryId, onStatusChange, value, models, catalog }:
   value: AgentProject; models: ModelConfiguration[]; catalog: AgentCatalog;
 }) {
   const baseline: AgentProjectInput = {
-    enabled: value.enabled, scheme_id: value.scheme_id, model_profile_id: value.model_profile_id,
+    enabled: value.enabled,
+    shadow_excluded: value.shadow_excluded ?? false,
+    scheme_id: value.scheme_id,
+    model_profile_id: value.model_profile_id,
     version: value.version,
   };
   const draft = useConfigurationDraft(baseline);
@@ -66,6 +69,10 @@ function Editor({ token, repositoryId, onStatusChange, value, models, catalog }:
         <Form.Item label="启用仓库试点" htmlFor="project-agent-enabled">
           <Switch id="project-agent-enabled" checked={input.enabled}
             onChange={(enabled) => draft.setValue({ ...input, enabled })} />
+        </Form.Item>
+        <Form.Item label="排除全量自动影子双跑" htmlFor="project-agent-shadow-excluded">
+          <Switch id="project-agent-shadow-excluded" checked={Boolean(input.shadow_excluded)}
+            onChange={(shadow_excluded) => draft.setValue({ ...input, shadow_excluded })} />
         </Form.Item>
         <Form.Item label="评审方案" htmlFor="project-agent-scheme">
           <Select id="project-agent-scheme" value={input.scheme_id ?? 0}

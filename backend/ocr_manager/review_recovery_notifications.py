@@ -79,7 +79,7 @@ def finish_delivery(store: Store, delivery: dict[str, Any], error: str | None,
     with store.connection() as db:
         db.execute("""UPDATE review_recovery_deliveries SET
             status=CASE WHEN ? IS NULL THEN 'sent'
-                WHEN ? OR attempts>=5 THEN 'failed' ELSE 'pending' END,
+                WHEN ?<>0 OR attempts>=5 THEN 'failed' ELSE 'pending' END,
             sent_at=CASE WHEN ? IS NULL THEN CURRENT_TIMESTAMP ELSE sent_at END,
             error=?,next_run_at=datetime('now',printf('+%d seconds',min(300,attempts*attempts*10)))
             WHERE id=? AND status='sending' AND execution_token=?""",

@@ -118,7 +118,7 @@ def test_merged_mr_runs_review_and_notification(
              job["commit_author"])
         ),
     )
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert worker.run_once(store, settings)[0]
     assert worker.run_once(store, settings)[0]
     assert worker.run_once(store, settings)[0]
@@ -185,7 +185,7 @@ def test_worker_rejects_mr_from_other_target_project(
 
     monkeypatch.setattr(worker, "GitLabClient", WrongProjectGitLab)
     monkeypatch.setattr(worker, "GitRepository", ForbiddenGit)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert worker.run_once(store, settings)[0]
     event = store.list_events()[0]
     assert event["status"] == "needs_attention"

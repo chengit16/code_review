@@ -389,6 +389,17 @@ def finish_job_fenced(
                     job["correlation_id"],
                 ),
             )
+            cur.execute(
+                """
+                UPDATE agent_reviews AS a
+                SET source_attempt_id = o.id
+                FROM review_attempts AS o
+                WHERE o.job_id = %s AND o.attempt_number = %s
+                  AND a.job_id = %s AND a.source_attempt_number = %s
+                  AND a.source_attempt_id IS NULL
+                """,
+                (job_id, attempt_number, job_id, attempt_number),
+            )
             leases.complete_lease(cur, "review", job_id, generation)
 
             # 3. 仅在数据库栅栏事务全部语句成功后再原子落盘共享工件。
@@ -536,6 +547,17 @@ def defer_job_fenced(
                     job["started_at"],
                     job["correlation_id"],
                 ),
+            )
+            cur.execute(
+                """
+                UPDATE agent_reviews AS a
+                SET source_attempt_id = o.id
+                FROM review_attempts AS o
+                WHERE o.job_id = %s AND o.attempt_number = %s
+                  AND a.job_id = %s AND a.source_attempt_number = %s
+                  AND a.source_attempt_id IS NULL
+                """,
+                (job_id, attempts, job_id, attempts),
             )
         leases.complete_lease(cur, "review", job_id, generation)
 

@@ -163,8 +163,14 @@ def read_project(store: Store, settings: Settings, db: sqlite3.Connection,
         ).model
     except ValueError as error:
         reason = reason or str(error)
+    shadow_excluded = (
+        bool(selected["shadow_excluded"])
+        if selected and "shadow_excluded" in selected.keys()
+        else False
+    )
     return ProjectAgentSettings(
         version=selected["version"] if selected else 0, enabled=config is not None,
+        shadow_excluded=shadow_excluded,
         manageable=can_manage_pilot(settings, repository_id), effective_scheme=scheme,
         scheme_id=selected["scheme_id"] if selected else None, model_profile_id=model_id,
         effective_model=resolved, unavailable_reason=reason,
@@ -191,10 +197,14 @@ def save_project(store: Store, settings: Settings, repository_id: int,
                                 (repository_id,)).fetchone()
         set_repository_pilot(db, store, settings, repository, body.enabled, actor,
                              body.model_profile_id)
-        db.execute("""INSERT INTO agent_project_settings VALUES (?,?,?,?)
+        db.execute("""INSERT INTO agent_project_settings
+            (repository_id,scheme_id,model_profile_id,version,shadow_excluded)
+            VALUES (?,?,?,?,?)
             ON CONFLICT(repository_id) DO UPDATE SET scheme_id=excluded.scheme_id,
-            model_profile_id=excluded.model_profile_id,version=excluded.version""",
-            (repository_id, body.scheme_id, body.model_profile_id, body.version + 1))
+            model_profile_id=excluded.model_profile_id,version=excluded.version,
+            shadow_excluded=excluded.shadow_excluded""",
+            (repository_id, body.scheme_id, body.model_profile_id, body.version + 1,
+             int(body.shadow_excluded)))
         audit(db, actor, "project", repository_id, previous=before.version,
               version=body.version + 1, from_scheme=before.scheme_id, to_scheme=body.scheme_id,
               from_model=before.model_profile_id, to_model=body.model_profile_id,

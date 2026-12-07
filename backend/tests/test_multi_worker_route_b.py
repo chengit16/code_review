@@ -77,6 +77,10 @@ def test_load_settings_validates_multi_worker_requirements(
     for env_key, value in base_env.items():
         monkeypatch.setenv(env_key, value)
 
+    with pytest.raises(RuntimeError, match="OCR_APP_POSTGRES_DSN"):
+        load_settings()
+
+    monkeypatch.setenv("OCR_APP_POSTGRES_DSN", "dbname=ocr_pg_test_cfg")
     single = load_settings()
     assert single.worker_mode == "single"
     assert single.worker_lease_seconds == 30
@@ -87,10 +91,6 @@ def test_load_settings_validates_multi_worker_requirements(
         load_settings()
 
     monkeypatch.setenv("OCR_APP_WORKER_MODE", "multi")
-    with pytest.raises(RuntimeError, match="OCR_APP_POSTGRES_DSN"):
-        load_settings()
-
-    monkeypatch.setenv("OCR_APP_POSTGRES_DSN", "dbname=ocr_pg_test_cfg")
     with pytest.raises(RuntimeError, match="OCR_APP_SHARED_ARTIFACT_DIR"):
         load_settings()
 
@@ -160,7 +160,7 @@ def pg_v60_store(settings: Settings, tmp_path: Path) -> Iterator[tuple[PostgresS
     )
     with closing(PostgresStore(config.data_dir / "app.db", dsn)) as store:
         store.migrate()
-        assert store.schema_version == ROUTE_B_PG_SCHEMA_VERSION
+        assert (store.schema_version or 0) >= ROUTE_B_PG_SCHEMA_VERSION
         store.require_multi_worker_schema()
         with store.connection() as db:
             db.execute("UPDATE repositories SET enabled=0 WHERE enabled=1")
@@ -712,6 +712,8 @@ def test_multi_worker_cross_host_artifact_uncertain_paid_and_health_api(
         assert agent_row is not None
         agent_id = int(agent_row[0])
 
+    with store.connection() as db:
+        db.execute("UPDATE worker_scheduler_settings SET model_task_concurrency=2 WHERE id=1")
     c_rec = leases_a.claim_model_task(allowed_kinds=("review_recovery",))
     c_agent = leases_a.claim_model_task(allowed_kinds=("agent_review",))
     c_supp = leases_a.claim_recovery_delivery()

@@ -20,7 +20,7 @@ def test_independent_ignore_and_restore_preserve_feedback(
     """单项显式处置前后，旧反馈与稳定身份镜像保持一致，忽略绝不计为新误报。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     first = finish_with_finding(store, repository_id, 7, "a" * 40)
     second = finish_with_finding(store, repository_id, 8, "b" * 40)
     job_url = f"/api/jobs/{first}"
@@ -67,7 +67,7 @@ def test_independent_ignore_rejects_stale_state_without_changing_feedback(
     """确认期间他人标记已修复时，旧 open 快照不能静默覆盖为 ignored。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     job_id = finish_with_finding(store, repository_id, 7, "a" * 40)
     url = f"/api/jobs/{job_id}"
     issue_id = client.get(url, headers=ADMIN).json()["issue_ids"]["0"]

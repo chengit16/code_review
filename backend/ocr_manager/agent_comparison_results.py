@@ -52,10 +52,24 @@ def _model(snapshot: str | None) -> str | None:
 
 
 def ocr_result(db: sqlite3.Connection, row: sqlite3.Row) -> OcrComparisonResult:
-    """只读取本轮引用的原始 OCR 尝试；旧失败记录可能没有结果。"""
+    """只读取本轮引用的原始 OCR 尝试；并发运行中或旧失败记录可能尚无终态结果。"""
 
+    if row["source_attempt_id"] is None:
+        return OcrComparisonResult(
+            status=row["ocr_status"],
+            coverage=None,
+            findings=[],
+            usage=ComparisonUsage(model=_model(row["ocr_snapshot"])),
+        )
     source = db.execute("SELECT result_json,config_snapshot FROM review_attempts WHERE id=?",
                         (row["source_attempt_id"],)).fetchone()
+    if source is None:
+        return OcrComparisonResult(
+            status=row["ocr_status"],
+            coverage=None,
+            findings=[],
+            usage=ComparisonUsage(model=_model(row["ocr_snapshot"])),
+        )
     usage = ComparisonUsage(model=_model(source["config_snapshot"]))
     if not source["result_json"]:
         return OcrComparisonResult(status=row["ocr_status"], coverage=None,

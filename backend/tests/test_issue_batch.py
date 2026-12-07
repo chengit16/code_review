@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from ocr_manager.config import Settings
 from ocr_manager.storage import Store
+from pg_test_support import pg_fault_trigger
 from test_auth import create_user, enable_users, login
 from test_review_issues import ADMIN, create_repository, finish_with_finding
 
@@ -19,7 +20,7 @@ def issue_ids(client: TestClient, settings: Settings) -> list[int]:
     """建立三条互不关联的合成问题，未勾选项用于保护批量操作范围。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     for index in range(3):
         finish_with_finding(store, repository_id, 7 + index, f"{index + 1:040x}",
                             content=f"合成问题 {index}")
@@ -119,14 +120,18 @@ def test_batch_audit_failure_rolls_back_every_issue(
 ) -> None:
     """第二条审计失败时第一条变更也必须回滚，不留下半批处理结果。"""
 
-    store = Store(settings.data_dir / "app.db")
-    with store.connection() as db:
-        db.execute(f"""CREATE TRIGGER reject_batch_event BEFORE INSERT ON review_issue_events
-            WHEN NEW.issue_id={issue_ids[1]} BEGIN SELECT RAISE(ABORT,'合成审计故障'); END""")
-    with pytest.raises(sqlite3.IntegrityError, match="合成审计故障"):
-        client.post(URL, headers=ADMIN, json={
-            "targets": [{"id": i, "expected_status": "open"} for i in issue_ids[:2]],
-            "status": "ignored"})
+    store = Store.from_settings(settings)
+    with pg_fault_trigger(
+        store,
+        "reject_batch_event",
+        "review_issue_events",
+        when=f"NEW.issue_id={issue_ids[1]}",
+        message="合成审计故障",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            client.post(URL, headers=ADMIN, json={
+                "targets": [{"id": i, "expected_status": "open"} for i in issue_ids[:2]],
+                "status": "ignored"})
     for issue_id in issue_ids:
         detail = client.get(f"/api/review-issues/{issue_id}", headers=ADMIN).json()
         assert detail["status"] == "open" and len(detail["events"]) == 1

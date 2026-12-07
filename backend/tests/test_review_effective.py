@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import replace
 from typing import Any
 
@@ -19,8 +18,7 @@ from ocr_manager.review_recovery_notifications import (
     retry_delivery,
 )
 from ocr_manager.review_recovery_store import claim, eligibility, enqueue, finish
-from ocr_manager.storage import SCHEMA_VERSION, Store
-from schema_fixtures import remove_effective_schema
+from ocr_manager.storage import Store
 from test_auth import create_user, enable_users, login
 from test_review_conclusions import recovered as recovered
 from test_review_recovery import ADMIN, child_result, command, make_source
@@ -216,7 +214,8 @@ def test_supplement_retry_token_fence_restart_and_source_change(
         db.execute("UPDATE review_recovery_deliveries SET next_run_at=CURRENT_TIMESTAMP")
     again = claim_delivery(store)
     assert again and again['execution_token'] != delivery['execution_token']
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     with store.connection() as db:
         row = db.execute('SELECT * FROM review_recovery_deliveries WHERE id=1').fetchone()
         assert row['status'] == 'failed' and '核对' in row['error']
@@ -286,56 +285,6 @@ def test_pilot_limits_actor_and_fairness(client: TestClient, settings: Settings)
     assert claim(store) is not None
 
 
-def test_schema44_migration_no_automatic_promotion_or_duplicate_history(
-    recovered: tuple[Store, Settings, dict[str, Any]],
-) -> None:
-    """代表性旧库迁移保留候选/初审、不自动补发通知；重复 migrate 不重复建表。"""
-
-    store, _, _ = recovered
-    with store.connection() as db:
-        remove_effective_schema(db)
-        db.execute('PRAGMA user_version=44')
-        before = list(db.execute('SELECT result_json FROM review_jobs'))
-    store.migrate()
-    store.migrate()
-    with store.connection() as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
-        assert db.execute('SELECT count(*) FROM review_recovery_aggregates').fetchone()[0] == 2
-        assert db.execute('SELECT count(*) FROM review_effective_conclusions').fetchone()[0] == 0
-        assert db.execute('SELECT count(*) FROM review_recovery_deliveries').fetchone()[0] == 0
-        assert list(db.execute('SELECT result_json FROM review_jobs')) == before
-        assert db.execute('PRAGMA foreign_key_check').fetchall() == []
-        with pytest.raises(sqlite3.IntegrityError):
-            db.execute("INSERT INTO review_recovery_fairness VALUES(1,'initial')")
-
-
-def test_schema45_failure_rolls_back_and_replays(
-    recovered: tuple[Store, Settings, dict[str, Any]], monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """DDL、列和版本同事务；迁移中断后仍是完整 44 版，再次执行可恢复。"""
-
-    from ocr_manager import storage
-
-    store, _, _ = recovered
-    with store.connection() as db:
-        remove_effective_schema(db)
-        db.execute('PRAGMA user_version=44')
-    migration = storage.EFFECTIVE_MIGRATION
-    monkeypatch.setattr(storage, 'EFFECTIVE_MIGRATION', migration + '\nINVALID SYNTHETIC SQL;')
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == 44
-        assert db.execute("SELECT name FROM sqlite_master WHERE name='review_recovery_deliveries'"
-                          ).fetchone() is None
-        assert 'requested_by' not in {
-            row['name'] for row in db.execute('PRAGMA table_info(review_recoveries)')}
-    monkeypatch.setattr(storage, 'EFFECTIVE_MIGRATION', migration)
-    store.migrate()
-    with store.connection() as db:
-        assert db.execute('PRAGMA user_version').fetchone()[0] == SCHEMA_VERSION
-
-
 @pytest.mark.parametrize('value,projects,batches,tokens,valid', [
     ('0', '', '3', '1000', True), ('1', '1,2', '2', '2000', True),
     ('1', '', '3', '1000', True), ('maybe', '1', '3', '1000', True),
@@ -353,6 +302,7 @@ def test_recovery_ignores_removed_switches_but_checks_budget(
     monkeypatch.delenv('OCR_APP_CONFIG_FILE', raising=False)
     for name, setting in {
         'OCR_APP_MASTER_KEY': 'synthetic-master', 'OCR_APP_DEV_MODE': '1',
+        'OCR_APP_POSTGRES_DSN': 'dbname=ocr_pg_test_cfg',
         'OCR_APP_REVIEW_RECOVERY_ENABLED': value,
         'OCR_APP_REVIEW_RECOVERY_REPOSITORY_IDS': projects,
         'OCR_APP_REVIEW_RECOVERY_MAX_BATCHES': batches,

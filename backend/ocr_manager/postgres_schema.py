@@ -16,7 +16,12 @@ WRITER_LOCK = (59160, 1)
 WORKER_LOCK = (59160, 2)
 BASE_PG_SCHEMA_VERSION = 59
 ROUTE_B_PG_SCHEMA_VERSION = 60
-SUPPORTED_PG_SCHEMA_VERSIONS = frozenset({BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION})
+AGENT_SHADOW_PG_SCHEMA_VERSION = 61
+SUPPORTED_PG_SCHEMA_VERSIONS = frozenset({
+    BASE_PG_SCHEMA_VERSION,
+    ROUTE_B_PG_SCHEMA_VERSION,
+    AGENT_SHADOW_PG_SCHEMA_VERSION,
+})
 
 SEEDS = """
 INSERT INTO alert_config(id) VALUES(1);
@@ -28,6 +33,10 @@ INSERT INTO agent_schemes(id,name,document,state,actor)
 VALUES(1,'基础逐页评审','{"steps":[],"skill_ids":[]}', 'published','系统');
 ALTER TABLE agent_schemes ALTER COLUMN id RESTART WITH 2;
 INSERT INTO agent_scheme_default VALUES(1,1);
+"""
+
+V61_SEEDS = """
+INSERT INTO agent_shadow_settings(id) VALUES(1) ON CONFLICT (id) DO NOTHING;
 """
 
 
@@ -67,6 +76,7 @@ def install_schema(
     triggers = (SQL_DIR / "postgres_v59_triggers.sql").read_text(encoding="utf-8")
     runtime = (SQL_DIR / "postgres_v59_runtime.sql").read_text(encoding="utf-8")
     v60_sql = (SQL_DIR / "postgres_v60_multi_worker.sql").read_text(encoding="utf-8")
+    v61_sql = (SQL_DIR / "postgres_v61_agent_shadow_evolution.sql").read_text(encoding="utf-8")
     # 迁移角色持有写栅栏，业务进程只检查已登记的版本，不在启动时执行 DDL。
     with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
         if db.info.server_version < 160000:
@@ -78,15 +88,18 @@ def install_schema(
                 int(row[0])
                 for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
             ]
-            if versions == [BASE_PG_SCHEMA_VERSION] and target_version == ROUTE_B_PG_SCHEMA_VERSION:
+            if versions == [BASE_PG_SCHEMA_VERSION] and target_version >= ROUTE_B_PG_SCHEMA_VERSION:
                 db.execute("SET LOCAL search_path TO public")
                 db.execute(v60_sql, prepare=False)
+                versions.append(ROUTE_B_PG_SCHEMA_VERSION)
+            if (
+                versions == [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION]
+                and target_version == AGENT_SHADOW_PG_SCHEMA_VERSION
+            ):
+                db.execute("SET LOCAL search_path TO public")
+                db.execute(v61_sql, prepare=False)
                 return
-            expected = (
-                [BASE_PG_SCHEMA_VERSION]
-                if target_version == BASE_PG_SCHEMA_VERSION
-                else [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION]
-            )
+            expected = [v for v in (59, 60, 61) if v <= target_version]
             if versions != expected:
                 raise RuntimeError("PostgreSQL 库版本与当前迁移不匹配")
             return
@@ -98,8 +111,10 @@ def install_schema(
             db.execute(SEEDS, prepare=False)
             db.execute(triggers, prepare=False)
         db.execute(runtime, prepare=False)
-        if target_version == ROUTE_B_PG_SCHEMA_VERSION:
+        if target_version >= ROUTE_B_PG_SCHEMA_VERSION:
             db.execute(v60_sql, prepare=False)
+        if target_version >= AGENT_SHADOW_PG_SCHEMA_VERSION:
+            db.execute(v61_sql, prepare=False)
 
 
 def upgrade_to_v60(dsn: str) -> None:
@@ -119,12 +134,43 @@ def upgrade_to_v60(dsn: str) -> None:
             int(row[0])
             for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
         ]
-        if versions == [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION]:
+        if ROUTE_B_PG_SCHEMA_VERSION in versions:
             return
         if versions != [BASE_PG_SCHEMA_VERSION]:
             raise RuntimeError("PostgreSQL 库版本不是可升级的 v59 基线")
         db.execute("SET LOCAL search_path TO public")
         db.execute(v60_sql, prepare=False)
+
+
+def upgrade_to_v61(dsn: str) -> None:
+    """将已安装的 PostgreSQL v59/v60 库单事务升级至 v61（影子双跑与自动进化）。"""
+
+    if not dsn:
+        raise RuntimeError("请配置 OCR_APP_POSTGRES_DSN")
+    v60_sql = (SQL_DIR / "postgres_v60_multi_worker.sql").read_text(encoding="utf-8")
+    v61_sql = (SQL_DIR / "postgres_v61_agent_shadow_evolution.sql").read_text(encoding="utf-8")
+    with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
+        if db.info.server_version < 160000:
+            raise RuntimeError("PostgreSQL 需要版本 16 或以上")
+        db.execute("SELECT pg_advisory_xact_lock(%s, %s)", WRITER_LOCK)
+        marker = db.execute("SELECT to_regclass('public.ocr_schema_migrations')").fetchone()
+        if not marker or not marker[0]:
+            raise RuntimeError("目标 PostgreSQL 库尚未完成 v59 基线安装")
+        versions = [
+            int(row[0])
+            for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
+        ]
+        if AGENT_SHADOW_PG_SCHEMA_VERSION in versions:
+            return
+        if versions not in (
+            [BASE_PG_SCHEMA_VERSION],
+            [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION],
+        ):
+            raise RuntimeError("PostgreSQL 库版本不是可升级的 v59/v60 基线")
+        db.execute("SET LOCAL search_path TO public")
+        if ROUTE_B_PG_SCHEMA_VERSION not in versions:
+            db.execute(v60_sql, prepare=False)
+        db.execute(v61_sql, prepare=False)
 
 
 def main() -> None:
@@ -137,19 +183,27 @@ def main() -> None:
     parser.add_argument(
         "--target-version",
         type=int,
-        choices=(BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION),
-        default=BASE_PG_SCHEMA_VERSION,
-        help="目标 PostgreSQL schema 版本（59 为路线 A，60 启用路线 B 多 Worker）",
+        choices=(BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION, AGENT_SHADOW_PG_SCHEMA_VERSION),
+        default=AGENT_SHADOW_PG_SCHEMA_VERSION,
+        help="目标 PostgreSQL schema 版本（59 路线 A，60 多 Worker，61 影子双跑与自动进化）",
     )
     parser.add_argument(
         "--upgrade-v60",
         action="store_true",
         help="将已安装的 PostgreSQL v59 升级至 v60（路线 B 多 Worker 租约表与索引）",
     )
+    parser.add_argument(
+        "--upgrade-v61",
+        action="store_true",
+        help="将已安装的 PostgreSQL v59/v60 升级至 v61（影子双跑与自动进化表）",
+    )
     args = parser.parse_args()
     try:
         dsn = load_settings().postgres_dsn
-        if args.upgrade_v60:
+        if args.upgrade_v61:
+            upgrade_to_v61(dsn)
+            ready_version = AGENT_SHADOW_PG_SCHEMA_VERSION
+        elif args.upgrade_v60:
             upgrade_to_v60(dsn)
             ready_version = ROUTE_B_PG_SCHEMA_VERSION
         else:

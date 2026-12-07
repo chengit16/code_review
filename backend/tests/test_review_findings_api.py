@@ -20,7 +20,7 @@ def test_unified_counts_paging_and_independent_history(
 
     repo = _repository(client, "unified", 111)
     other = _repository(client, "other-unified", 112)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     jobs = [_finding(store, repo, i, "security") for i in range(1, 6)]
     _finding(store, other, 6, "style")
     for job, verdict in zip(jobs, ("helpful", "false_positive", "ignored"), strict=False):
@@ -125,7 +125,7 @@ def test_author_filter_combines_with_finding_search_and_pagination(
 
     repo = _repository(client, "by-author", 114)
     other = _repository(client, "other-author", 115)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     first, second, third, fourth = [_finding(store, repo, i, "security") for i in range(1, 5)]
     fifth = _finding(store, other, 5, "security")
     with store.connection() as db:
@@ -157,7 +157,7 @@ def test_legacy_only_feedback_can_be_undone_without_history_rewrite(
     """旧入口无稳定镜像时仍可按当前版本撤销，原问题的修复记录保持不变。"""
 
     repo = _repository(client, "legacy-undo", 113)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     job = _finding(store, repo, 1, "security")
     with store.connection() as db:
         db.execute("INSERT INTO review_feedback(job_id,comment_index,verdict) "

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from ocr_manager import storage, worker
+from ocr_manager import worker
 from ocr_manager.config import Settings
 from ocr_manager.premerge import enqueue_premerge, finish_premerge, next_premerge
 from ocr_manager.scheduler_config import (
@@ -20,7 +19,6 @@ from ocr_manager.scheduler_config import (
 from ocr_manager.scheduler_state import scheduler_snapshot
 from ocr_manager.storage import Store
 from ocr_manager.worker_scheduler import WorkerScheduler
-from schema_fixtures import remove_scheduler_capacity_schema
 from test_auth import create_user, enable_users, login
 from test_task_operations import populate
 from test_worker_scheduler import pump
@@ -72,7 +70,7 @@ def test_api_strict_bounds_conflicts_and_atomic_audit(
                                                "version": 1}).status_code == 200
     assert client.put(URL, headers=ADMIN, json={"model_task_concurrency": 2,
                                                "version": 1}).status_code == 409
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert read_scheduler_config(store) == {"model_task_concurrency": 10, "version": 2}
     assert scheduler_snapshot(store)["applied_concurrency"] is None
     with store.connection() as db:
@@ -211,38 +209,6 @@ def test_cross_kind_claims_are_atomic_and_slots_hold_cancelled_repository(
         assert store.next_job() is not None
 
 
-def test_schema49_transaction_preserves_old_slot_and_rejects_old_program(
-    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """从 48 升级保留在途证据，失败整版回滚；旧程序不得打开新版数据库。"""
-
-    store, _ = populate(client, settings, 1)
-    with WorkerScheduler(store, settings):
-        pass
-    with store.connection() as db:
-        remove_scheduler_capacity_schema(db)
-        db.execute("UPDATE worker_execution_slots SET state='running',task_kind='review',task_id=9")
-        db.execute("PRAGMA user_version=48")
-    migration = storage.CONCURRENCY_MIGRATION
-    monkeypatch.setattr(storage, "CONCURRENCY_MIGRATION", migration + "INVALID SQL;")
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 48
-        columns = {row[1] for row in db.execute("PRAGMA table_info(worker_execution_slots)")}
-        assert "slot_id" not in columns
-    monkeypatch.setattr(storage, "CONCURRENCY_MIGRATION", migration)
-    store.migrate()
-    store.migrate()
-    facts = scheduler_snapshot(store)
-    assert len(facts["slots"]) == 3
-    assert all(slot["state"] == "running" and slot["task_id"] == 9 for slot in facts["slots"])
-    assert facts["applied_concurrency"] is None
-    monkeypatch.setattr(storage, "SCHEMA_VERSION", 48)
-    with pytest.raises(RuntimeError, match="数据库版本高于"):
-        store.migrate()
-
-
 def test_recovery_shares_capacity_and_repository_guard_without_expanding_budget(
     client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -369,7 +335,8 @@ def test_multiple_interrupted_reviews_recover_under_single_worker_fence(
         pump(scheduler, lambda: len(started) == 2)
         owner = scheduler.owner
         scheduler.close()
-        store.recover()
+        with store.worker_owner():
+            store.recover()
         for job_id in started:
             job = store.get_job(job_id)
             assert job and job["status"] == "queued"

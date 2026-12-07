@@ -26,7 +26,7 @@ def test_managed_pilot_reuses_project_model_without_enqueuing_on_enable(
     """完整走过默认拒绝、管理员授权、独立入队、模型回执与退出试点。"""
 
     app = create_app(settings)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert seed_task(store, settings.data_dir) == 1
     profile = store.add_model_profile("项目模型", "openai", "fixture-project",
         "https://models.example.invalid/v1", SecretBox(settings.master_key).encrypt("fixture-key"))

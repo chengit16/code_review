@@ -169,6 +169,8 @@ def load_settings() -> Settings:
         agent_review_error = str(error)
     backup_dir = setting("OCR_APP_BACKUP_DIR").strip()
     postgres_dsn = setting("OCR_APP_POSTGRES_DSN").strip()
+    if not postgres_dsn:
+        raise RuntimeError("必须配置 OCR_APP_POSTGRES_DSN")
     raw_worker_mode = setting("OCR_APP_WORKER_MODE", "single").strip().lower()
     if raw_worker_mode not in {"single", "multi"}:
         raise RuntimeError("OCR_APP_WORKER_MODE 必须是 single 或 multi")
@@ -184,11 +186,8 @@ def load_settings() -> Settings:
         raise RuntimeError("OCR_APP_WORKER_LEASE_SECONDS 必须在 2 到 600 秒之间")
     shared_artifact_raw = setting("OCR_APP_SHARED_ARTIFACT_DIR").strip()
     shared_artifact_dir = Path(shared_artifact_raw).resolve() if shared_artifact_raw else None
-    if worker_mode == "multi":
-        if not postgres_dsn:
-            raise RuntimeError("多 Worker 模式必须配置 OCR_APP_POSTGRES_DSN")
-        if shared_artifact_dir is None:
-            raise RuntimeError("多 Worker 模式必须配置跨机可读的 OCR_APP_SHARED_ARTIFACT_DIR")
+    if worker_mode == "multi" and shared_artifact_dir is None:
+        raise RuntimeError("多 Worker 模式必须配置跨机可读的 OCR_APP_SHARED_ARTIFACT_DIR")
     return Settings(
         data_dir=Path(setting("OCR_APP_DATA_DIR", ".local-data")).resolve(),
         admin_token=admin_token,

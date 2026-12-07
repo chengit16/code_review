@@ -17,6 +17,7 @@ from ocr_manager.execution_guard import WorkerStopping, check_stopping, stopping
 from ocr_manager.scheduler_config import read_scheduler_config
 from ocr_manager.scheduler_state import (
     apply_capacity,
+    apply_shadow_capacity,
     finish_slot,
     heartbeat,
     initialize_slots,
@@ -72,23 +73,32 @@ class WorkerScheduler:
         self.last_repository_id: int | None = None
         self.last_event_repository: int | None = None
         self.last_heartbeat = 0.0
+        self._last_evolution_check = time.monotonic()
+        self._evolution_thread: threading.Thread | None = None
         self.closed = False
         self.model_cursor = 0
         self.capacity = 0
         self.config_version = 0
+        self.shadow_capacity = 0
+        self.shadow_config_version = 0
+        self._shadow_actions = [
+            Action(
+                "agent_review",
+                lambda: claim_agent(store),
+                lambda task: execute_agent(store, settings, int(task["id"])),
+            )
+        ]
 
         def action(kind: str, claim: Claim,
                    execute: Callable[[Store, Settings, Task], None]) -> Action:
             return Action(kind, claim, lambda task: execute(store, settings, task))
 
-        # 所有模型任务共用总配额；各模型槽共享类型与仓库游标，避免扩容后偏向初审。
+        # 正式模型通道仅处理初审、补审与模型连接检查；影子 Agent 在独立 agent_shadow 通道并发运行。
         groups = {
             "model": [Action("review", self._claim_job, self._review),
                       action("review_recovery", self._claim_recovery, execute_recovery),
                       action("model_check", lambda: store.next_connection_check(("model",)),
-                             run_connection_check),
-                      Action("agent_review", lambda: claim_agent(store),
-                             lambda task: execute_agent(store, settings, int(task["id"])))],
+                             run_connection_check)],
             "ingress": [action("repository_discovery", lambda: claim_discovery(store),
                                execute_discovery),
                         action("event", self._claim_event, worker.expand_event),
@@ -114,17 +124,29 @@ class WorkerScheduler:
         self._refresh_capacity()
 
     def _refresh_capacity(self) -> None:
+        from ocr_manager.agent_shadow_settings import read_shadow_settings
+
         config = read_scheduler_config(self.store)
-        if config["version"] == self.config_version:
-            return
-        capacity = config["model_task_concurrency"]
-        apply_capacity(self.store, self.owner, capacity, config["version"])
-        existing = sum(lane.name.startswith("model") for lane in self.lanes)
-        for index in range(existing + 1, capacity + 1):
-            self.lanes.append(Lane(f"model:{index}", self.lanes[0].actions,
-                ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"ocr-model-{index}"),
-                slot_index=index))
-        self.capacity, self.config_version = capacity, config["version"]
+        if config["version"] != self.config_version:
+            capacity = config["model_task_concurrency"]
+            apply_capacity(self.store, self.owner, capacity, config["version"])
+            existing = sum(lane.name.startswith("model") for lane in self.lanes)
+            for index in range(existing + 1, capacity + 1):
+                self.lanes.append(Lane(f"model:{index}", self.lanes[0].actions,
+                    ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"ocr-model-{index}"),
+                    slot_index=index))
+            self.capacity, self.config_version = capacity, config["version"]
+        shadow = read_shadow_settings(self.store)
+        if shadow.version != self.shadow_config_version or self.shadow_capacity == 0:
+            shadow_cap = shadow.shadow_concurrency
+            apply_shadow_capacity(self.store, self.owner, shadow_cap)
+            existing_shadow = sum(lane.name.startswith("agent_shadow") for lane in self.lanes)
+            for index in range(existing_shadow + 1, shadow_cap + 1):
+                slot_name = "agent_shadow" if index == 1 else f"agent_shadow:{index}"
+                self.lanes.append(Lane(slot_name, self._shadow_actions,
+                    ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"ocr-shadow-{index}"),
+                    slot_index=index))
+            self.shadow_capacity, self.shadow_config_version = shadow_cap, shadow.version
 
     def _claim_recovery(self) -> Task | None:
         from ocr_manager.review_recovery_store import claim
@@ -209,6 +231,9 @@ class WorkerScheduler:
         if time.monotonic() - self.last_heartbeat >= 1:
             heartbeat(self.store, self.owner)
             self.last_heartbeat = time.monotonic()
+        if time.monotonic() - self._last_evolution_check >= 60:
+            self._last_evolution_check = time.monotonic()
+            self._maybe_start_evolution_thread()
         # 2. 异常单元停止调度，保留 running 供下一次独占恢复，不能吞掉故障继续占槽。
         for lane in self.lanes:
             if lane.future is not None:
@@ -217,21 +242,26 @@ class WorkerScheduler:
                 lane.future.result()
                 finish_slot(self.store, self.owner, lane.name, lane.generation)
                 lane.future = None
-        # 3. 所有模型槽共用总配额；超出新容量的在途槽仍保留，禁止趁低编号空闲超领。
+        # 3. 正式模型槽与影子 Agent 槽各自独立按容量领取，绝不互相挤占。
         self._refresh_capacity()
         running = sum(lane.name.startswith("model") and lane.future is not None
                       for lane in self.lanes)
+        running_shadow = sum(lane.name.startswith("agent_shadow") and lane.future is not None
+                             for lane in self.lanes)
         for lane in self.lanes:
             model = lane.name.startswith("model")
-            if lane.future is not None or (model and (
-                    lane.slot_index > self.capacity or running >= self.capacity)):
+            shadow = lane.name.startswith("agent_shadow")
+            if lane.future is not None:
                 continue
-            # 影子评审只使用正式模型类型都无法领取时的空余槽位。
-            primary_count = len(lane.actions) - int(model)
+            if model and (lane.slot_index > self.capacity or running >= self.capacity):
+                continue
+            if shadow and (
+                lane.slot_index > self.shadow_capacity or running_shadow >= self.shadow_capacity
+            ):
+                continue
+            count = len(lane.actions)
             cursor = self.model_cursor if model else lane.cursor
-            indices = [(cursor + offset) % primary_count for offset in range(primary_count)]
-            if model:
-                indices.append(primary_count)
+            indices = [(cursor + offset) % count for offset in range(count)]
             for index in indices:
                 action = lane.actions[index]
                 task = action.claim()
@@ -239,14 +269,31 @@ class WorkerScheduler:
                     continue
                 lane.generation = start_slot(self.store, self.owner, lane.name, action.kind, task)
                 lane.future = lane.executor.submit(self._execute, action.execute, task)
-                lane.cursor = (index + 1) % len(lane.actions)
+                lane.cursor = (index + 1) % count
                 if model:
-                    if index < primary_count:
-                        self.model_cursor = (index + 1) % primary_count
+                    self.model_cursor = (index + 1) % count
                     running += 1
+                elif shadow:
+                    running_shadow += 1
                 handled = True
                 break
         return handled
+
+    def _maybe_start_evolution_thread(self) -> None:
+        if self._evolution_thread is not None and self._evolution_thread.is_alive():
+            return
+        from ocr_manager.agent_evolution_worker import maybe_run_scheduled_evolution
+
+        def _run() -> None:
+            try:
+                maybe_run_scheduled_evolution(self.store, self.settings)
+            except Exception:
+                pass
+
+        self._evolution_thread = threading.Thread(
+            target=_run, name="ocr-evolution-guard", daemon=True
+        )
+        self._evolution_thread.start()
 
     def close(self) -> None:
         """停止领取并通知全部执行单元结束；进程组均清理后才允许释放 Worker 栅栏。"""

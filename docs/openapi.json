@@ -283,6 +283,33 @@
         "title": "AlertConfig",
         "type": "object"
       },
+      "AttributionBreakdown": {
+        "description": "四类漏报归因的数量与占比统计。",
+        "properties": {
+          "missing_cross_file_context": {
+            "default": 0,
+            "title": "Missing Cross File Context",
+            "type": "integer"
+          },
+          "missing_skill": {
+            "default": 0,
+            "title": "Missing Skill",
+            "type": "integer"
+          },
+          "project_specific": {
+            "default": 0,
+            "title": "Project Specific",
+            "type": "integer"
+          },
+          "truncated_budget": {
+            "default": 0,
+            "title": "Truncated Budget",
+            "type": "integer"
+          }
+        },
+        "title": "AttributionBreakdown",
+        "type": "object"
+      },
       "BackfillRequest": {
         "additionalProperties": false,
         "description": "时间范围最多 31 天，避免一个运维命令占用 Worker 太久。",
@@ -1805,6 +1832,44 @@
         "title": "DiscoveryInput",
         "type": "object"
       },
+      "DualPerformanceSummary": {
+        "description": "近窗口期双路影子评审的样本量、平均耗时与 Token 消耗对比。",
+        "properties": {
+          "avg_shadow_elapsed_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Shadow Elapsed Seconds"
+          },
+          "completed_shadow_runs": {
+            "default": 0,
+            "title": "Completed Shadow Runs",
+            "type": "integer"
+          },
+          "failed_shadow_runs": {
+            "default": 0,
+            "title": "Failed Shadow Runs",
+            "type": "integer"
+          },
+          "today_evolution_tokens": {
+            "default": 0,
+            "title": "Today Evolution Tokens",
+            "type": "integer"
+          },
+          "total_shadow_tokens": {
+            "default": 0,
+            "title": "Total Shadow Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "DualPerformanceSummary",
+        "type": "object"
+      },
       "EnabledInput": {
         "additionalProperties": false,
         "description": "显式的开关操作。",
@@ -1818,6 +1883,497 @@
           "enabled"
         ],
         "title": "EnabledInput",
+        "type": "object"
+      },
+      "EvolutionReplayItem": {
+        "description": "单条样本在配对回放中的基线与候选对照结果。",
+        "properties": {
+          "baseline_finding_count": {
+            "default": 0,
+            "title": "Baseline Finding Count",
+            "type": "integer"
+          },
+          "baseline_matched": {
+            "default": false,
+            "title": "Baseline Matched",
+            "type": "boolean"
+          },
+          "baseline_review_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Review Id"
+          },
+          "candidate_finding_count": {
+            "default": 0,
+            "title": "Candidate Finding Count",
+            "type": "integer"
+          },
+          "candidate_matched": {
+            "default": false,
+            "title": "Candidate Matched",
+            "type": "boolean"
+          },
+          "candidate_review_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Review Id"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "extra_findings_verified_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Findings Verified Rate"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "sample_id": {
+            "title": "Sample Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "sample_id",
+          "created_at"
+        ],
+        "title": "EvolutionReplayItem",
+        "type": "object"
+      },
+      "EvolutionRunDetail": {
+        "description": "进化批次详情，附加配对回放逐样本明细。",
+        "properties": {
+          "basis_scheme_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Scheme Id"
+          },
+          "candidate_scheme_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Scheme Id"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "gate_metrics": {
+            "additionalProperties": true,
+            "title": "Gate Metrics",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "replays": {
+            "items": {
+              "$ref": "#/components/schemas/EvolutionReplayItem"
+            },
+            "title": "Replays",
+            "type": "array"
+          },
+          "sample_summary": {
+            "additionalProperties": true,
+            "title": "Sample Summary",
+            "type": "object"
+          },
+          "skill_diff": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Skill Diff",
+            "type": "array"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "token_usage": {
+            "additionalProperties": true,
+            "title": "Token Usage",
+            "type": "object"
+          },
+          "trigger_source": {
+            "title": "Trigger Source",
+            "type": "string"
+          },
+          "window_since": {
+            "title": "Window Since",
+            "type": "string"
+          },
+          "window_until": {
+            "title": "Window Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger_source",
+          "window_since",
+          "window_until",
+          "status",
+          "started_at"
+        ],
+        "title": "EvolutionRunDetail",
+        "type": "object"
+      },
+      "EvolutionRunSummary": {
+        "description": "进化批次台账读模型，包含 Skill 文本 Diff 与离线回放门禁成绩单。",
+        "properties": {
+          "basis_scheme_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis Scheme Id"
+          },
+          "candidate_scheme_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Scheme Id"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "gate_metrics": {
+            "additionalProperties": true,
+            "title": "Gate Metrics",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sample_summary": {
+            "additionalProperties": true,
+            "title": "Sample Summary",
+            "type": "object"
+          },
+          "skill_diff": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Skill Diff",
+            "type": "array"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "token_usage": {
+            "additionalProperties": true,
+            "title": "Token Usage",
+            "type": "object"
+          },
+          "trigger_source": {
+            "title": "Trigger Source",
+            "type": "string"
+          },
+          "window_since": {
+            "title": "Window Since",
+            "type": "string"
+          },
+          "window_until": {
+            "title": "Window Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger_source",
+          "window_since",
+          "window_until",
+          "status",
+          "started_at"
+        ],
+        "title": "EvolutionRunSummary",
+        "type": "object"
+      },
+      "EvolutionSampleItem": {
+        "description": "标准化进化样本及待观察池读模型，支持下钻至具体双评审任务。",
+        "properties": {
+          "abstracted_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Abstracted Pattern"
+          },
+          "agent_finding_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Finding Index"
+          },
+          "agent_review_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Review Id"
+          },
+          "base_sha": {
+            "title": "Base Sha",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "generalization_status": {
+            "title": "Generalization Status",
+            "type": "string"
+          },
+          "head_sha": {
+            "title": "Head Sha",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "integer"
+          },
+          "judge_confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Confidence"
+          },
+          "judge_rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Rationale"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "match_verdict": {
+            "title": "Match Verdict",
+            "type": "string"
+          },
+          "miss_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Miss Category"
+          },
+          "mr_group_key": {
+            "title": "Mr Group Key",
+            "type": "string"
+          },
+          "ocr_finding_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocr Finding Id"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Path"
+          },
+          "repository_id": {
+            "title": "Repository Id",
+            "type": "integer"
+          },
+          "repository_name": {
+            "title": "Repository Name",
+            "type": "string"
+          },
+          "sample_role": {
+            "title": "Sample Role",
+            "type": "string"
+          },
+          "scheme_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheme Id"
+          },
+          "source_attempt_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Attempt Id"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "repository_id",
+          "repository_name",
+          "mr_group_key",
+          "base_sha",
+          "head_sha",
+          "sample_role",
+          "match_verdict",
+          "generalization_status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "EvolutionSampleItem",
         "type": "object"
       },
       "FailureAnalysis": {
@@ -2216,6 +2772,43 @@
         "title": "FindingOrigin",
         "type": "object"
       },
+      "FineTuningReadiness": {
+        "description": "M5 模型微调数据积累进度（SFT 正例、静默正例、DPO 误报反例）。",
+        "properties": {
+          "clean_silent_count": {
+            "default": 0,
+            "title": "Clean Silent Count",
+            "type": "integer"
+          },
+          "dpo_negative_count": {
+            "default": 0,
+            "title": "Dpo Negative Count",
+            "type": "integer"
+          },
+          "dpo_target": {
+            "default": 500,
+            "title": "Dpo Target",
+            "type": "integer"
+          },
+          "ready": {
+            "default": false,
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "sft_positive_count": {
+            "default": 0,
+            "title": "Sft Positive Count",
+            "type": "integer"
+          },
+          "sft_target": {
+            "default": 1500,
+            "title": "Sft Target",
+            "type": "integer"
+          }
+        },
+        "title": "FineTuningReadiness",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2423,6 +3016,26 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "ManualEvolutionTrigger": {
+        "additionalProperties": false,
+        "description": "管理员手工入队一次进化与回放检查（实际执行由后台 Worker 异步消费）。",
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "window_days": {
+            "default": 30,
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "title": "ManualEvolutionTrigger",
         "type": "object"
       },
       "McpGrant": {
@@ -3004,6 +3617,129 @@
         "title": "OcrComparisonResult",
         "type": "object"
       },
+      "ParityDashboard": {
+        "description": "追平度、漏报归因、待观察池与微调准备度全景看板。",
+        "properties": {
+          "attribution": {
+            "$ref": "#/components/schemas/AttributionBreakdown"
+          },
+          "clean_silent": {
+            "default": 0,
+            "title": "Clean Silent",
+            "type": "integer"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "default_scheme_id": {
+            "title": "Default Scheme Id",
+            "type": "integer"
+          },
+          "default_scheme_name": {
+            "title": "Default Scheme Name",
+            "type": "string"
+          },
+          "finetuning": {
+            "$ref": "#/components/schemas/FineTuningReadiness"
+          },
+          "matched_positive": {
+            "default": 0,
+            "title": "Matched Positive",
+            "type": "integer"
+          },
+          "missed_positive": {
+            "default": 0,
+            "title": "Missed Positive",
+            "type": "integer"
+          },
+          "negative_guard": {
+            "default": 0,
+            "title": "Negative Guard",
+            "type": "integer"
+          },
+          "pending_observation_count": {
+            "default": 0,
+            "title": "Pending Observation Count",
+            "type": "integer"
+          },
+          "performance": {
+            "$ref": "#/components/schemas/DualPerformanceSummary"
+          },
+          "recent_runs": {
+            "items": {
+              "$ref": "#/components/schemas/EvolutionRunSummary"
+            },
+            "title": "Recent Runs",
+            "type": "array"
+          },
+          "semantic_recall_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Semantic Recall Rate"
+          },
+          "trend": {
+            "items": {
+              "$ref": "#/components/schemas/ParityDayPoint"
+            },
+            "title": "Trend",
+            "type": "array"
+          },
+          "undigested_missing_skill": {
+            "default": 0,
+            "title": "Undigested Missing Skill",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "default_scheme_id",
+          "default_scheme_name"
+        ],
+        "title": "ParityDashboard",
+        "type": "object"
+      },
+      "ParityDayPoint": {
+        "description": "按日统计的对阿里 OCR 有效发现语义召回趋势点。",
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "matched": {
+            "default": 0,
+            "title": "Matched",
+            "type": "integer"
+          },
+          "missed": {
+            "default": 0,
+            "title": "Missed",
+            "type": "integer"
+          },
+          "recall_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recall Rate"
+          }
+        },
+        "required": [
+          "day"
+        ],
+        "title": "ParityDayPoint",
+        "type": "object"
+      },
       "PremergeSetting": {
         "additionalProperties": false,
         "description": "项目级合并前审查开关，默认关闭。",
@@ -3086,6 +3822,11 @@
             ],
             "title": "Scheme Id"
           },
+          "shadow_excluded": {
+            "default": false,
+            "title": "Shadow Excluded",
+            "type": "boolean"
+          },
           "version": {
             "minimum": 0.0,
             "title": "Version",
@@ -3150,6 +3891,11 @@
               }
             ],
             "title": "Scheme Id"
+          },
+          "shadow_excluded": {
+            "default": false,
+            "title": "Shadow Excluded",
+            "type": "boolean"
           },
           "unavailable_reason": {
             "anyOf": [
@@ -4551,6 +5297,26 @@
         "title": "ReviewTiming",
         "type": "object"
       },
+      "RollbackEvolutionInput": {
+        "additionalProperties": false,
+        "description": "管理员一键回滚已自动发布进化方案的原因说明。",
+        "properties": {
+          "pause_auto_publish": {
+            "default": true,
+            "title": "Pause Auto Publish",
+            "type": "boolean"
+          },
+          "reason": {
+            "default": "管理员手动回滚",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "title": "RollbackEvolutionInput",
+        "type": "object"
+      },
       "RulePreviewInput": {
         "additionalProperties": false,
         "description": "规则预览只接受仓库内相对文件路径，不能选择外部工作目录。",
@@ -4566,6 +5332,26 @@
           "file_path"
         ],
         "title": "RulePreviewInput",
+        "type": "object"
+      },
+      "SampleStatusUpdate": {
+        "additionalProperties": false,
+        "description": "待观察池样本人工处理状态变更。",
+        "properties": {
+          "status": {
+            "enum": [
+              "generalizable",
+              "pending_observation",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "SampleStatusUpdate",
         "type": "object"
       },
       "SchedulerConfigRequest": {
@@ -4619,7 +5405,7 @@
               "minimum": 1.0,
               "type": "integer"
             },
-            "maxItems": 4,
+            "maxItems": 48,
             "title": "Skill Ids",
             "type": "array"
           },
@@ -4687,7 +5473,7 @@
               "minimum": 1.0,
               "type": "integer"
             },
-            "maxItems": 4,
+            "maxItems": 48,
             "title": "Skill Ids",
             "type": "array"
           },
@@ -4793,6 +5579,271 @@
           "created_at"
         ],
         "title": "SchemeTrial",
+        "type": "object"
+      },
+      "ShadowSettings": {
+        "additionalProperties": false,
+        "description": "全局影子双跑配置读模型，附加当日用量和熔断状态。",
+        "properties": {
+          "auto_publish_enabled": {
+            "default": true,
+            "title": "Auto Publish Enabled",
+            "type": "boolean"
+          },
+          "auto_rollback_enabled": {
+            "default": true,
+            "title": "Auto Rollback Enabled",
+            "type": "boolean"
+          },
+          "auto_shadow_enabled": {
+            "default": false,
+            "title": "Auto Shadow Enabled",
+            "type": "boolean"
+          },
+          "daily_evolution_token_limit": {
+            "default": 0,
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Daily Evolution Token Limit",
+            "type": "integer"
+          },
+          "daily_shadow_token_limit": {
+            "default": 0,
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Daily Shadow Token Limit",
+            "type": "integer"
+          },
+          "default_shadow_model_profile_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Shadow Model Profile Id"
+          },
+          "evolution_model_profile_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evolution Model Profile Id"
+          },
+          "evolution_schedule_time": {
+            "default": "02:00",
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Evolution Schedule Time",
+            "type": "string"
+          },
+          "judge_model_profile_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Profile Id"
+          },
+          "max_output_tokens": {
+            "default": 1536,
+            "maximum": 8192.0,
+            "minimum": 256.0,
+            "title": "Max Output Tokens",
+            "type": "integer"
+          },
+          "max_reads": {
+            "default": 32,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Max Reads",
+            "type": "integer"
+          },
+          "page_lines": {
+            "default": 80,
+            "maximum": 200.0,
+            "minimum": 20.0,
+            "title": "Page Lines",
+            "type": "integer"
+          },
+          "shadow_budget_exhausted": {
+            "default": false,
+            "title": "Shadow Budget Exhausted",
+            "type": "boolean"
+          },
+          "shadow_concurrency": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Shadow Concurrency",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "default": 180,
+            "maximum": 600.0,
+            "minimum": 30.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          },
+          "today_shadow_tokens": {
+            "default": 0,
+            "title": "Today Shadow Tokens",
+            "type": "integer"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ShadowSettings",
+        "type": "object"
+      },
+      "ShadowSettingsInput": {
+        "additionalProperties": false,
+        "description": "全局影子双跑与自动进化配置写模型，使用乐观锁版本防止并发覆盖。",
+        "properties": {
+          "auto_publish_enabled": {
+            "default": true,
+            "title": "Auto Publish Enabled",
+            "type": "boolean"
+          },
+          "auto_rollback_enabled": {
+            "default": true,
+            "title": "Auto Rollback Enabled",
+            "type": "boolean"
+          },
+          "auto_shadow_enabled": {
+            "default": false,
+            "title": "Auto Shadow Enabled",
+            "type": "boolean"
+          },
+          "daily_evolution_token_limit": {
+            "default": 0,
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Daily Evolution Token Limit",
+            "type": "integer"
+          },
+          "daily_shadow_token_limit": {
+            "default": 0,
+            "maximum": 1000000000.0,
+            "minimum": 0.0,
+            "title": "Daily Shadow Token Limit",
+            "type": "integer"
+          },
+          "default_shadow_model_profile_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Shadow Model Profile Id"
+          },
+          "evolution_model_profile_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evolution Model Profile Id"
+          },
+          "evolution_schedule_time": {
+            "default": "02:00",
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Evolution Schedule Time",
+            "type": "string"
+          },
+          "judge_model_profile_id": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Judge Model Profile Id"
+          },
+          "max_output_tokens": {
+            "default": 1536,
+            "maximum": 8192.0,
+            "minimum": 256.0,
+            "title": "Max Output Tokens",
+            "type": "integer"
+          },
+          "max_reads": {
+            "default": 32,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Max Reads",
+            "type": "integer"
+          },
+          "page_lines": {
+            "default": 80,
+            "maximum": 200.0,
+            "minimum": 20.0,
+            "title": "Page Lines",
+            "type": "integer"
+          },
+          "shadow_concurrency": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Shadow Concurrency",
+            "type": "integer"
+          },
+          "timeout_seconds": {
+            "default": 180,
+            "maximum": 600.0,
+            "minimum": 30.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ShadowSettingsInput",
         "type": "object"
       },
       "SkillInput": {
@@ -5902,6 +6953,446 @@
           }
         },
         "summary": "Create Skill"
+      }
+    },
+    "/api/agent/evolution/dashboard": {
+      "get": {
+        "operationId": "get_evolution_dashboard_api_agent_evolution_dashboard_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ParityDashboard"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Evolution Dashboard"
+      }
+    },
+    "/api/agent/evolution/runs": {
+      "get": {
+        "operationId": "get_evolution_runs_api_agent_evolution_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvolutionRunSummary"
+                  },
+                  "title": "Response Get Evolution Runs Api Agent Evolution Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Evolution Runs"
+      },
+      "post": {
+        "operationId": "post_manual_evolution_run_api_agent_evolution_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualEvolutionTrigger"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvolutionRunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Manual Evolution Run"
+      }
+    },
+    "/api/agent/evolution/runs/{run_id}": {
+      "get": {
+        "operationId": "get_evolution_run_detail_api_agent_evolution_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvolutionRunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Evolution Run Detail"
+      }
+    },
+    "/api/agent/evolution/runs/{run_id}/rollback": {
+      "post": {
+        "operationId": "post_rollback_evolution_run_api_agent_evolution_runs__run_id__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackEvolutionInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvolutionRunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Rollback Evolution Run"
+      }
+    },
+    "/api/agent/evolution/samples": {
+      "get": {
+        "operationId": "get_evolution_samples_api_agent_evolution_samples_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "sample_role",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "matched_positive",
+                    "missed_positive",
+                    "negative_guard",
+                    "clean_silent"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sample Role"
+            }
+          },
+          {
+            "in": "query",
+            "name": "generalization_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "generalizable",
+                    "pending_observation",
+                    "digested",
+                    "ignored"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Generalization Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "miss_category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "missing_skill",
+                    "truncated_budget",
+                    "missing_cross_file_context",
+                    "project_specific"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Miss Category"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EvolutionSampleItem"
+                  },
+                  "title": "Response Get Evolution Samples Api Agent Evolution Samples Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Evolution Samples"
+      }
+    },
+    "/api/agent/evolution/samples/{sample_id}/status": {
+      "put": {
+        "operationId": "put_evolution_sample_status_api_agent_evolution_samples__sample_id__status_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sample_id",
+            "required": true,
+            "schema": {
+              "title": "Sample Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SampleStatusUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvolutionSampleItem"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Evolution Sample Status"
+      }
+    },
+    "/api/agent/shadow-settings": {
+      "get": {
+        "description": "读取全局影子双跑设置、模型分工及当日 Token 用量。",
+        "operationId": "get_shadow_settings_api_agent_shadow_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Shadow Settings"
+      },
+      "put": {
+        "description": "更新全局影子双跑设置，版本冲突返回 409，参数错误返回 422。",
+        "operationId": "put_shadow_settings_api_agent_shadow_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShadowSettingsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShadowSettings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Shadow Settings"
       }
     },
     "/api/alerts": {

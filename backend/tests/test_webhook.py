@@ -136,7 +136,7 @@ def test_generated_secret_token_can_be_revealed_and_used(
     token = revealed.json()["webhook_token"]
     assert len(token) >= 40
     assert token not in listed.text
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert token not in store.get_repository(repository_id)["webhook_secret"]
     audit = client.get("/api/audit-logs", headers=admin)
     assert (
@@ -210,7 +210,7 @@ def test_project_and_feishu_hook_deletion_are_separate(
     assert client.post(
         f"/api/repositories/{repository_id}/mrs/7/enqueue", headers=admin
     ).json() == {"status": "queued"}
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     check_id = store.enqueue_connection_check("git", repository_id)
     event = store.next_event()
     assert check_id is not None
@@ -358,7 +358,7 @@ def test_webhook_diagnostics_explain_unmatched_authentication_and_duplicate(
 def test_webhook_diagnostic_storage_has_fixed_limit(settings: Settings) -> None:
     """公开回调受到无效请求冲击时，诊断表仍限制为最近 500 条。"""
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     store.migrate()
     for _ in range(505):
         store.record_webhook_diagnostic(
@@ -539,7 +539,7 @@ def test_repository_pause_and_webhook_rotation(client: TestClient, settings: Set
     assert paused.json()["enabled"] == 0
     assert paused.json()["last_webhook_at"] is not None
     assert client.post(webhook_url, headers=headers, json=merge_payload()).status_code == 404
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.next_event() is None
     assert (
         client.patch(

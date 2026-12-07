@@ -26,7 +26,7 @@ def test_quality_counts_and_samples_share_identity_and_denominator(
     """四类互斥且未标记不当误报；镜像只计一次，样本总量和筛选一致。"""
 
     repo = _repository(client, "quality", 71)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     jobs = [_finding(store, repo, index, "security" if index < 4 else "style")
             for index in range(1, 6)]
     for job, verdict in zip(jobs, ("helpful", "false_positive"), strict=False):
@@ -81,7 +81,7 @@ def test_quality_changes_do_not_confuse_ignored_with_feedback(
     """问题直接忽略不产生误报反馈，同问题多次出现仍分别评价，状态只计一个编号。"""
 
     repo = _repository(client, "state", 72)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     one = _finding(store, repo, 1, "security")
     two = _finding(store, repo, 2, "security")
     with store.connection() as db:
@@ -112,7 +112,7 @@ def test_quality_utc_window_legacy_fallback_and_empty_project(
 
     repo = _repository(client, "window", 73)
     other = _repository(client, "empty", 74)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     old = _finding(store, repo, 1, "security")
     current = _finding(store, repo, 2, "style")
     store.set_review_feedback(current, 0, "helpful")
@@ -198,7 +198,7 @@ def test_quality_invalid_document_is_not_a_trustworthy_zero(
     """损坏来源不能因 JSON 回退而变成可信空态，诊断不暴露原始内容。"""
 
     repo = _repository(client, "invalid", 75)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     job = _finding(store, repo, 1, "security")
     with store.connection() as db:
         db.execute("UPDATE review_jobs SET result_json='broken' WHERE id=?", (job,))
@@ -213,7 +213,7 @@ def test_quality_query_count_does_not_grow_with_findings(
     """合成大量发现检查固定聚合查询与响应规模；计时只作本机证据，不设生产 SLA。"""
 
     repo = _repository(client, "volume", 76)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     job = _finding(store, repo, 1, "security")
     measurements = []
     for count in (1, 2000):

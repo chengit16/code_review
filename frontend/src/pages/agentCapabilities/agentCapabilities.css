@@ -106,7 +106,58 @@
   white-space: pre-wrap;
 }
 
+.agent-shadow-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.agent-attribution-list {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.agent-attribution-row {
+  display: grid;
+  gap: 2px;
+}
+
+.agent-skill-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.agent-diff-heading {
+  display: block;
+  margin-bottom: var(--space-1);
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.agent-diff-rationale {
+  margin: 0 0 var(--space-2);
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.agent-diff-pre {
+  margin: 0;
+  padding: var(--space-2);
+  background: var(--color-surface-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 620px) {
-  .agent-project-layout, .agent-scheme-capabilities { grid-template-columns: minmax(0, 1fr); }
+  .agent-project-layout,
+  .agent-scheme-capabilities,
+  .agent-shadow-grid,
+  .agent-skill-diff-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .agent-scheme-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

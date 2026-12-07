@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -13,7 +12,7 @@ from ocr_manager import repository_discovery
 from ocr_manager.config import Settings
 from ocr_manager.premerge import enqueue_premerge
 from ocr_manager.repository_discovery import claim_discovery, execute_discovery
-from ocr_manager.storage import SCHEMA_VERSION, Store
+from ocr_manager.storage import Store
 from test_webhook import merge_payload
 
 ADMIN = {"X-Admin-Token": "test-admin-token"}
@@ -49,7 +48,7 @@ def test_multibranch_push_and_mr_use_actual_branch(client: TestClient, settings:
     assert response.status_code == 201, response.text
     rid = response.json()["id"]
     assert response.json()["target_branches"] == ["main", "release/test"]
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     headers = {"X-Gitlab-Token": SECRET, "X-Gitlab-Event": "Push Hook"}
     for branch in ["main", "release/test"]:
         payload = {
@@ -98,7 +97,7 @@ def test_selection_validation_overlap_and_active_protection(
     rid = response.json()["id"]
     assert create(client, target_branches=["release/test", "other"]).status_code == 409
     assert create(client, target_branches=["other"]).status_code == 201
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert enqueue_premerge(store, rid, 7, B, target_branch="release/test")
     saved = client.post(
         f"/api/repositories/{rid}", headers=ADMIN, json={"target_branches": ["main"]}
@@ -158,7 +157,7 @@ def test_all_selected_branches_require_worker_evidence(
         "Client",
         lambda **kw: real(transport=httpx.MockTransport(respond), **kw),
     )
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     queued = client.post(
         "/api/repository-query-sessions",
         headers=ADMIN,
@@ -187,41 +186,6 @@ def test_all_selected_branches_require_worker_evidence(
     assert saved.json()["target_branches"] == ["main", "release/test"]
 
 
-def test_v53_migration_keeps_history_and_moves_merge_subscription(tmp_path: Path) -> None:
-    """从真实 53 版备份副本升级，只迁移配置，不创建任务或历史投递。"""
-
-    # 直接重放迁移序列得到 53 版合成库，不依赖运行库或私有配置。
-    from ocr_manager import storage
-
-    original = storage.MULTIBRANCH_MIGRATION
-    storage.MULTIBRANCH_MIGRATION = ""
-    store = Store(tmp_path / "migration.db")
-    try:
-        store.migrate()
-    finally:
-        storage.MULTIBRANCH_MIGRATION = original
-    with store.connection() as db:
-        db.execute("PRAGMA user_version=53")
-        db.execute(
-            "INSERT INTO repositories(name,gitlab_url,project_id,remote_url,target_branch,"
-            "auth_kind,webhook_secret,feishu_webhook,enable_merge_requests) "
-            "VALUES('合成','https://gitlab.test',42,'git@gitlab.test:t/r.git','release/test',"
-            "'secret','','',1)"
-        )
-    store.migrate()
-    repo = store.get_repository(1)
-    assert repo["target_branch"] == "release/test"
-    assert json.loads(repo["target_branches"]) == ["release/test"]
-    assert repo["enable_merge_requests"] == 0 and repo["enable_default_branch_pushes"] == 1
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-        assert db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        assert db.execute("SELECT COUNT(*) FROM review_jobs").fetchone()[0] == 0
-        assert db.execute("SELECT COUNT(*) FROM notification_deliveries").fetchone()[0] == 0
-    store.migrate()
-
-
 def test_reuse_cannot_cross_target_branch(client: TestClient, settings: Settings) -> None:
     """相同 MR 和 SHA 改投另一分支时，旧范围不得成为当前分支的去重证据。"""
 
@@ -229,7 +193,7 @@ def test_reuse_cannot_cross_target_branch(client: TestClient, settings: Settings
     from test_unified_reviews import Client, Git
 
     rid = create(client).json()["id"]
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert enqueue_premerge(store, rid, 7, B, target_branch="release/test")
     repository = store.get_repository(rid)
     mr = Client().get_merge_request()
@@ -252,7 +216,7 @@ def test_branch_array_edit_has_audit_and_invalidates_checks(
     """新增第二分支不改变首分支也必须有配置版本，旧连接成功不再代表全部分支。"""
 
     rid = create(client, target_branches=["main"]).json()["id"]
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     check = store.enqueue_connection_check("gitlab", rid)
     store.next_connection_check()
     store.finish_connection_check(check, None)

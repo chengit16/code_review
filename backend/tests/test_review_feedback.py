@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from fastapi.testclient import TestClient
 from ocr_manager.config import Settings
 from ocr_manager.feishu import build_review_card
-from ocr_manager.storage import SCHEMA_VERSION, Store
+from ocr_manager.storage import Store
 from ocr_manager.worker import config_hash
-from schema_fixtures import remove_observability_schema
 
 ADMIN = {"X-Admin-Token": "test-admin-token"}
 SHA = "a" * 40
@@ -71,7 +68,7 @@ def test_feedback_api_validates_index_and_aggregates(
 ) -> None:
     """管理鉴权与真实评论索引约束防止伪造反馈统计。"""
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     repository_id = add_repository(store)
     job_id = finished_job(store, repository_id)
     url = f"/api/jobs/{job_id}/feedback/1"
@@ -113,7 +110,7 @@ def test_policy_protects_pending_work_and_retries_clear_feedback(
 ) -> None:
     """阈值变更进入新快照；旧任务重审不沿用已失效的人工反馈。"""
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     repository_id = add_repository(store)
     endpoint = f"/api/repositories/{repository_id}/notification-policy"
     original = config_hash(store, settings, repository_id=repository_id)
@@ -189,61 +186,3 @@ def test_card_threshold_preserves_full_review_conclusion() -> None:
     assert "低危 1" in card["card"]["header"]["title"]["content"]
     assert "发现 1 条问题" in elements
     assert "低危细节" not in elements
-
-
-def test_feedback_migration_from_existing_database(tmp_path: Path) -> None:
-    """已有 17 版数据库升级后保留项目与任务，并补齐新表和默认阈值。"""
-
-    store = Store(tmp_path / "app.db")
-    store.migrate()
-    repository_id = add_repository(store)
-    with store.connection() as db:
-        remove_observability_schema(db)
-        db.execute("DROP TABLE review_feedback")
-        db.execute("DROP TABLE project_policies")
-        db.execute("ALTER TABLE review_jobs DROP COLUMN notification_min_severity")
-        db.execute("ALTER TABLE review_jobs DROP COLUMN cancel_requested")
-        db.execute("ALTER TABLE review_jobs DROP COLUMN config_snapshot")
-        for column in ("config_snapshot", "result_json", "changed_files", "started_at"):
-            db.execute(f"ALTER TABLE review_attempts DROP COLUMN {column}")
-        for table in ("alert_deliveries", "alert_states", "alert_config"):
-            db.execute(f"DROP TABLE {table}")
-        db.execute("DROP TABLE project_review_limits")
-        db.execute("ALTER TABLE review_jobs DROP COLUMN usage_json")
-        db.execute("ALTER TABLE review_jobs DROP COLUMN base_sha")
-        db.execute("ALTER TABLE review_jobs DROP COLUMN commit_author")
-        db.execute("DROP TABLE mr_backfills")
-        db.execute("DROP INDEX idx_events_search")
-        db.execute("DROP TABLE orphan_artifacts")
-        db.execute("DROP TABLE job_identity")
-        db.execute("DROP TABLE gitlab_publications")
-        db.execute("DROP TABLE gitlab_publication_settings")
-        db.execute("DROP TABLE premerge_reviews")
-        db.execute("DROP TABLE premerge_settings")
-        for table in ("review_issue_occurrences", "review_issue_events", "review_issues",
-                      "review_issue_backfill"):
-            db.execute(f"DROP TABLE {table}")
-        db.execute("DROP TABLE management_sessions")
-        db.execute("DROP TABLE management_users")
-        db.execute("DROP TABLE management_auth_mode")
-        db.execute("ALTER TABLE audit_log DROP COLUMN actor_id")
-        db.execute("ALTER TABLE audit_log DROP COLUMN actor_name")
-        # 将新报价列及其触发器退回旧结构，才能真实演练从 17 版升级到最新版。
-        for suffix in ("insert", "update", "delete"):
-            db.execute(f"DROP TRIGGER history_model_profiles_{suffix}")
-        for column in ("price_currency", "input_price_per_million",
-                       "output_price_per_million"):
-            db.execute(f"ALTER TABLE model_profiles DROP COLUMN {column}")
-        db.execute("DROP INDEX idx_events_correlation")
-        db.execute("DROP INDEX idx_jobs_correlation")
-        for table in (
-            "audit_log", "merge_events", "review_jobs", "review_attempts",
-            "notification_deliveries",
-        ):
-            db.execute(f"ALTER TABLE {table} DROP COLUMN correlation_id")
-        db.execute("PRAGMA user_version=17")
-    store.migrate()
-    assert store.get_repository(repository_id) is not None
-    assert store.get_project_policy(repository_id) == "medium"
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

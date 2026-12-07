@@ -189,8 +189,9 @@ def test_real_worker_entrypoint_initializes_heartbeats_and_stops(
     environment = {key: value for key, value in os.environ.items()
                    if not key.startswith("OCR_APP_")}
     environment.update(OCR_APP_DATA_DIR=str(settings.data_dir), OCR_APP_DEV_MODE="1",
-                       OCR_APP_MASTER_KEY=settings.master_key)
-    store = Store(settings.data_dir / "app.db")
+                       OCR_APP_MASTER_KEY=settings.master_key,
+                       OCR_APP_POSTGRES_DSN=settings.postgres_dsn)
+    store = Store.from_settings(settings)
     store.migrate()
     from ocr_manager.scheduler_config import save_scheduler_config
 

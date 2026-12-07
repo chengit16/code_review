@@ -18,7 +18,7 @@ def populate(client: TestClient, settings: Settings, count: int = 251) -> tuple[
                                  "project_id": 42, "remote_url": "git@gitlab.example.test:a/b.git",
                                  "target_branch": "main", "webhook_token": "test-webhook-token"})
     repository_id = response.json()["id"]
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     for number in range(1, count + 1):
         store.add_event(repository_id, number, None, None, None)
         event = store.next_event()

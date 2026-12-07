@@ -70,7 +70,7 @@ def test_repository_updates_preserve_history_and_audit(
     })
     assert created.status_code == 201
     repository_id = created.json()["id"]
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     before = store.get_repository(repository_id)
     assert before is not None
     response = client.request(method, f"/api/repositories/{repository_id}", headers=ADMIN,

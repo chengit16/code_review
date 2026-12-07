@@ -384,7 +384,8 @@ def test_cancel_and_worker_restart_do_not_automatically_repeat_calls(
     third = enqueue(store, settings, 1, command())
     interrupted = claim(store)
     assert interrupted and interrupted["id"] == third
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     assert claim(store) is None
     assert not finish(store, interrupted, child_result(raw))
     with store.connection() as db:

@@ -34,46 +34,48 @@ def serve(settings: Settings) -> None:
         if not managed:
             settings = replace(settings, agent_review=config)
         app = create_app(settings)
-        store = Store(settings.data_dir / "app.db")
-        job = seed_task(store, settings.data_dir)
-        capabilities = os.environ.get("OCR_BROWSER_AGENT_CAPABILITIES") == "1"
-        if managed:
-            profile = store.add_model_profile("合成项目模型", "openai", "synthetic-agent",
-                "https://models.example.invalid/v1",
-                SecretBox(settings.master_key).encrypt("synthetic-model-key"))
-            assert store.activate_model_profile(profile)
-        else:
-            seed_comparison(store, settings.data_dir, config, job)
-        if frontend := os.environ.get("OCR_BROWSER_FRONTEND_DIST"):
-            app.router.routes[:] = [route for route in app.router.routes
-                                    if getattr(route, "name", None) != "frontend"]
-            app.router.routes.append(FrontendMount(frontend))
-        port = int(os.environ.get("OCR_BROWSER_AGENT_COMPARISON_PORT", "8791"))
-        if managed and not capabilities:
-            # 页面授权测试只观察入队前状态，不启动消费模型任务的进程。
-            uvicorn.run(app, host="127.0.0.1", port=port)
-            return
-        def model_response(request: httpx.Request) -> httpx.Response:
-            status, body = endpoint.reply(json.loads(request.content))
-            return httpx.Response(status, stream=httpx.ByteStream(json.dumps(body).encode()))
-
-        model_transport = (patch("ocr_manager.agent_review_worker.httpx.HTTPTransport",
-                                 side_effect=lambda **_: httpx.MockTransport(model_response))
-                           if capabilities else nullcontext())
-        with (model_transport, worker_lock(settings.data_dir),
-              WorkerScheduler(store, settings) as scheduler):
-            stop = Event()
-
-            def pump() -> None:
-                while not stop.wait(0.1):
-                    scheduler.tick()
-
-            worker = Thread(target=pump, daemon=True)
-            worker.start()
-            try:
+        with Store.from_settings(settings) as store:
+            store.migrate()
+            job = seed_task(store, settings.data_dir)
+            capabilities = os.environ.get("OCR_BROWSER_AGENT_CAPABILITIES") == "1"
+            if managed:
+                profile = store.add_model_profile("合成项目模型", "openai", "synthetic-agent",
+                    "https://models.example.invalid/v1",
+                    SecretBox(settings.master_key).encrypt("synthetic-model-key"))
+                assert store.activate_model_profile(profile)
+            else:
+                seed_comparison(store, settings.data_dir, config, job)
+            if frontend := os.environ.get("OCR_BROWSER_FRONTEND_DIST"):
+                app.router.routes[:] = [route for route in app.router.routes
+                                        if getattr(route, "name", None) != "frontend"]
+                app.router.routes.append(FrontendMount(frontend))
+            port = int(os.environ.get("OCR_BROWSER_AGENT_COMPARISON_PORT", "8791"))
+            if managed and not capabilities:
+                # 页面授权测试只观察入队前状态，不启动消费模型任务的进程。
                 uvicorn.run(app, host="127.0.0.1", port=port)
-            finally:
-                stop.set()
-                worker.join()
+                return
+
+            def model_response(request: httpx.Request) -> httpx.Response:
+                status, body = endpoint.reply(json.loads(request.content))
+                return httpx.Response(status, stream=httpx.ByteStream(json.dumps(body).encode()))
+
+            model_transport = (patch("ocr_manager.agent_review_worker.httpx.HTTPTransport",
+                                     side_effect=lambda **_: httpx.MockTransport(model_response))
+                               if capabilities else nullcontext())
+            with (model_transport, worker_lock(settings.data_dir),
+                  WorkerScheduler(store, settings) as scheduler):
+                stop = Event()
+
+                def pump() -> None:
+                    while not stop.wait(0.1):
+                        scheduler.tick()
+
+                worker = Thread(target=pump, daemon=True)
+                worker.start()
+                try:
+                    uvicorn.run(app, host="127.0.0.1", port=port)
+                finally:
+                    stop.set()
+                    worker.join()
     finally:
         endpoint.close()

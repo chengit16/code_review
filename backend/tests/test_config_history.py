@@ -27,7 +27,7 @@ def test_history_redacts_keys_and_restores_without_losing_tasks(
     assert "replacement-webhook-key" not in history.text
     assert "test-webhook-secret" not in history.text
     assert "gAAAA" not in history.text
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     store.add_event(repository["id"], 7, None, None, None)
     response = client.post(
         f"/api/config-history/repository/{repository['id']}/{original['id']}/restore",

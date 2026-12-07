@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from ocr_manager.artifact_lock import artifact_lock
+from ocr_manager.config import Settings
 from ocr_manager.monitoring import prune_orphan_artifacts
 from ocr_manager.storage import Store
 
@@ -26,19 +25,19 @@ def add_job(store: Store, project_id: int) -> tuple[int, int]:
     return repository_id, job["id"]
 
 
-def test_deleted_project_artifacts_and_ids(tmp_path: Path) -> None:
+def test_deleted_project_artifacts_and_ids(settings: Settings) -> None:
     """持锁任务晚清理，新项目也永远不会继承其目录编号。"""
 
-    store = Store(tmp_path / "app.db")
+    store = Store.from_settings(settings)
     store.migrate()
     repository_id, job_id = add_job(store, 41)
-    directory = tmp_path / "runs" / str(job_id)
+    directory = settings.data_dir / "runs" / str(job_id)
     directory.mkdir(parents=True)
     directory.joinpath("result.json").write_text("synthetic", encoding="utf-8")
-    with artifact_lock(tmp_path, job_id):
+    with artifact_lock(settings.data_dir, job_id):
         assert store.delete_repository(repository_id)
-        assert prune_orphan_artifacts(store, tmp_path)["count"] == 0
-    assert prune_orphan_artifacts(store, tmp_path)["count"] == 1
+        assert prune_orphan_artifacts(store, settings.data_dir)["count"] == 0
+    assert prune_orphan_artifacts(store, settings.data_dir)["count"] == 1
     assert not directory.exists()
     _new_repository, new_job_id = add_job(store, 42)
     assert new_job_id > job_id

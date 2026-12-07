@@ -1,14 +1,13 @@
-"""保护 SQLite 队列事务、顺序、重复事件及重跑通知状态。"""
+"""保护 PostgreSQL 队列事务、顺序、重复事件及重跑通知状态。"""
 
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 
 import pytest
-from ocr_manager import storage
-from ocr_manager.storage import SCHEMA, SCHEMA_VERSION, Store
+from ocr_manager.config import Settings
+from ocr_manager.storage import Store
 from ocr_manager.worker import worker_lock
 
 REVIEW_WITH_FINDING = {
@@ -16,10 +15,10 @@ REVIEW_WITH_FINDING = {
 }
 
 
-def make_store(tmp_path: Path) -> tuple[Store, int]:
+def make_store(settings: Settings) -> tuple[Store, int]:
     """建立最小仓库记录，测试数据库唯一约束和事务顺序。"""
 
-    store = Store(tmp_path / "app.db")
+    store = Store.from_settings(settings)
     store.migrate()
     repository_id = store.add_repository(
         {
@@ -42,10 +41,10 @@ def snapshots(commits: list[str], config_hash: str = "cfg") -> dict[str, tuple[s
     return {sha: (config_hash, "rule-blob") for sha in commits}
 
 
-def test_event_and_job_queue_are_idempotent_and_ordered(tmp_path: Path) -> None:
+def test_event_and_job_queue_are_idempotent_and_ordered(settings: Settings) -> None:
     """同一 MR 的提交按序领取，重复投递不会生成第二批任务。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     assert store.add_event(repository_id, 7, "delivery-1", "a" * 40, None)
     assert not store.add_event(repository_id, 7, "delivery-2", "a" * 40, None)
     event = store.next_event()
@@ -67,10 +66,10 @@ def test_event_and_job_queue_are_idempotent_and_ordered(tmp_path: Path) -> None:
     assert (second["config_hash"], second["rule_digest"]) == ("cfg-b", "rule-b")
 
 
-def test_retry_does_not_send_stale_result(tmp_path: Path) -> None:
+def test_retry_does_not_send_stale_result(settings: Settings) -> None:
     """重审后先移除旧投递，再按新结果建立待发通知。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, "delivery-1", "a" * 40, None)
     event = store.next_event()
     assert event is not None
@@ -88,10 +87,10 @@ def test_retry_does_not_send_stale_result(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("status", ["complete", "partial", "failed", "skipped"])
-def test_zero_findings_do_not_create_feishu_delivery(tmp_path: Path, status: str) -> None:
+def test_zero_findings_do_not_create_feishu_delivery(settings: Settings, status: str) -> None:
     """零发现结论保留在任务中，旧版待发送和手动重发也不会产生通知。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
@@ -116,22 +115,23 @@ def test_zero_findings_do_not_create_feishu_delivery(tmp_path: Path, status: str
     assert store.get_job(job["id"])["delivery"]["status"] == "skipped"
 
 
-def test_recovery_requeues_claimed_work(tmp_path: Path) -> None:
+def test_recovery_requeues_claimed_work(settings: Settings) -> None:
     """单 Worker 意外退出后，被领取但未确认的工作可重新处理。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, "delivery-1", None, None)
     assert store.next_event() is not None
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     assert store.next_event() is not None
 
 
 def test_event_retry_schedules_valid_timestamp_and_stops_after_three_attempts(
-    tmp_path: Path,
+    settings: Settings,
 ) -> None:
     """SQLite 退避修饰符必须是完整字符串，网络故障不能让 Worker 因 NULL 时间退出。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     assert store.add_event(repository_id, 7, None, None, None)
     for attempt in range(1, 4):
         event = store.next_event()
@@ -168,10 +168,10 @@ def test_worker_lock_rejects_a_second_instance(tmp_path: Path) -> None:
         pass
 
 
-def test_recovery_records_interrupted_job_and_retry_limit(tmp_path: Path) -> None:
+def test_recovery_records_interrupted_job_and_retry_limit(settings: Settings) -> None:
     """每次崩溃计入尝试历史，第三次中断后失败并进入通知队列。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
@@ -179,7 +179,8 @@ def test_recovery_records_interrupted_job_and_retry_limit(tmp_path: Path) -> Non
     for attempt in range(1, 4):
         job = store.next_job()
         assert job is not None
-        store.recover()
+        with store.worker_owner():
+            store.recover()
         detail = store.get_job(job["id"])
         assert detail is not None
         assert detail["status"] == ("failed" if attempt == 3 else "queued")
@@ -188,10 +189,10 @@ def test_recovery_records_interrupted_job_and_retry_limit(tmp_path: Path) -> Non
     assert store.next_job() is None
 
 
-def test_permanent_feishu_failure_stops_automatic_retry(tmp_path: Path) -> None:
+def test_permanent_feishu_failure_stops_automatic_retry(settings: Settings) -> None:
     """无效机器人配置不重复投递，管理员修正后仍可手动重发。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
@@ -210,10 +211,10 @@ def test_permanent_feishu_failure_stops_automatic_retry(tmp_path: Path) -> None:
     assert store.next_delivery() is not None
 
 
-def test_temporary_feishu_failure_schedules_valid_retry(tmp_path: Path) -> None:
+def test_temporary_feishu_failure_schedules_valid_retry(settings: Settings) -> None:
     """通知退避必须生成有效时间，避免瞬时失败后停留在不可领取状态。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
@@ -237,16 +238,17 @@ def test_temporary_feishu_failure_schedules_valid_retry(tmp_path: Path) -> None:
     assert row["delayed"] == 1
 
 
-def test_recovery_honors_event_and_delivery_limits(tmp_path: Path) -> None:
+def test_recovery_honors_event_and_delivery_limits(settings: Settings) -> None:
     """中断中的事件及通知达到上限后进入可见终态。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
     with store.connection() as db:
         db.execute("UPDATE merge_events SET attempts=3 WHERE id=?", (event["id"],))
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     assert store.list_events()[0]["status"] == "needs_attention"
     store.retry_event(event["id"])
     claimed = store.next_event()
@@ -259,16 +261,17 @@ def test_recovery_honors_event_and_delivery_limits(tmp_path: Path) -> None:
     assert delivery is not None
     with store.connection() as db:
         db.execute("UPDATE notification_deliveries SET attempts=5 WHERE id=?", (delivery["id"],))
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     detail = store.get_job(job["id"])
     assert detail is not None
     assert detail["delivery"]["status"] == "failed"
 
 
-def test_temporary_failure_is_bounded_and_records_attempts(tmp_path: Path) -> None:
+def test_temporary_failure_is_bounded_and_records_attempts(settings: Settings) -> None:
     """临时故障不会立即丢任务，第三次失败后保留历史及可信发现的通知。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, "delivery-1", "a" * 40, None)
     event = store.next_event()
     assert event is not None
@@ -296,10 +299,10 @@ def test_temporary_failure_is_bounded_and_records_attempts(tmp_path: Path) -> No
     assert detail["delivery"]["status"] == "pending"
 
 
-def test_repository_rotation_preserves_mr_order(tmp_path: Path) -> None:
+def test_repository_rotation_preserves_mr_order(settings: Settings) -> None:
     """一个仓库的后续提交等待前序结果，其他仓库可先获得评审机会。"""
 
-    store, first_repo = make_store(tmp_path)
+    store, first_repo = make_store(settings)
     second_repo = store.add_repository(
         {
             "name": "其他项目",
@@ -326,10 +329,10 @@ def test_repository_rotation_preserves_mr_order(tmp_path: Path) -> None:
     assert third is not None and third["commit_sha"] == "b" * 40
 
 
-def test_manual_retry_starts_new_retry_budget(tmp_path: Path) -> None:
+def test_manual_retry_starts_new_retry_budget(settings: Settings) -> None:
     """历史尝试次数保留，但人工重跑应获得完整的新一轮退避次数。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
@@ -347,52 +350,10 @@ def test_manual_retry_starts_new_retry_budget(tmp_path: Path) -> None:
     assert detail["attempts"] == 2
 
 
-def test_schema_migrates_existing_v1_database(tmp_path: Path) -> None:
-    """已部署的旧数据库升级后保留事件并加入新的重试字段。"""
-
-    store = Store(tmp_path / "app.db")
-    with store.connection() as db:
-        db.executescript(SCHEMA)
-        db.execute("PRAGMA user_version=1")
-    store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(review_jobs)")}
-        assert "retry_start_attempts" in columns
-        assert "base_sha" in columns
-        assert "commit_author" in columns
-
-
-def test_failed_migration_rolls_back_ddl_and_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """迁移中途失败时不能留下新表或提前提升 user_version。"""
-
-    store = Store(tmp_path / "app.db")
-    store.migrate()
-    with store.connection() as db:
-        db.execute("PRAGMA user_version=6")
-        db.execute("DROP TABLE connection_checks")
-        db.execute("ALTER TABLE review_jobs DROP COLUMN rule_digest")
-    monkeypatch.setattr(
-        storage,
-        "SCHEMA_V7",
-        "CREATE TABLE migration_probe (id INTEGER);\nCREATE TABLE migration_probe (id INTEGER);",
-    )
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 6
-        assert (
-            db.execute("SELECT name FROM sqlite_master WHERE name='migration_probe'").fetchone()
-            is None
-        )
-
-
-def test_changed_model_creates_new_job_snapshot(tmp_path: Path) -> None:
+def test_changed_model_creates_new_job_snapshot(settings: Settings) -> None:
     """旧结论可追溯，模型版本变化后的重评审使用新任务 ID。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
@@ -407,10 +368,10 @@ def test_changed_model_creates_new_job_snapshot(tmp_path: Path) -> None:
     assert store.get_job(new_id)["rule_digest"] == "rule-blob"
 
 
-def test_changed_model_preserves_push_range(tmp_path: Path) -> None:
+def test_changed_model_preserves_push_range(settings: Settings) -> None:
     """按当前配置重审 Push 时，新任务必须沿用原始范围起点。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     before, after = "a" * 40, "b" * 40
     store.add_push_event(repository_id, before, after, "push-delivery")
     event = store.next_event()
@@ -426,10 +387,10 @@ def test_changed_model_preserves_push_range(tmp_path: Path) -> None:
     assert store.get_job(new_id)["base_sha"] == before
 
 
-def test_job_detail_does_not_expose_raw_model_thinking(tmp_path: Path) -> None:
+def test_job_detail_does_not_expose_raw_model_thinking(settings: Settings) -> None:
     """原始 OCR 工件保留，浏览器详情只接收发现和覆盖投影。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None
@@ -462,10 +423,10 @@ def test_job_detail_does_not_expose_raw_model_thinking(tmp_path: Path) -> None:
         assert "private-reasoning" not in row.fetchone()[0]
 
 
-def test_delivery_keeps_repository_path_and_budget_flag(tmp_path: Path) -> None:
+def test_delivery_keeps_repository_path_and_budget_flag(settings: Settings) -> None:
     """通知从已保存事实生成卡片，保留必要字段且不携带模型推理。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     with store.connection() as db:
         db.execute(
             "UPDATE repositories SET path_with_namespace=? WHERE id=?",
@@ -504,10 +465,10 @@ def test_delivery_keeps_repository_path_and_budget_flag(tmp_path: Path) -> None:
     assert "private-reasoning" not in json.dumps(result)
 
 
-def test_paused_repository_holds_jobs_and_notifications(tmp_path: Path) -> None:
+def test_paused_repository_holds_jobs_and_notifications(settings: Settings) -> None:
     """暂停仓库时保留已入库工作，恢复后从同一状态继续处理。"""
 
-    store, repository_id = make_store(tmp_path)
+    store, repository_id = make_store(settings)
     store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None

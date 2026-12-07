@@ -60,7 +60,7 @@ def test_git_check_is_queued_then_run_by_worker(
     assert response.status_code == 202
     assert calls == []
     assert client.post("/api/connection-checks", headers=ADMIN, json=payload).status_code == 409
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert worker.run_once(store, settings)[0]
     assert calls == ["git"]
     rows = client.get("/api/connection-checks", headers=ADMIN).json()
@@ -103,7 +103,7 @@ def test_model_check_uses_saved_secret_without_returning_it(
     )
     response = client.post("/api/connection-checks", headers=ADMIN, json={"kind": "model"})
     assert response.status_code == 202
-    assert worker.run_once(Store(settings.data_dir / "app.db"), settings)[0]
+    assert worker.run_once(Store.from_settings(settings), settings)[0]
     assert captured[0][0:2] == ("qwen-test", "private-model-key")
     assert captured[0][2].parent == settings.data_dir / "checks"
     assert "private-model-key" not in client.get("/api/connection-checks", headers=ADMIN).text
@@ -122,7 +122,7 @@ def test_feishu_error_is_redacted_and_interrupted_check_is_not_replayed(
     monkeypatch.setattr(checks, "send_connection_test", fail_send)
     payload = {"kind": "feishu", "repository_id": repository_id}
     assert client.post("/api/connection-checks", headers=ADMIN, json=payload).status_code == 202
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert worker.run_once(store, settings)[0]
     rows = client.get("/api/connection-checks", headers=ADMIN).json()
     assert rows[0]["status"] == "failed"
@@ -132,7 +132,8 @@ def test_feishu_error_is_redacted_and_interrupted_check_is_not_replayed(
     assert client.post("/api/connection-checks", headers=ADMIN, json=payload).status_code == 202
     running = store.next_connection_check()
     assert running is not None
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     assert store.list_connection_checks()[0]["status"] == "failed"
     assert store.next_connection_check() is None
 

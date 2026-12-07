@@ -34,7 +34,7 @@ def test_readiness_invalidates_after_config_change(client: TestClient, settings:
         "name": "试点", "gitlab_url": "https://gitlab.example.test", "project_id": 42,
         "remote_url": "git@gitlab.example.test:a/b.git", "target_branch": "main",
     }).json()
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     for kind in ("git", "gitlab"):
         check_id = store.enqueue_connection_check(kind, repository["id"])
         assert check_id

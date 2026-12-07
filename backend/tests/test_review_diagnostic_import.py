@@ -14,6 +14,7 @@ from ocr_manager.config import Settings
 from ocr_manager.review_diagnostic_import import import_diagnostics
 from ocr_manager.review_recovery_store import claim, enqueue, finish
 from ocr_manager.storage import Store
+from pg_test_support import pg_fault_trigger
 from test_review_recovery import ADMIN, child_result, command, make_source
 
 
@@ -56,11 +57,15 @@ def test_preview_import_idempotency_and_all_read_surfaces(
 
     store, path, _ = historic(client, settings)
     before, artifact = facts(store), path.read_bytes()
-    assert import_diagnostics(settings.data_dir)["counts"] == {"ready": 1}
+    assert import_diagnostics(settings.data_dir, store=store)["counts"] == {"ready": 1}
     with store.connection() as db:
         assert db.execute("SELECT count(*) FROM review_historical_diagnostics").fetchone()[0] == 0
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {"imported": 1}
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {"already_imported": 1}
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
+        "imported": 1
+    }
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
+        "already_imported": 1
+    }
     assert facts(store) == before and path.read_bytes() == artifact
     with store.connection() as db:
         assert db.execute("SELECT count(*) FROM audit_log WHERE "
@@ -121,7 +126,7 @@ def test_import_rejects_untrusted_artifacts(
             raw["manifest"]["coverage"]["failed"][0]["classification"] = "budget"
         path.write_text(json.dumps(raw))
     before = facts(store)
-    report = import_diagnostics(settings.data_dir, apply=True)
+    report = import_diagnostics(settings.data_dir, apply=True, store=store)
     assert report["counts"] == {reason: 1}
     assert "synthetic-private" not in json.dumps(report)
     assert facts(store) == before
@@ -135,11 +140,13 @@ def test_native_evidence_and_artifact_lock_are_respected(
     """新任务已有诊断不覆盖；清理/执行占锁期间不读取工件。"""
 
     store, _, _ = make_source(client, settings)
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
         "native_diagnostic_present": 1}
     with artifact_lock(settings.data_dir, 1) as acquired:
         assert acquired
-        assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {"artifacts_busy": 1}
+        assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
+            "artifacts_busy": 1
+        }
 
 
 def test_current_job_without_attempt_row_can_be_imported(
@@ -150,7 +157,9 @@ def test_current_job_without_attempt_row_can_be_imported(
     store, _, _ = historic(client, settings)
     with store.connection() as db:
         db.execute("DELETE FROM review_attempts WHERE job_id=1")
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {"imported": 1}
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
+        "imported": 1
+    }
     detail = client.get("/api/jobs/1", headers=ADMIN).json()
     assert detail["failure_analysis_imported_at"] and not detail["attempt_history"]
     assert "504" in detail["failure_summary"]
@@ -166,7 +175,7 @@ def test_old_attempt_diagnostic_does_not_leak_into_new_attempt(
     assert store.next_job()
     raw.pop("retry_report")
     store.finish_job(1, "partial", None, raw, None)
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
         "imported": 1, "native_diagnostic_present": 1}
     detail = client.get("/api/jobs/1", headers=ADMIN).json()
     assert detail["failure_analysis_imported_at"] is None
@@ -185,7 +194,9 @@ def test_import_leaves_recovery_source_chain_and_effective_pointer_intact(
     task = claim(store)
     assert task and finish(store, task, child_result(raw))
     before = facts(store)
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {"imported": 1}
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
+        "imported": 1
+    }
     assert facts(store) == before
     detail = client.get("/api/jobs/1", headers=ADMIN).json()
     assert detail["effective_status"] == "complete"
@@ -198,16 +209,18 @@ def test_source_change_hides_import_and_commit_failure_rolls_back(
     """审计失败与诊断一起回滚；随后原证据改变，读取不再沿用独立导入记录。"""
 
     store, _, _ = historic(client, settings)
-    with store.connection() as db:
-        db.execute("""CREATE TRIGGER reject_import BEFORE INSERT ON audit_log
-            WHEN NEW.action='historical_diagnostic_import'
-            BEGIN SELECT RAISE(ABORT,'synthetic rejection'); END""")
-    with pytest.raises(sqlite3.IntegrityError):
-        import_diagnostics(settings.data_dir, apply=True)
+    with pg_fault_trigger(
+        store,
+        "reject_import",
+        "audit_log",
+        when="NEW.action='historical_diagnostic_import'",
+        message="synthetic rejection",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            import_diagnostics(settings.data_dir, apply=True, store=store)
     with store.connection() as db:
         assert db.execute("SELECT count(*) FROM review_historical_diagnostics").fetchone()[0] == 0
-        db.execute("DROP TRIGGER reject_import")
-    import_diagnostics(settings.data_dir, apply=True)
+    import_diagnostics(settings.data_dir, apply=True, store=store)
     with store.connection() as db:
         db.execute("UPDATE review_attempts SET result_json='{}' WHERE job_id=1")
     detail = client.get("/api/jobs/1", headers=ADMIN).json()
@@ -231,7 +244,9 @@ def test_source_change_between_preview_and_commit_is_rejected(
         return result
 
     monkeypatch.setattr(importer, "_analysis", changed)
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {"source_changed": 1}
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
+        "source_changed": 1
+    }
 
 
 def test_batch_import_covers_multiple_jobs_and_keeps_missing_evidence_unknown(
@@ -266,37 +281,8 @@ def test_batch_import_covers_multiple_jobs_and_keeps_missing_evidence_unknown(
                        (encoded, job["id"]))
         if number == 3:
             path.unlink()
-    assert import_diagnostics(settings.data_dir, apply=True)["counts"] == {
+    assert import_diagnostics(settings.data_dir, apply=True, store=store)["counts"] == {
         "imported": 2, "artifact_missing": 1}
     for number in (1, 2):
         assert client.get(f"/api/jobs/{number}", headers=ADMIN).json()["failure_analysis"]
     assert client.get("/api/jobs/3", headers=ADMIN).json()["failure_analysis"] is None
-
-
-def test_46_migration_is_atomic_idempotent_and_does_not_import(
-    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """只新增结构；故障回滚到 45，重复迁移无副作用，不在启动迁移里扫描历史工件。"""
-
-    import ocr_manager.storage as storage
-
-    store, _, _ = historic(client, settings)
-    before = facts(store)
-    with store.connection() as db:
-        from schema_fixtures import remove_chat_capture_schema
-        remove_chat_capture_schema(db)
-        db.execute("DROP TABLE review_historical_diagnostics")
-        db.execute("PRAGMA user_version=45")
-    migration = storage.DIAGNOSTIC_IMPORT_MIGRATION
-    monkeypatch.setattr(storage, "DIAGNOSTIC_IMPORT_MIGRATION", migration + "invalid SQL;")
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 45
-    monkeypatch.setattr(storage, "DIAGNOSTIC_IMPORT_MIGRATION", migration)
-    store.migrate()
-    store.migrate()
-    assert facts(store) == before
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
-        assert db.execute("SELECT count(*) FROM review_historical_diagnostics").fetchone()[0] == 0

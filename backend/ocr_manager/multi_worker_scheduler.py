@@ -268,8 +268,11 @@ class MultiWorkerScheduler:
         self.closed = False
         self.last_event_repository_id = 0
         self.last_model_repository_id = 0
+        self.last_shadow_repository_id = 0
         self._last_heartbeat = 0.0
         self._last_reclaim = 0.0
+        self._last_evolution_check = time.monotonic()
+        self._evolution_thread: threading.Thread | None = None
         self._slots: list[_ActiveSlot] = [
             _ActiveSlot(
                 "ingress",
@@ -286,9 +289,15 @@ class MultiWorkerScheduler:
                 "model",
                 ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr-mw-model-1"),
             ),
+            _ActiveSlot(
+                "agent_shadow:1",
+                "agent_shadow",
+                ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr-mw-shadow-1"),
+            ),
         ]
         self.leases.register_worker()
         self._sync_local_model_slots()
+        self._sync_local_shadow_slots()
 
     @property
     def worker_id(self) -> str:
@@ -305,6 +314,21 @@ class MultiWorkerScheduler:
                     f"model:{index}",
                     "model",
                     ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"ocr-mw-model-{index}"),
+                )
+            )
+        return capacity
+
+    def _sync_local_shadow_slots(self) -> int:
+        from ocr_manager.agent_shadow_settings import read_shadow_settings
+
+        capacity = read_shadow_settings(self.store).shadow_concurrency
+        existing = sum(slot.lane == "agent_shadow" for slot in self._slots)
+        for index in range(existing + 1, capacity + 1):
+            self._slots.append(
+                _ActiveSlot(
+                    f"agent_shadow:{index}",
+                    "agent_shadow",
+                    ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"ocr-mw-shadow-{index}"),
                 )
             )
         return capacity
@@ -405,11 +429,18 @@ class MultiWorkerScheduler:
                     slot.claimed = None
                     slot.cancel_event = None
 
-        # 4. 按数据库全局配额同步本机槽位上限并尝试领取新任务。
+        # 4. 按数据库全局配额同步正式模型槽与影子 Agent 槽，两池物理并发、互不抢占。
+        if time.monotonic() - self._last_evolution_check >= 60:
+            self._last_evolution_check = time.monotonic()
+            self._maybe_start_evolution_thread()
         capacity = self._sync_local_model_slots()
+        shadow_capacity = self._sync_local_shadow_slots()
         handled = reclaimed_any
         local_model_running = sum(
             slot.lane == "model" and slot.future is not None for slot in self._slots
+        )
+        local_shadow_running = sum(
+            slot.lane == "agent_shadow" and slot.future is not None for slot in self._slots
         )
         for slot in self._slots:
             if slot.future is not None:
@@ -424,11 +455,16 @@ class MultiWorkerScheduler:
             elif slot.lane == "model" and local_model_running < capacity:
                 claimed = self.leases.claim_model_task(
                     self.last_model_repository_id,
-                    allowed_kinds=("review", "review_recovery", "agent_review"),
+                    allowed_kinds=("review", "review_recovery"),
                 )
                 if claimed and claimed.repository_id is not None:
                     self.last_model_repository_id = claimed.repository_id
                     local_model_running += 1
+            elif slot.lane == "agent_shadow" and local_shadow_running < shadow_capacity:
+                claimed = self.leases.claim_shadow_task(self.last_shadow_repository_id)
+                if claimed and claimed.repository_id is not None:
+                    self.last_shadow_repository_id = claimed.repository_id
+                    local_shadow_running += 1
             if claimed is not None:
                 cancel_event = threading.Event()
                 slot.claimed = claimed
@@ -436,7 +472,9 @@ class MultiWorkerScheduler:
                 slot.future = slot.executor.submit(self._run_task, claimed, cancel_event)
                 handled = True
                 continue
-            if slot.lane != "model" or local_model_running < capacity:
+            if slot.lane not in {"model", "agent_shadow"} or (
+                slot.lane == "model" and local_model_running < capacity
+            ):
                 auxiliary = self._claim_auxiliary(slot.lane)
                 if auxiliary is not None:
                     slot.claimed = None
@@ -446,6 +484,22 @@ class MultiWorkerScheduler:
                         local_model_running += 1
                     handled = True
         return handled
+
+    def _maybe_start_evolution_thread(self) -> None:
+        if self._evolution_thread is not None and self._evolution_thread.is_alive():
+            return
+        from ocr_manager.agent_evolution_worker import maybe_run_scheduled_evolution
+
+        def _run() -> None:
+            try:
+                maybe_run_scheduled_evolution(self.store, self.settings)
+            except Exception:
+                LOGGER.exception("周期自动进化与线上回滚守护执行异常")
+
+        self._evolution_thread = threading.Thread(
+            target=_run, name="ocr-mw-evolution-guard", daemon=True
+        )
+        self._evolution_thread.start()
 
     def close(self) -> None:
         """停止领取、等待在途线程与子进程组退出，再标记本节点停止。"""

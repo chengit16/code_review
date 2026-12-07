@@ -33,7 +33,7 @@ def manager(settings: Settings, request: pytest.FixtureRequest
     """用真实 SQLite 和 Git，假模型仅替代服务响应。"""
 
     app = create_app(settings)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     seed_task(store, settings.data_dir, create_input=getattr(request, "param", None))
     box = SecretBox(settings.master_key)
     baseline = store.add_model_profile(

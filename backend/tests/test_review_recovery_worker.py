@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from ocr_manager import review_recovery_worker as worker
-from ocr_manager import storage
 from ocr_manager.config import Settings
 from ocr_manager.review_recovery_store import cancel, claim, enqueue, finish
+from pg_test_support import pg_fault_trigger
 from test_review_recovery import PATHS, child_result, command, make_source
 
 
@@ -191,42 +191,6 @@ def test_cancel_during_model_preserves_valid_usage_without_aggregate(
         assert db.execute("SELECT COUNT(*) FROM review_recovery_aggregates").fetchone()[0] == 0
 
 
-def test_migration_from_42_and_failed_migration_roll_back(
-    client: TestClient,
-    settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """仅在临时库回放新迁移；失败保留版本 42 与原任务，不留下半张新表。"""
-
-    store, _, _ = make_source(client, settings)
-    with store.connection() as db:
-        before = [tuple(row) for row in db.execute("SELECT * FROM review_jobs")]
-        from schema_fixtures import remove_finding_schema
-
-        remove_finding_schema(db)
-        db.execute("DROP TABLE review_recovery_aggregates")
-        db.execute("DROP TABLE review_recoveries")
-        db.execute("PRAGMA user_version=42")
-    with monkeypatch.context() as broken:
-        broken.setattr(
-            storage,
-            "RECOVERY_MIGRATION",
-            storage.RECOVERY_MIGRATION + "\nINSERT INTO missing_table VALUES(1);",
-        )
-        with pytest.raises(sqlite3.OperationalError):
-            store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 42
-        assert not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='review_recoveries'"
-        ).fetchone()
-    store.migrate()
-    store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == storage.SCHEMA_VERSION
-        assert [tuple(row) for row in db.execute("SELECT * FROM review_jobs")] == before
-
-
 def test_aggregate_write_failure_rolls_back_and_old_token_cannot_finalize(
     client: TestClient,
     settings: Settings,
@@ -238,11 +202,9 @@ def test_aggregate_write_failure_rolls_back_and_old_token_cannot_finalize(
     task = claim(store)
     assert task
     assert not finish(store, task | {"execution_token": "wrong"}, child_result(raw))
-    with store.connection() as db:
-        db.execute("""CREATE TRIGGER reject_candidate BEFORE INSERT ON review_recovery_aggregates
-            BEGIN SELECT RAISE(ABORT,'synthetic'); END""")
-    with pytest.raises(sqlite3.IntegrityError):
-        finish(store, task, child_result(raw))
+    with pg_fault_trigger(store, "reject_candidate", "review_recovery_aggregates"):
+        with pytest.raises(sqlite3.IntegrityError):
+            finish(store, task, child_result(raw))
     with store.connection() as db:
         assert db.execute("SELECT status FROM review_recoveries").fetchone()[0] == "running"
         assert db.execute("SELECT COUNT(*) FROM review_recovery_aggregates").fetchone()[0] == 0

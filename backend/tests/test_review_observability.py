@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
-import pytest
 from fastapi.testclient import TestClient
-from ocr_manager import storage
 from ocr_manager.attempt_history import attempt_job
 from ocr_manager.config import Settings
 from ocr_manager.review_metrics import performance_metrics
 from ocr_manager.review_observability import execution_summary, reason_code, usage_summary
 from ocr_manager.tasks import set_job_stage
-from schema_fixtures import remove_observability_schema
 from test_task_operations import populate
 
 
@@ -164,36 +160,13 @@ def test_retry_schedule_is_persisted_and_cancellation_recovery_keeps_attempt(
     assert store.next_job()
     with store.connection() as db:
         db.execute("UPDATE review_jobs SET cancel_requested=1 WHERE id=?", (job["id"],))
-    store.recover()
-    store.recover()
+    with store.worker_owner():
+        store.recover()
+        store.recover()
     detail = store.get_job(job["id"])
     assert detail and len(detail["attempt_history"]) == 2
     assert detail["attempt_history"][0]["status"] == "cancelled"
     assert not detail["timing"]["execution_complete"]
-
-
-def test_35_to_36_preserves_unknowns_and_rolls_back_on_failure(
-    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """旧记录不伪造调度证据；迁移失败连同 DDL 一起回滚。"""
-
-    store, _ = populate(client, settings, 1)
-    with store.connection() as db:
-        remove_observability_schema(db)
-        db.execute("PRAGMA user_version=35")
-    with monkeypatch.context() as patch:
-        patch.setattr(storage, "OBSERVABILITY_MIGRATION", storage.OBSERVABILITY_MIGRATION +
-                      "CREATE TABLE broken (id); CREATE TABLE broken (id);")
-        with pytest.raises(sqlite3.OperationalError):
-            store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 35
-        columns = {row["name"] for row in db.execute("PRAGMA table_info(review_jobs)")}
-        assert "scope_json" not in columns
-    store.migrate()
-    with store.connection() as db:
-        row = db.execute("SELECT * FROM review_jobs").fetchone()
-        assert row["scope_json"] is None and row["attempt_ready_at"] is None
 
 
 def test_metrics_exclude_skipped_from_success_execution(

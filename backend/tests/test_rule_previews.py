@@ -80,7 +80,7 @@ def test_rule_preview_is_queued_and_path_is_confined(
     response = client.post(endpoint, headers=ADMIN, json={"file_path": "src/main.py"})
     assert response.status_code == 202
     assert calls == []
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert worker.run_once(store, settings)[0]
     assert calls == ["fetch", "checkout", "src/main.py", "remove"]
     result = client.get(endpoint, headers=ADMIN).json()[0]
@@ -125,9 +125,10 @@ def test_interrupted_rule_preview_is_visible_and_repository_delete_cleans_histor
     endpoint = f"/api/repositories/{repository_id}/rule-previews"
     created = client.post(endpoint, headers=ADMIN, json={"file_path": "src/main.py"})
     assert created.status_code == 202
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.next_rule_preview() is not None
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     result = client.get(endpoint, headers=ADMIN).json()[0]
     assert result["status"] == "failed"
     assert result["error"] == "Worker 中断，预览结果未确认"

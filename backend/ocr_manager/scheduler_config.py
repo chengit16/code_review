@@ -51,7 +51,7 @@ CREATE TABLE worker_scheduler_changes (
 );
 """
 
-# 业务 running 与执行槽共同保护仓库；取消或删除业务行不能提前释放仍在退出的执行单元。
+# 业务 running 与正式模型执行槽共同保护正式 OCR/补审；影子 Agent 走独立通道，不阻塞正式评审。
 BUSY_MODEL_REPOSITORIES = """
  SELECT repository_id FROM worker_execution_slots
  WHERE lane='model' AND state='running' AND repository_id IS NOT NULL
@@ -61,6 +61,12 @@ BUSY_MODEL_REPOSITORIES = """
  JOIN review_jobs j ON j.id=b.job_id WHERE b.status='running'
  UNION SELECT repository_id FROM connection_checks
  WHERE kind='model' AND status='running' AND repository_id IS NOT NULL
+"""
+
+# 影子 Agent 通道内部按仓库互斥（同仓库最多同时运行 1 个影子任务），绝不与正式 OCR 互斥。
+BUSY_SHADOW_REPOSITORIES = """
+ SELECT repository_id FROM worker_execution_slots
+ WHERE lane='agent_shadow' AND state='running' AND repository_id IS NOT NULL
  UNION SELECT j.repository_id FROM agent_reviews a
  JOIN review_jobs j ON j.id=a.job_id WHERE a.status='running'
 """

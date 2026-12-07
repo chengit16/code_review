@@ -33,6 +33,15 @@ from ocr_manager.secrets import SecretBox
 from ocr_manager.storage import Store
 
 MAX_EXCERPT = 1800
+MAX_SKILLS_BYTES = 12_000
+
+
+def _pattern_specificity(pattern: str) -> tuple[int, int]:
+    """精确路径或专有后缀优先于通用通配符，同级保持方案声明顺序。"""
+
+    is_generic = int(pattern.strip() in {"*", "**", "**/*"})
+    segments = pattern.count("/")
+    return (is_generic, -segments)
 
 
 def _read_file(root: Path, head: str, lookup: FileLookup, deadline: float) -> dict[str, Any]:
@@ -229,15 +238,26 @@ class CapabilityRuntime:
         for step in self.document.steps:
             check_cancellation()
             if step == "skills":
-                matched = []
-                for skill in self.skills:
+                matched: list[dict[str, object]] = []
+                used_bytes = 0
+                ordered_skills = sorted(
+                    enumerate(self.skills),
+                    key=lambda pair: (_pattern_specificity(pair[1].pattern), pair[0]),
+                )
+                for _order, skill in ordered_skills:
                     match = fnmatchcase(page.path, skill.pattern)
                     version = f"{skill.name} #{skill.id}"
-                    ident = self._event("skill", page.path, version,
-                                        "matched" if match else "skipped")
-                    if match:
-                        matched.append({"ref": ident, "name": version, "instructions": skill.body})
-                        self.refs.add(ident)
+                    if not match:
+                        self._event("skill", page.path, version, "skipped")
+                        continue
+                    size = len(skill.body.encode("utf-8")) + len(version.encode("utf-8"))
+                    if matched and used_bytes + size > MAX_SKILLS_BYTES:
+                        self._event("skill", page.path, version, "budget_skipped")
+                        continue
+                    ident = self._event("skill", page.path, version, "matched")
+                    matched.append({"ref": ident, "name": version, "instructions": skill.body})
+                    self.refs.add(ident)
+                    used_bytes += size
                 self.prepared["skills"] = matched
             elif step == "read_file":
                 sources = self._files(page.path)

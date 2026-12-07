@@ -10,26 +10,33 @@ from dataclasses import asdict
 from typing import Literal, cast
 from uuid import uuid4
 
-from ocr_manager.agent_capabilities import freeze_capabilities, get_scheme
+from ocr_manager.agent_capabilities import effective_scheme, freeze_capabilities, get_scheme
 from ocr_manager.agent_capability_contracts import CapabilityRun
 from ocr_manager.agent_pilot import managed_pilot_enabled
 from ocr_manager.agent_review_config import AgentReviewConfig, source_rule_fingerprint
+from ocr_manager.agent_shadow_settings import (
+    resolve_shadow_agent_config,
+    shadow_budget_exceeded,
+)
+from ocr_manager.config import Settings
 from ocr_manager.review_prototype.graph import AgentProgress
 from ocr_manager.review_prototype.input import ReviewInput
 from ocr_manager.review_prototype.result import ReviewResult
-from ocr_manager.scheduler_config import BUSY_MODEL_REPOSITORIES
+from ocr_manager.scheduler_config import BUSY_SHADOW_REPOSITORIES
 from ocr_manager.storage import Store
 
 TERMINAL_OCR = {"complete", "partial", "failed", "skipped"}
 RUN_SQL = """SELECT a.*,j.repository_id,j.source,j.mr_iid,j.target_branch,j.context_hint,
     j.commit_sha,j.superseded,j.attempts,j.status AS job_status,j.config_hash,j.context_json,
     MAX(0,(julianday('now')-julianday(a.started_at))*86400) AS elapsed_seconds,
-    r.enabled,r.project_id,r.gitlab_url,r.gitlab_token_ciphertext,
-    o.attempt_number AS ocr_attempt,o.status AS ocr_status,o.config_snapshot AS ocr_snapshot,
+    r.enabled,r.project_id,r.gitlab_url,r.gitlab_token_ciphertext,r.remote_url,
+    COALESCE(o.attempt_number,a.source_attempt_number,j.attempts) AS ocr_attempt,
+    COALESCE(o.status,j.status) AS ocr_status,
+    COALESCE(o.config_snapshot,a.ocr_snapshot_json) AS ocr_snapshot,
     c.snapshot AS capability_snapshot
     FROM agent_reviews a JOIN review_jobs j ON j.id=a.job_id
     JOIN repositories r ON r.id=j.repository_id
-    JOIN review_attempts o ON o.id=a.source_attempt_id
+    LEFT JOIN review_attempts o ON o.id=a.source_attempt_id
     LEFT JOIN agent_run_capabilities c ON c.run_id=a.id WHERE a.id=?"""
 
 
@@ -103,14 +110,143 @@ def enqueue(
         # 3. 新尝试只关联原 OCR 尝试，不调用初审、投递或发布用例。
         cursor = db.execute("""INSERT INTO agent_reviews
             (job_id,source_attempt_id,previous_id,request_key,base_sha,head_sha,
-             ocr_config_hash,context_digest,model_snapshot) VALUES(?,?,?,?,?,?,?,?,?)""",
+             ocr_config_hash,context_digest,model_snapshot,trigger_mode,
+             source_attempt_number,ocr_snapshot_json)
+            VALUES(?,?,?,?,?,?,?,?,?,'manual',?,?)""",
             (job_id, source["attempt_id"], previous_id, request_key, base, head,
-             source["config_hash"], _context_digest(source), snapshot))
+             source["config_hash"], _context_digest(source), snapshot,
+             source["attempts"], source["ocr_snapshot"]))
         assert cursor.lastrowid is not None
         if capabilities:
             db.execute("INSERT INTO agent_run_capabilities VALUES (?,?)",
                        (cursor.lastrowid, capabilities.model_dump_json()))
         return cursor.lastrowid
+
+
+def enqueue_auto_shadow(
+    store: Store,
+    settings: Settings,
+    job_id: int,
+    attempt_number: int,
+    ocr_snapshot: str | None = None,
+) -> int | None:
+    """在提交范围预检冻结后立即入队影子 Agent，实现与阿里 OCR 物理并发。"""
+
+    request_key = f"auto-shadow:j{job_id}:a{attempt_number}"
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            "SELECT id FROM agent_reviews WHERE job_id=? AND request_key=?",
+            (job_id, request_key),
+        ).fetchone()
+        if existing is not None:
+            return int(existing["id"])
+        job = db.execute(
+            """SELECT j.*, r.enabled FROM review_jobs j
+               JOIN repositories r ON r.id=j.repository_id WHERE j.id=?""",
+            (job_id,),
+        ).fetchone()
+        if (
+            job is None
+            or not job["enabled"]
+            or job["superseded"]
+            or job["cancel_requested"]
+            or job["status"] not in (TERMINAL_OCR | {"running"})
+            or int(job["attempts"]) != attempt_number
+        ):
+            return None
+        resolved = resolve_shadow_agent_config(
+            db, store, settings, int(job["repository_id"]), require_auto_enabled=True
+        )
+        if resolved is None:
+            return None
+        config, _profile_id = resolved
+        try:
+            base, head = source_range(job)
+        except ValueError:
+            return None
+        scheme = effective_scheme(db, int(job["repository_id"]))
+        try:
+            frozen = freeze_capabilities(
+                db, scheme, int(job["repository_id"]), config, trial=False
+            )
+        except (LookupError, ValueError):
+            return None
+        frozen_ocr = ocr_snapshot if ocr_snapshot is not None else job["config_snapshot"]
+        snapshot = config.snapshot(source_rule_fingerprint(frozen_ocr))
+        if shadow_budget_exceeded(db):
+            cursor = db.execute(
+                """INSERT INTO agent_reviews
+                   (job_id,source_attempt_id,previous_id,request_key,base_sha,head_sha,
+                    ocr_config_hash,context_digest,model_snapshot,status,reason,
+                    trigger_mode,source_attempt_number,ocr_snapshot_json,finished_at)
+                   VALUES(?,NULL,NULL,?,?,?,?,?,?,'skipped','daily_budget_exceeded',
+                          'auto_shadow',?,?,CURRENT_TIMESTAMP)""",
+                (
+                    job_id,
+                    request_key,
+                    base,
+                    head,
+                    job["config_hash"],
+                    _context_digest(job),
+                    snapshot,
+                    attempt_number,
+                    frozen_ocr,
+                ),
+            )
+            assert cursor.lastrowid is not None
+            db.execute(
+                "INSERT INTO agent_run_capabilities VALUES (?,?)",
+                (cursor.lastrowid, frozen.model_dump_json()),
+            )
+            return int(cursor.lastrowid)
+        if db.execute(
+            "SELECT 1 FROM agent_reviews WHERE job_id=? AND status IN ('queued','running')",
+            (job_id,),
+        ).fetchone():
+            return None
+        cursor = db.execute(
+            """INSERT INTO agent_reviews
+               (job_id,source_attempt_id,previous_id,request_key,base_sha,head_sha,
+                ocr_config_hash,context_digest,model_snapshot,trigger_mode,
+                source_attempt_number,ocr_snapshot_json)
+               VALUES(?,NULL,NULL,?,?,?,?,?,?,'auto_shadow',?,?)""",
+            (
+                job_id,
+                request_key,
+                base,
+                head,
+                job["config_hash"],
+                _context_digest(job),
+                snapshot,
+                attempt_number,
+                frozen_ocr,
+            ),
+        )
+        assert cursor.lastrowid is not None
+        db.execute(
+            "INSERT INTO agent_run_capabilities VALUES (?,?)",
+            (cursor.lastrowid, frozen.model_dump_json()),
+        )
+        return int(cursor.lastrowid)
+
+
+def bind_shadow_attempt(
+    db: sqlite3.Connection, job_id: int, attempt_number: int
+) -> None:
+    """阿里 OCR 写入 review_attempts 后，同事务将其 ID 回填到并发启动的影子记录。"""
+
+    attempt = db.execute(
+        "SELECT id FROM review_attempts WHERE job_id=? AND attempt_number=?",
+        (job_id, attempt_number),
+    ).fetchone()
+    if attempt is None:
+        return
+    db.execute(
+        """UPDATE agent_reviews SET source_attempt_id=?
+           WHERE job_id=? AND source_attempt_number=? AND source_attempt_id IS NULL""",
+        (int(attempt["id"]), job_id, attempt_number),
+    )
 
 
 def current_source(db: sqlite3.Connection, job_id: int) -> sqlite3.Row | None:
@@ -148,13 +284,15 @@ def _context_digest(source: sqlite3.Row) -> str:
 
 
 def claim(store: Store) -> dict[str, int] | None:
-    """正式模型任务领取之后尝试；原子领取并参与同仓库互斥。"""
+    """在独立影子通道原子领取 Agent 任务，仅与同仓库影子任务互斥，不阻塞正式 OCR。"""
 
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(f"""SELECT a.id,j.repository_id FROM agent_reviews a
             JOIN review_jobs j ON j.id=a.job_id
-            WHERE a.status='queued' AND j.repository_id NOT IN ({BUSY_MODEL_REPOSITORIES})
+            JOIN repositories r ON r.id=j.repository_id
+            WHERE a.status='queued' AND r.enabled=1
+              AND j.repository_id NOT IN ({BUSY_SHADOW_REPOSITORIES})
             ORDER BY a.id LIMIT 1""").fetchone()
         if row is None:
             return None
@@ -174,9 +312,11 @@ def load_run(store: Store, run_id: int) -> sqlite3.Row | None:
 def source_is_current(row: sqlite3.Row) -> bool:
     """OCR 重评、MR 被替代或仓库关闭后，历史仍可查，旧影子任务不得继续付费。"""
 
+    trigger_mode = row["trigger_mode"] if "trigger_mode" in row.keys() else "manual"
+    allowed = TERMINAL_OCR | ({"running"} if trigger_mode == "auto_shadow" else set())
     return (
         bool(row["enabled"]) and not row["superseded"]
-        and row["job_status"] in TERMINAL_OCR and row["job_status"] == row["ocr_status"]
+        and row["job_status"] in allowed and row["job_status"] == row["ocr_status"]
         and row["attempts"] == row["ocr_attempt"] and row["commit_sha"] == row["head_sha"]
         and row["config_hash"] == row["ocr_config_hash"]
         and _context_digest(row) == row["context_digest"]
@@ -204,7 +344,13 @@ def pin_input(
               AND (input_manifest_json IS NULL OR input_manifest_json=?)
               AND NOT EXISTS (
               SELECT 1 FROM agent_reviews p
-              WHERE p.source_attempt_id=agent_reviews.source_attempt_id
+              WHERE (
+                (agent_reviews.source_attempt_id IS NOT NULL
+                 AND p.source_attempt_id=agent_reviews.source_attempt_id)
+                OR (agent_reviews.source_attempt_id IS NULL
+                    AND p.job_id=agent_reviews.job_id
+                    AND p.source_attempt_number=agent_reviews.source_attempt_number)
+              )
                 AND p.input_key IS NOT NULL AND p.input_key!=?)""",
                             (key, manifest, run_id, manifest, key))
         return cursor.rowcount == 1
@@ -258,17 +404,33 @@ def reserve_call(
             return None
         if not source_is_current(source):
             return None
+        trigger_mode = source["trigger_mode"] if "trigger_mode" in source.keys() else "manual"
+        if trigger_mode == "auto_shadow" and shadow_budget_exceeded(db):
+            return None
         # 启用 Token 门槛时，同一 OCR 版本的未知请求按原预留占用后续额度。
-        usage = db.execute("""WITH charges AS (
-              SELECT a.id,c.status,CASE WHEN c.status='recorded'
-                THEN c.prompt_tokens+c.completion_tokens ELSE c.reserved_tokens END AS tokens
-              FROM agent_reviews a JOIN agent_review_calls c ON c.agent_review_id=a.id
-              WHERE a.source_attempt_id=?
-            ) SELECT COUNT(*) FILTER(WHERE id=?) AS calls,
-              COALESCE(SUM(tokens) FILTER(WHERE id=?),0) AS run_tokens,
-              COALESCE(SUM(tokens),0) AS source_tokens,
-              MAX(CASE WHEN status='unknown' THEN 1 ELSE 0 END) FILTER(WHERE id=?) AS unknown
-              FROM charges""", (source["source_attempt_id"], run_id, run_id, run_id)).fetchone()
+        if source["source_attempt_id"] is not None:
+            usage = db.execute("""WITH charges AS (
+                  SELECT a.id,c.status,CASE WHEN c.status='recorded'
+                    THEN c.prompt_tokens+c.completion_tokens ELSE c.reserved_tokens END AS tokens
+                  FROM agent_reviews a JOIN agent_review_calls c ON c.agent_review_id=a.id
+                  WHERE a.source_attempt_id=?
+                ) SELECT COUNT(*) FILTER(WHERE id=?) AS calls,
+                  COALESCE(SUM(tokens) FILTER(WHERE id=?),0) AS run_tokens,
+                  COALESCE(SUM(tokens),0) AS source_tokens,
+                  MAX(CASE WHEN status='unknown' THEN 1 ELSE 0 END) FILTER(WHERE id=?) AS unknown
+                  FROM charges""", (source["source_attempt_id"], run_id, run_id, run_id)).fetchone()
+        else:
+            usage = db.execute("""WITH charges AS (
+                  SELECT a.id,c.status,CASE WHEN c.status='recorded'
+                    THEN c.prompt_tokens+c.completion_tokens ELSE c.reserved_tokens END AS tokens
+                  FROM agent_reviews a JOIN agent_review_calls c ON c.agent_review_id=a.id
+                  WHERE a.job_id=? AND a.source_attempt_number=?
+                ) SELECT COUNT(*) FILTER(WHERE id=?) AS calls,
+                  COALESCE(SUM(tokens) FILTER(WHERE id=?),0) AS run_tokens,
+                  COALESCE(SUM(tokens),0) AS source_tokens,
+                  MAX(CASE WHEN status='unknown' THEN 1 ELSE 0 END) FILTER(WHERE id=?) AS unknown
+                  FROM charges""",
+                (source["job_id"], source["ocr_attempt"], run_id, run_id, run_id)).fetchone()
         if (
             usage["unknown"]
             or (max_reads is not None and usage["calls"] >= max_reads)
@@ -317,9 +479,14 @@ def report(store: Store, run_id: int) -> dict[str, object]:
         row = db.execute(RUN_SQL, (run_id,)).fetchone()
         if row is None:
             raise ValueError("Agent 尝试不存在")
-        ocr = db.execute(
-            "SELECT result_json FROM review_attempts WHERE id=?", (row["source_attempt_id"],),
-        ).fetchone()
+        ocr = (
+            db.execute(
+                "SELECT result_json FROM review_attempts WHERE id=?",
+                (row["source_attempt_id"],),
+            ).fetchone()
+            if row["source_attempt_id"] is not None
+            else None
+        )
         calls = db.execute(
             """SELECT id,hunk_id,page_offset,status,reserved_tokens,prompt_tokens,
             completion_tokens,provider_model,started_at,finished_at FROM agent_review_calls
@@ -332,7 +499,8 @@ def report(store: Store, run_id: int) -> dict[str, object]:
         )},
         "input_manifest": json.loads(row["input_manifest_json"] or "null"),
         "ocr": {"attempt_number": row["ocr_attempt"], "revision": 0, "status": row["ocr_status"],
-                "config_hash": row["ocr_config_hash"], "result": json.loads(ocr[0] or "null")},
+                "config_hash": row["ocr_config_hash"],
+                "result": json.loads(ocr[0] or "null") if ocr else None},
         "agent": {"status": row["status"], "reason": row["reason"],
                   "started_at": row["started_at"], "finished_at": row["finished_at"],
                   "config": json.loads(row["model_snapshot"]),

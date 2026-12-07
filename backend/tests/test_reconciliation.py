@@ -1,7 +1,6 @@
 """验证对账只报告数据库与工件差异，且诊断包不包含评审正文。"""
 
 import json
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 from ocr_manager.api import create_app
@@ -11,10 +10,11 @@ from ocr_manager.storage import Store
 from test_queue import REVIEW_WITH_FINDING
 
 
-def test_reconcile_detects_orphan_artifact_and_missing_result(tmp_path: Path) -> None:
+def test_reconcile_detects_orphan_artifact_and_missing_result(settings: Settings) -> None:
     """差异清单保留可定位 ID，但不自动删除孤儿目录。"""
 
-    store = Store(tmp_path / "app.db")
+    tmp_path = settings.data_dir
+    store = Store.from_settings(settings)
     store.migrate()
     repository_id = store.add_repository({
         "name": "合成项目", "gitlab_url": "https://gitlab.example.test",
@@ -85,10 +85,10 @@ def test_mutation_request_id_is_saved_in_management_audit(settings: Settings) ->
     assert any(item["correlation_id"] == request_id for item in bundle["management_requests"])
 
 
-def test_correlation_id_spans_event_job_attempt_and_delivery(tmp_path: Path) -> None:
+def test_correlation_id_spans_event_job_attempt_and_delivery(settings: Settings) -> None:
     """同一事件产生的任务、尝试和通知继承事件关联 ID。"""
 
-    store = Store(tmp_path / "app.db")
+    store = Store.from_settings(settings)
     store.migrate()
     repository_id = store.add_repository({
         "name": "合成项目", "gitlab_url": "https://gitlab.example.test",

@@ -1,4 +1,4 @@
-"""可重复的离线双评审演示；只操作新建临时 Git 仓库和独立 SQLite。"""
+"""可重复的离线双评审演示；只操作新建临时 Git 仓库和独立本地状态文件。"""
 
 from __future__ import annotations
 
@@ -129,8 +129,8 @@ def _run(
 
 def run_demo(root: Path, log: Log) -> Path:
     """运行正反例与超时、部分覆盖、单侧重跑，返回生成的 JSON 报告路径。"""
-    # 1. 三份临时 Git 输入及一个空库，无网络或生产数据依赖。
-    store = PrototypeStore.create(root / "review.sqlite3")
+    # 1. 三份临时 Git 输入及一个空状态文件，无网络或生产数据依赖。
+    store = PrototypeStore.create(root / "review-state.json")
     protected = create_fixture(root / "protected", "protected")
     unprotected = create_fixture(root / "unprotected", "unprotected")
     long_diff = create_fixture(root / "long_diff", "long_diff")
@@ -153,7 +153,7 @@ def main() -> None:
     root = Path(tempfile.mkdtemp(prefix="ocr-dual-review-"))
     print("阶段一：合成 Git 差异、OCR 替身、脚本化模型")
     report = run_demo(root, print)
-    print(f"JSON 报告：{report}\nSQLite：{root / 'review.sqlite3'}")
+    print(f"JSON 报告：{report}\n原型状态：{root / 'review-state.json'}")
 
 
 if __name__ == "__main__":

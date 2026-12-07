@@ -19,7 +19,7 @@ def test_alert_lifecycle_and_retry(client: TestClient, settings: Settings,
                                   monkeypatch: pytest.MonkeyPatch) -> None:
     """同一异常不重复建消息，恢复单独投递，失败不触发评审任务。"""
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     target = store.add_notification_target("告警群", SecretBox(settings.master_key).encrypt(
         "https://open.feishu.cn/open-apis/bot/v2/hook/synthetic"), "")
     assert client.put("/api/alerts/config", json={"enabled": True},

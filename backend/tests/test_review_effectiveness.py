@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 from fastapi.testclient import TestClient
@@ -51,7 +52,7 @@ def test_effectiveness_separates_generated_published_and_feedback(
 
     first = _repository(client, "first", 41)
     second = _repository(client, "second", 42)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     one = _finding(store, first, 7, "security")
     two = _finding(store, first, 8, "security")
     _finding(store, second, 9, "style")
@@ -87,7 +88,7 @@ def test_effectiveness_empty_and_old_occurrences(
     """窗口外的出现记录不进入生成数；空结果有零值和完整趋势。"""
 
     repository_id = _repository(client, "empty", 43)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     empty = client.get(f"/api/review-effectiveness?repository_id={repository_id}&days=7",
                        headers=ADMIN).json()
     assert empty["summary"]["generated"] == 0
@@ -96,7 +97,9 @@ def test_effectiveness_empty_and_old_occurrences(
     _finding(store, repository_id, 10, "security")
     with store.connection() as db:
         db.execute("UPDATE review_issue_occurrences SET created_at='2020-01-01 00:00:00'")
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert db.execute("SELECT MAX(version) FROM ocr_schema_migrations").fetchone()[0] == (
+            SCHEMA_VERSION
+        )
     data = client.get(f"/api/review-effectiveness?repository_id={repository_id}&days=7",
                       headers=ADMIN).json()
     assert data["summary"]["generated"] == 0
@@ -112,7 +115,7 @@ def test_project_overview_filters_period_flows_but_keeps_current_risk(
     first = _repository(client, "risk", 51)
     second = _repository(client, "other", 52)
     empty = _repository(client, "empty", 53)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     old = _finding(store, first, 20, "security")
     fixed = _finding(store, first, 21, "style")
     _finding(store, second, 22, "security")
@@ -157,7 +160,7 @@ def test_chart_dashboard_uses_closed_open_windows_and_scoped_evidence(
 
     repository = _repository(client, "dashboard", 61)
     other = _repository(client, "dashboard-other", 62)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     current = _finding(store, repository, 31, "security")
     previous = _finding(store, repository, 32, "style")
     future = _finding(store, repository, 33, "style")
@@ -175,9 +178,22 @@ def test_chart_dashboard_uses_closed_open_windows_and_scoped_evidence(
                 (until, until, until, future), (since, since, since, failure),
                 (since, since, since, unrelated),
             ])
-        db.execute("""UPDATE review_jobs SET status='partial',result_json=json_set(result_json,
-            '$.manifest',json('{"coverage":{"selected":[1,2,3,4],"completed":[1],
-            "reused":[2],"failed":[3],"waived":[4]}}')) WHERE id=?""", (current,))
+        current_result = json.loads(
+            db.execute("SELECT result_json FROM review_jobs WHERE id=?", (current,)).fetchone()[0]
+        )
+        current_result["manifest"] = {
+            "coverage": {
+                "selected": [1, 2, 3, 4],
+                "completed": [1],
+                "reused": [2],
+                "failed": [3],
+                "waived": [4],
+            }
+        }
+        db.execute(
+            "UPDATE review_jobs SET status='partial',result_json=? WHERE id=?",
+            (json.dumps(current_result, ensure_ascii=False), current),
+        )
         db.executemany("""UPDATE review_jobs SET status='failed',reason_code='timeout',
             result_json=NULL WHERE id=?""", [(failure,), (unrelated,)])
         db.executemany("UPDATE review_issue_occurrences SET created_at=? WHERE job_id=?",
@@ -242,7 +258,7 @@ def test_publication_counts_and_failure_pages(client: TestClient, settings: Sett
 
     repository = _repository(client, "publication", 71)
     other = _repository(client, "other", 72)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     statuses = ["failed"] * 11 + ["sent", "pending", "sending", "skipped"]
     current = _finding(store, repository, 51, "style", count=len(statuses) + 1)
     excluded = _finding(store, repository, 52, "style")

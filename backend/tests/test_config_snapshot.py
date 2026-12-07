@@ -17,7 +17,7 @@ def test_config_hash_changes_for_rule_and_ocr_upgrade(settings: Settings, tmp_pa
     command.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     command.chmod(0o755)
     config = replace(settings, ocr_command=str(command))
-    store = Store(tmp_path / "app.db")
+    store = Store.from_settings(config)
     store.migrate()
     original = config_hash(store, config, "first-rule")
     assert original != config_hash(store, config, "second-rule")

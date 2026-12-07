@@ -10,11 +10,11 @@ from ocr_manager.agent_comparison_contracts import ComparisonCreate
 from ocr_manager.agent_comparisons import create_comparison
 from ocr_manager.agent_review_store import cancel, report
 from ocr_manager.config import load_settings
-from ocr_manager.storage import SCHEMA_VERSION, Store
+from ocr_manager.storage import Store
 
 
 def main() -> None:
-    """仅操作已完成迁移的受控本地数据库，报告可能含敏感代码证据。"""
+    """仅操作已完成迁移的受控 PostgreSQL 数据库，报告可能含敏感代码证据。"""
 
     parser = argparse.ArgumentParser(description="独立 Agent 影子评审")
     subcommands = parser.add_subparsers(dest="command", required=True)
@@ -26,15 +26,8 @@ def main() -> None:
         subcommands.add_parser(name).add_argument("--id", type=int, required=True)
     args = parser.parse_args()
     settings = load_settings()
-    if not settings.postgres_dsn and not (settings.data_dir / "app.db").is_file():
-        parser.error("找不到已配置的业务数据库")
     with closing(Store.from_settings(settings)) as store:
-        if store.backend == "postgresql":
-            store.migrate()
-        else:
-            with store.connection() as db:
-                if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
-                    parser.error("业务数据库版本不匹配，请先在受控实例完成迁移")
+        store.migrate()
         try:
             if args.command == "enqueue":
                 with store.connection() as db:

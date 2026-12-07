@@ -10,9 +10,11 @@ import type { AgentCatalog, AgentScheme, AgentSkill } from "../../api/agentCapab
 import { apiRequest } from "../../api/client";
 import type { Repository } from "../../api/types";
 import { QueryState } from "../../ui/QueryState";
+import { AgentEvolutionDashboard } from "./AgentEvolutionDashboard";
 import { AgentMcpSettings } from "./AgentMcpSettings";
 import { AgentSchemeEditor } from "./AgentSchemeEditor";
 import { AgentSchemeTrial } from "./AgentSchemeTrial";
+import { AgentShadowSettings } from "./AgentShadowSettings";
 import { AgentStepSequence } from "./AgentStepSequence";
 import { useCapabilityAction } from "./capabilityActions";
 import "./agentCapabilities.css";
@@ -149,10 +151,18 @@ export function AgentCapabilitySettings({ token }: { token: string }) {
   const repositories = useQuery({ queryKey: ["repositories"],
     queryFn: ({ signal }) => apiRequest<Repository[]>(token, "/api/repositories", { signal }) });
   const section = params.get("agent_section");
+  const activeTab =
+    section === "skills" ||
+    section === "tools" ||
+    section === "mcp" ||
+    section === "shadow" ||
+    section === "evolution"
+      ? section
+      : "schemes";
   return <Card className="agent-capability-settings" size="small" title="自建 Agent">
     <QueryState loading={catalog.isPending || repositories.isPending} error={catalog.error ?? repositories.error}
       onRetry={() => { void catalog.refetch(); void repositories.refetch(); }} />
-    {catalog.data && repositories.data && <Tabs size="small" activeKey={section === "skills" || section === "tools" || section === "mcp" ? section : "schemes"}
+    {catalog.data && repositories.data && <Tabs size="small" activeKey={activeTab}
       onChange={(key) => setParams((current) => {
         const next = new URLSearchParams(current);
         if (key === "schemes") next.delete("agent_section");
@@ -160,6 +170,8 @@ export function AgentCapabilitySettings({ token }: { token: string }) {
         return next;
       }, { preventScrollReset: true })} items={[
       { key: "schemes", label: "评审方案", children: <Schemes token={token} catalog={catalog.data} repositories={repositories.data} /> },
+      { key: "evolution", label: "追平度与进化", children: <AgentEvolutionDashboard token={token} /> },
+      { key: "shadow", label: "全量影子配置", children: <AgentShadowSettings token={token} /> },
       { key: "skills", label: "Skill", children: <Skills token={token} skills={catalog.data.skills} /> },
       { key: "tools", label: "内置工具", children: <Descriptions layout="vertical" column={1} items={[
         { key: "diff", label: "读取差异", children: "基础步骤。读取已确认的 Git 变更范围，按页交给模型。" },

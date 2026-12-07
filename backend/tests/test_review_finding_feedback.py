@@ -1,4 +1,4 @@
-"""用隔离 SQLite 验证稳定反馈、出现记录、版本竞争和迁移回滚；不调用真实模型或业务库。"""
+"""用隔离 PostgreSQL 验证稳定反馈、出现记录与版本竞争；不调用真实模型或业务库。"""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from ocr_manager.config import Settings
 from ocr_manager.review_finding_feedback import FindingFeedbackVersion, write_feedback
 from ocr_manager.review_recovery_domain import RecoveryConflict
 from ocr_manager.review_recovery_store import cancel, claim, enqueue, finish
-from ocr_manager.storage import SCHEMA_VERSION, Store
-from schema_fixtures import remove_finding_schema
+from ocr_manager.storage import Store
+from pg_test_support import pg_fault_trigger
 from test_auth import create_user, enable_users, login
 from test_review_conclusions import recovered as recovered
 from test_review_recovery import ADMIN, child_result, command, make_source
@@ -219,10 +219,8 @@ def test_feedback_write_does_not_write_issue_audit(
     """价值反馈不写问题审计；审计表不可写不影响独立反馈事务。"""
 
     store, _, _ = recovered
-    with store.connection() as db:
-        db.execute("""CREATE TRIGGER reject_feedback_audit BEFORE INSERT ON review_issue_events
-            BEGIN SELECT RAISE(ABORT,'synthetic failure'); END""")
-    write_feedback(store, 1, CHILD, FindingFeedbackVersion(**VERSION), "ignored", "合成管理员")
+    with pg_fault_trigger(store, "reject_feedback_audit", "review_issue_events"):
+        write_feedback(store, 1, CHILD, FindingFeedbackVersion(**VERSION), "ignored", "合成管理员")
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) FROM review_finding_feedback").fetchone()[0] == 1
         assert db.execute("SELECT status FROM review_issues WHERE id=2").fetchone()[0] == "open"
@@ -239,15 +237,12 @@ def test_capture_deduplicates_primary_origin_and_is_atomic(
     assert task
     child = child_result(raw)
     child["comments"] *= 2
-    with store.connection() as db:
-        db.execute("""CREATE TRIGGER reject_capture BEFORE INSERT ON review_issue_occurrences
-            BEGIN SELECT RAISE(ABORT,'synthetic failure'); END""")
-    with pytest.raises(sqlite3.IntegrityError):
-        finish(store, task, child)
+    with pg_fault_trigger(store, "reject_capture", "review_issue_occurrences"):
+        with pytest.raises(sqlite3.IntegrityError):
+            finish(store, task, child)
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) FROM review_recovery_aggregates").fetchone()[0] == 0
         assert db.execute("SELECT status FROM review_recoveries").fetchone()[0] == "running"
-        db.execute("DROP TRIGGER reject_capture")
     assert finish(store, task, child)
     assert not finish(store, task, child)
     with store.connection() as db:
@@ -295,39 +290,6 @@ def test_legacy_candidate_without_occurrence_is_not_silently_backfilled(
         write_feedback(store, 1, CHILD, FindingFeedbackVersion(**VERSION), "ignored", "合成管理员")
 
 
-@pytest.mark.parametrize("broken", [False, True])
-def test_migration_preserves_legacy_feedback_and_rolls_back_failed_rebuild(
-    client: TestClient, settings: Settings, broken: bool,
-) -> None:
-    """只在临时库回放 43→44；出现 ID、时间、问题关系和反馈保留，失败不留下半张表。"""
-
-    store, _, _ = make_source(client, settings)
-    insert_legacy_fixed_feedback(store, 1, 0, "合成旧作者")
-    with store.connection() as db:
-        remove_finding_schema(db)
-        before = [tuple(row) for row in db.execute("SELECT * FROM review_issue_occurrences")]
-        db.execute("PRAGMA user_version=43")
-        if broken:
-            db.execute("CREATE TABLE review_finding_feedback(blocker TEXT)")
-    if broken:
-        with pytest.raises(sqlite3.OperationalError):
-            store.migrate()
-        with store.connection() as db:
-            assert db.execute("PRAGMA user_version").fetchone()[0] == 43
-            assert [tuple(row) for row in db.execute(
-                "SELECT * FROM review_issue_occurrences")] == before
-            db.execute("DROP TABLE review_finding_feedback")
-    store.migrate()
-    store.migrate()
-    with store.connection() as db:
-        row = dict(db.execute("SELECT * FROM review_issue_occurrences").fetchone())
-        assert row.pop("finding_id") == "j1:a1:c0" and row.pop("recovery_id") is None
-        assert tuple(row.values()) == before[0]
-        feedback = db.execute("SELECT * FROM review_finding_feedback").fetchone()
-        assert feedback["verdict"] == "fixed" and feedback["actor"] == "历史反馈迁移"
-        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-
-
 def test_occurrence_foreign_key_binds_recovery_to_original_attempt(
     recovered: tuple[Store, Settings, dict[str, Any]],
 ) -> None:
@@ -339,43 +301,3 @@ def test_occurrence_foreign_key_binds_recovery_to_original_attempt(
     with pytest.raises(RecoveryConflict, match="feedback_version_changed"):
         write_feedback(store, 1, CHILD, FindingFeedbackVersion(source_attempt=1, revision=1),
                        "ignored", "合成管理员")
-
-
-def test_schema51_adds_ignore_feedback_and_preserves_legacy_repair(
-    recovered: tuple[Store, Settings, dict[str, Any]],
-) -> None:
-    """第 51 版保留旧修复评价与原时间，新增忽略可写且不改问题状态。"""
-
-    store, _, _ = recovered
-    insert_legacy_fixed_feedback(store, 1, 0, "合成旧作者")
-    with store.connection() as db:
-        for table, definition in (
-            ("review_feedback", "job_id INTEGER NOT NULL, comment_index INTEGER NOT NULL, "
-             "verdict TEXT NOT NULL CHECK(verdict IN ('helpful','false_positive','fixed')), "
-             "updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
-             "PRIMARY KEY(job_id,comment_index)"),
-            ("review_finding_feedback", "finding_id TEXT PRIMARY KEY "
-             "REFERENCES review_issue_occurrences(finding_id) ON DELETE CASCADE, "
-             "verdict TEXT NOT NULL CHECK(verdict IN ('helpful','false_positive','fixed')), "
-             "actor TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP"),
-        ):
-            backup = f"{table}_51test"
-            db.execute(f"CREATE TABLE {backup} ({definition})")
-            db.execute(f"INSERT INTO {backup} SELECT * FROM {table}")
-            db.execute(f"DROP TABLE {table}")
-            db.execute(f"ALTER TABLE {backup} RENAME TO {table}")
-        from schema_fixtures import remove_onboarding_schema
-
-        remove_onboarding_schema(db)
-        db.execute("PRAGMA user_version=50")
-    store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-        verdict = db.execute(
-            "SELECT verdict FROM review_finding_feedback WHERE finding_id='j1:a1:c0'").fetchone()[0]
-        assert verdict == "fixed"
-        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-    before = store.get_job(1)["issue_statuses"]
-    assert store.set_review_feedback(1, 0, "ignored", "合成管理员") is None
-    assert store.get_job(1)["issue_statuses"] == before
-    assert store.get_job(1)["feedback"][0] == "ignored"

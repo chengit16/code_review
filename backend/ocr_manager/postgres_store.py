@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import weakref
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -105,6 +107,12 @@ class PostgresConnection:
         self._db = db
         self._owner = owner
         self._writer = False
+        self._trace_callback: Any = None
+
+    def set_trace_callback(self, callback: Any) -> None:
+        """兼容查询计数测试，在每次执行语句前回调实际 SQL 文本。"""
+
+        self._trace_callback = callback
 
     def _lock_writer(self) -> psycopg.Cursor[RowTuple]:
         cursor = self._db.execute("SELECT pg_advisory_xact_lock(%s,%s)", WRITER_LOCK)
@@ -129,6 +137,8 @@ class PostgresConnection:
                 return PostgresCursor(self._db.execute(
                     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
             statement, writes, returns_id = compile_sql(command, bool(parameters))
+            if self._trace_callback is not None:
+                self._trace_callback(statement)
             if writes and not self._writer:
                 self._lock_writer()
             cursor = self._db.execute(statement, _parameters(parameters) if parameters else None)
@@ -137,9 +147,7 @@ class PostgresConnection:
     def executemany(self, command: str, parameters: Iterable[Parameters]) -> None:
         """将一组参数写入同一业务事务。"""
 
-        statement, writes, returns_id = compile_sql(command, True)
-        if returns_id:
-            raise ValueError("批量写入不返回单条插入 ID")
+        statement, writes, _ = compile_sql(command, True, allow_returning=False)
         with _database_errors():
             if writes and not self._writer:
                 self._lock_writer()
@@ -154,6 +162,28 @@ def _configure_connection(db: psycopg.Connection[RowTuple]) -> None:
         db.execute("SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED")
 
 
+_ACTIVE_STORES: weakref.WeakSet[PostgresStore] = weakref.WeakSet()
+
+
+def close_active_stores() -> None:
+    """释放当前进程中尚未显式关闭的 PostgreSQL 连接池，避免测试或退出时泄漏连接。"""
+
+    for instance in list(_ACTIVE_STORES):
+        try:
+            instance.close()
+        except Exception:
+            pass
+
+
+def _pool_max_size() -> int:
+    raw = os.environ.get("OCR_APP_PG_POOL_MAX_SIZE", "16").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return 16
+    return max(2, min(64, value))
+
+
 class PostgresStore(Store):
     """复用领域读写；连接池属于当前进程，恢复由单协调器独占。"""
 
@@ -162,12 +192,16 @@ class PostgresStore(Store):
         self._dsn = dsn
         self._owner: int | None = None
         self._schema_version: int | None = None
+        self._closed = False
         self._pool: ConnectionPool[psycopg.Connection[RowTuple]] = ConnectionPool(
             dsn, kwargs={"options": PG_OPTIONS + " -c statement_timeout=30000",
                          "connect_timeout": 5, "cursor_factory": psycopg.ClientCursor},
-            min_size=0, max_size=16, timeout=5, open=False, configure=_configure_connection,
+            min_size=0, max_size=_pool_max_size(), timeout=5, open=False,
+            configure=_configure_connection,
         )
         self._pool.open()
+        self._finalizer = weakref.finalize(self, self._pool.close)
+        _ACTIVE_STORES.add(self)
 
     @property
     def dsn(self) -> str:
@@ -191,7 +225,11 @@ class PostgresStore(Store):
     def close(self) -> None:
         """释放本进程的连接池资源。"""
 
-        self._pool.close()
+        if not self._closed:
+            self._closed = True
+            self._finalizer.detach()
+            self._pool.close()
+        _ACTIVE_STORES.discard(self)
 
     @property
     def backend(self) -> str:

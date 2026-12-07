@@ -205,12 +205,12 @@ def test_version_report_redacts_known_credentials_without_raw_fields(
         rows = db.execute("SELECT * FROM review_recovery_aggregates").fetchall()
         # 在临时库中让根与各来源一致携带合成管理口令，验证报告统一脱敏。
         for table in ("review_jobs", "review_attempts", "review_recoveries"):
-            for row in db.execute(f"SELECT rowid AS identity,result_json FROM {table}").fetchall():
+            for row in db.execute(f"SELECT id AS identity,result_json FROM {table}").fetchall():
                 if row["result_json"]:
                     result = json.loads(row["result_json"])
                     for item in result["comments"]:
                         item["content"] += settings.admin_token
-                    db.execute(f"UPDATE {table} SET result_json=? WHERE rowid=?",
+                    db.execute(f"UPDATE {table} SET result_json=? WHERE id=?",
                                (json.dumps(result), row["identity"]))
         for row in rows:
             result = json.loads(row["result_json"])

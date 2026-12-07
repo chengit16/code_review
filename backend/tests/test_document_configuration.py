@@ -60,7 +60,7 @@ def test_document_repository_fields_and_shared_webhook(
     assert listed["has_gitlab_token"] is True
     assert listed["webhook_url"] == "https://review.example.test/api/webhooks/gitlab"
     assert "private-project-token" not in str(listed)
-    stored = Store(settings.data_dir / "app.db").get_repository(repository_id)
+    stored = Store.from_settings(settings).get_repository(repository_id)
     assert stored is not None
     assert (
         SecretBox(settings.master_key).decrypt(stored["gitlab_token_ciphertext"])
@@ -116,7 +116,7 @@ def test_project_id_can_be_corrected_before_business_events(
         ]
         == webhook_secret
     )
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.enqueue_mr(repository_id, 7)
     rejected = client.patch(
         f"/api/repositories/{repository_id}", headers=ADMIN, json={"project_id": 44}
@@ -179,7 +179,7 @@ def test_repository_source_can_be_corrected_without_recreating_credentials(
         ]
         == webhook_secret
     )
-    stored = Store(settings.data_dir / "app.db").get_repository(repository_id)
+    stored = Store.from_settings(settings).get_repository(repository_id)
     assert stored is not None
     assert (
         SecretBox(settings.master_key).decrypt(stored["gitlab_token_ciphertext"])
@@ -219,7 +219,7 @@ def test_repository_source_waits_for_active_event_and_freezes_project_identity(
     """旧事件只属于原项目；活动队列也不能在来源改动中途切换分支。"""
 
     repository_id, _secret = configured_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.enqueue_mr(repository_id, 7)
     active = client.patch(
         f"/api/repositories/{repository_id}", headers=ADMIN, json={"target_branch": "release"}
@@ -332,6 +332,7 @@ def test_legacy_environment_cannot_supply_project_or_model_credentials(
 
     monkeypatch.setenv("OCR_APP_DEV_MODE", "1")
     monkeypatch.setenv("OCR_APP_MASTER_KEY", settings.master_key)
+    monkeypatch.setenv("OCR_APP_POSTGRES_DSN", settings.postgres_dsn)
     monkeypatch.setenv("OCR_APP_GITLAB_API_TOKEN", "legacy-project-token")
     monkeypatch.setenv("OCR_APP_OCR_MODEL", "legacy-model")
     monkeypatch.setenv("OCR_APP_OCR_API_KEY", "legacy-model-key")
@@ -363,7 +364,7 @@ def test_default_branch_push_only_queues_matching_authenticated_event(
     )
     assert client.post(url, headers=headers, json=payload).json() == {"status": "queued"}
     assert client.post(url, headers=headers, json=payload).json() == {"status": "duplicate"}
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     event = store.next_event()
     assert event is not None and event["mr_iid"] < 0
 
@@ -501,7 +502,7 @@ def test_model_edit_preserves_key_and_allows_active_changes_while_queued(
     assert changed.status_code == 200
     assert changed.json()["version"] == created["version"] + 1
     assert changed.json()["has_api_key"] is True
-    stored = Store(settings.data_dir / "app.db").list_model_profiles()[0]
+    stored = Store.from_settings(settings).list_model_profiles()[0]
     assert (
         SecretBox(settings.master_key).decrypt(stored["api_key_ciphertext"]) == "private-model-key"
     )
@@ -545,7 +546,7 @@ def test_unreadable_project_token_does_not_crash_review_worker(
     """凭据解密失败发生在 Git 初始化前，Worker 仍应完成失败状态写入。"""
 
     repository_id, _secret = configured_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.add_event(repository_id, 7, None, None, None)
     event = store.next_event()
     assert event is not None

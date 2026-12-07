@@ -28,6 +28,8 @@ from starlette.types import Scope
 
 from ocr_manager.agent_capability_api import register_agent_capability_api
 from ocr_manager.agent_comparison_api import register_agent_comparison_api
+from ocr_manager.agent_evolution_api import register_agent_evolution_api
+from ocr_manager.agent_shadow_settings import register_agent_shadow_api
 from ocr_manager.alerts_api import register_alerts
 from ocr_manager.auth import register_auth, session_identity, users_mode
 from ocr_manager.config import Settings, load_settings
@@ -411,17 +413,25 @@ def public_model_profile(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """组装 API、数据库和密钥边界；测试可传入隔离配置。"""
+def create_app(
+    settings: Settings | None = None,
+    *,
+    store: Store | None = None,
+    migrate_store: bool = True,
+) -> FastAPI:
+    """组装 API、数据库和密钥边界；测试或契约导出可传入隔离配置。"""
 
     config = settings or load_settings()
     secrets = SecretBox(config.master_key)
-    store = Store.from_settings(config)
-    try:
-        store.migrate()
-    except BaseException:
-        store.close()
-        raise
+    active_store = store if store is not None else Store.from_settings(config)
+    if migrate_store:
+        try:
+            active_store.migrate()
+        except BaseException:
+            if store is None:
+                active_store.close()
+            raise
+    store = active_store
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
@@ -535,6 +545,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_recovery_api(app, store, config, admin)
     register_agent_comparison_api(app, store, config, admin)
     register_agent_capability_api(app, store, config, admin)
+    register_agent_shadow_api(app, store, config, admin)
+    register_agent_evolution_api(app, store, config, admin)
     register_finding_api(app, store, config, admin)
     register_alerts(app, store, admin)
     register_project_limits(app, store, admin)

@@ -31,6 +31,7 @@ def test_legacy_public_url_does_not_change_default_management_entry(
 
     monkeypatch.delenv("OCR_APP_CONFIG_FILE", raising=False)
     monkeypatch.setenv("OCR_APP_MASTER_KEY", "synthetic-master")
+    monkeypatch.setenv("OCR_APP_POSTGRES_DSN", "dbname=ocr_pg_test_addr")
     monkeypatch.setenv("OCR_APP_DEV_MODE", "1")
     monkeypatch.setenv("OCR_APP_PUBLIC_URL", "https://hooks.example.test")
     monkeypatch.delenv("OCR_APP_WEBHOOK_URL", raising=False)
@@ -63,6 +64,7 @@ def test_review_speed_defaults_and_validation(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.delenv("OCR_APP_CONFIG_FILE", raising=False)
     monkeypatch.setenv("OCR_APP_MASTER_KEY", "synthetic-master")
+    monkeypatch.setenv("OCR_APP_POSTGRES_DSN", "dbname=ocr_pg_test_addr")
     monkeypatch.setenv("OCR_APP_DEV_MODE", "1")
     monkeypatch.delenv("OCR_APP_OCR_CONCURRENCY", raising=False)
     monkeypatch.delenv("OCR_APP_OCR_EFFORT", raising=False)

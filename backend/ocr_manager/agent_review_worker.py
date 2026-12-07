@@ -21,8 +21,10 @@ from ocr_manager.agent_review_config import source_rule_fingerprint
 from ocr_manager.agent_review_model import ChatPageModel
 from ocr_manager.agent_review_profile import resolve_model
 from ocr_manager.agent_review_rules import resolve_file_rules
+from ocr_manager.agent_shadow_settings import resolve_shadow_agent_config, shadow_budget_exceeded
 from ocr_manager.cancellation import ReviewCancelled, cancellation_scope, check_cancellation
 from ocr_manager.config import Settings
+from ocr_manager.git_repo import GitRepository
 from ocr_manager.gitlab import GitLabClient
 from ocr_manager.premerge import description_digest
 from ocr_manager.review_prototype.graph import AgentProgress, run_agent
@@ -57,32 +59,83 @@ def _cancelled(store: Store, run_id: int) -> bool:
     return row is None or row["status"] != "running" or bool(row["cancel_requested"])
 
 
+def _ensure_local_commits(settings: Settings, run: sqlite3.Row) -> None:
+    """多 Worker 节点各自持有独立 Git 缓存时，缺对象按固定 SHA 补拉，不签出工作树。"""
+
+    repo_dir = settings.data_dir / "repositories" / str(run["repository_id"])
+    has_commits = (
+        repo_dir.is_dir()
+        and all(
+            subprocess.run(
+                ["git", "-C", str(repo_dir), "cat-file", "-e", f"{sha}^{{commit}}"],
+                check=False,
+                capture_output=True,
+                timeout=5,
+            ).returncode
+            == 0
+            for sha in (run["base_sha"], run["head_sha"])
+        )
+    )
+    if has_commits or not run["remote_url"]:
+        return
+    cipher = run["gitlab_token_ciphertext"]
+    token = SecretBox(settings.master_key).decrypt(cipher) if cipher else ""
+    git = GitRepository(
+        settings.data_dir,
+        {
+            "id": int(run["repository_id"]),
+            "remote_url": run["remote_url"],
+            "target_branch": run["target_branch"],
+            "gitlab_token": token,
+        },
+    )
+    git.fetch()
+    if run["source"] == "premerge" and int(run["mr_iid"]) > 0:
+        git.fetch_mr_head(int(run["mr_iid"]), str(run["head_sha"]))
+
+
 def execute(store: Store, settings: Settings, run_id: int) -> None:
     """验证授权和当前任务，读取固定 Git 对象，再执行有界模型调用并保存独立终态。"""
 
-    # 1. 消费时重新确认试点授权和快照；Git 缓存缺失时明确失败，不换成当前分支。
+    # 1. 消费时重新确认授权、日预算和快照；多节点缺对象时受控补拉，绝不换成当前分支。
     run = queue.load_run(store, run_id)
     if run is None or run["status"] != "running":
         return
-    with store.connection() as db:
-        config = repository_agent_config(db, settings, run["repository_id"])
-    if config is None:
-        queue.finish(
-            store, run_id, reason="model_config_invalid" if settings.agent_review_error
-            else "not_enabled",
-        )
-        return
-    configured = config
-    try:
-        frozen = (CapabilityRun.model_validate_json(run["capability_snapshot"])
-                  if run["capability_snapshot"] else None)
-        config = resolve_model(
-            store, config, run["repository_id"], master_key=settings.master_key,
-            profile_id=frozen.model_profile_id if frozen else None,
-        )
-    except (InvalidToken, ValueError):
-        queue.finish(store, run_id, reason="model_config_invalid")
-        return
+    trigger_mode = run["trigger_mode"] if "trigger_mode" in run.keys() else "manual"
+    frozen = (CapabilityRun.model_validate_json(run["capability_snapshot"])
+              if run["capability_snapshot"] else None)
+    if trigger_mode in {"auto_shadow", "evolution_replay"}:
+        with store.connection() as db:
+            if trigger_mode == "auto_shadow" and shadow_budget_exceeded(db):
+                queue.finish(store, run_id, reason="daily_budget_exceeded")
+                return
+            resolved = resolve_shadow_agent_config(
+                db, store, settings, int(run["repository_id"]),
+                require_auto_enabled=False, master_key=settings.master_key,
+            )
+        if resolved is None:
+            queue.finish(store, run_id, reason="not_enabled")
+            return
+        config, _ = resolved
+        configured = config
+    else:
+        with store.connection() as db:
+            pilot_config = repository_agent_config(db, settings, run["repository_id"])
+        if pilot_config is None:
+            queue.finish(
+                store, run_id, reason="model_config_invalid" if settings.agent_review_error
+                else "not_enabled",
+            )
+            return
+        configured = pilot_config
+        try:
+            config = resolve_model(
+                store, pilot_config, run["repository_id"], master_key=settings.master_key,
+                profile_id=frozen.model_profile_id if frozen else None,
+            )
+        except (InvalidToken, ValueError):
+            queue.finish(store, run_id, reason="model_config_invalid")
+            return
     rule_fingerprint = json.loads(run["model_snapshot"]).get("ocr_rule_sha256")
     if (rule_fingerprint is not None
             and rule_fingerprint != source_rule_fingerprint(run["ocr_snapshot"])):
@@ -101,7 +154,7 @@ def execute(store: Store, settings: Settings, run_id: int) -> None:
         else:
             queue.finish(store, run_id, reason="model_config_changed")
             return
-    if not queue.source_is_current(run):
+    if trigger_mode != "evolution_replay" and not queue.source_is_current(run):
         queue.finish(store, run_id, reason="source_changed")
         return
     deadline = (time.monotonic() + config.timeout_seconds - float(run["elapsed_seconds"])
@@ -114,10 +167,16 @@ def execute(store: Store, settings: Settings, run_id: int) -> None:
 
     try:
         with cancellation_scope(lambda: _cancelled(store, run_id)):
-            # 2. 合并前 MR 使用只读 API 复核。读取 Git 对象不触发 fetch，也不创建工作树。
-            if not _mr_matches(settings, run):
+            # 2. 合并前 MR 使用只读 API 复核；离线回放直接读取冻结历史提交对象，不创建工作树。
+            if trigger_mode != "evolution_replay" and not _mr_matches(settings, run):
                 queue.finish(store, run_id, reason="mr_version_changed")
                 return
+            if trigger_mode in {"auto_shadow", "evolution_replay"}:
+                try:
+                    _ensure_local_commits(settings, run)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                    queue.finish(store, run_id, reason="input_unavailable")
+                    return
             try:
                 snapshot = freeze_input(
                     settings.data_dir / "repositories" / str(run["repository_id"]),
@@ -169,7 +228,7 @@ def execute(store: Store, settings: Settings, run_id: int) -> None:
                              and (frozen.steps or frozen.auto_context) else None),
                 )
             check_cancellation()
-            if not _mr_matches(settings, run):
+            if trigger_mode != "evolution_replay" and not _mr_matches(settings, run):
                 queue.finish(store, run_id, reason="mr_version_changed")
                 return
             queue.finish(

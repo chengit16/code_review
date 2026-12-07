@@ -48,7 +48,7 @@ def test_rule_configuration_is_scoped_and_changes_review_snapshot(
     """全局与项目规则各自保存；修改后新评审必须获得不同快照。"""
 
     repository_id = add_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     original = config_hash(store, settings, repository_id=repository_id)
     assert client.get("/api/review-rules").status_code == 401
     global_result = client.put("/api/review-rules/global", headers=ADMIN, json=RULE)
@@ -87,7 +87,7 @@ def test_rule_validation_and_pending_job_protection(
     assert client.put(
         f"/api/review-rules/repositories/{repository_id}", headers=ADMIN, json=RULE
     ).status_code == 200
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.enqueue_mr(repository_id, 7)
     event = store.next_event()
     assert event is not None
@@ -163,7 +163,7 @@ def test_deleting_repository_removes_its_managed_rule(
         f"/api/review-rules/repositories/{repository_id}", headers=ADMIN, json=RULE
     ).status_code == 200
     assert client.delete(f"/api/repositories/{repository_id}", headers=ADMIN).status_code == 200
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.get_review_rule(repository_id) is None
     assert store.get_review_rule(None) is not None
 
@@ -178,7 +178,7 @@ def test_rule_history_restores_saved_and_deleted_versions(
     changed = {**RULE, "rules": [{**RULE["rules"][0], "rule": "检查授权"}]}
     assert client.get(f"{endpoint}/revisions").status_code == 401
     assert client.put(endpoint, headers=ADMIN, json=RULE).status_code == 200
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     initial_hash = config_hash(store, settings, repository_id=repository_id)
     assert client.put(endpoint, headers=ADMIN, json=changed).status_code == 200
     assert client.delete(endpoint, headers=ADMIN).status_code == 200
@@ -203,7 +203,7 @@ def test_rule_restore_respects_pending_job_lock(client: TestClient, settings: Se
     endpoint = f"/api/review-rules/repositories/{repository_id}"
     assert client.put(endpoint, headers=ADMIN, json=RULE).status_code == 200
     revision_id = client.get(f"{endpoint}/revisions", headers=ADMIN).json()[0]["id"]
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert store.enqueue_mr(repository_id, 7)
     event = store.next_event()
     assert event is not None

@@ -471,6 +471,13 @@ def review_job(store: Store, settings: Settings, job: dict[str, Any]) -> None:
                 "UPDATE review_jobs SET scope_json=? WHERE id=? AND status='running'",
                 (json.dumps(scope, ensure_ascii=False), job["id"]),
             )
+        # 提交范围刚冻结即可异步分叉入队影子 Agent，与阿里 OCR 主链路物理并发执行且互不干扰。
+        try:
+            from ocr_manager.agent_review_store import enqueue_auto_shadow
+
+            enqueue_auto_shadow(store, settings, int(job["id"]), int(job["attempts"]))
+        except Exception:
+            LOGGER.warning("任务 %s 自动入队影子 Agent 失败，继续执行正式 OCR", job["id"])
 
         def record_stage(stage: str) -> None:
             set_job_stage(store, job["id"], stage)

@@ -12,6 +12,7 @@ from ocr_manager.config import Settings
 from ocr_manager.review_recovery_store import enqueue
 from ocr_manager.storage import Store
 from ocr_manager.task_deletion import DeleteTaskRequest, delete_task
+from pg_test_support import pg_fault_trigger
 from test_auth import create_user, enable_users, login
 from test_review_recovery import command, make_source
 from test_task_operations import populate
@@ -66,7 +67,6 @@ def test_delete_cleans_statistics_preserves_shared_sources_and_audit(
             assert db.execute(f"SELECT COUNT(*) FROM {table} WHERE job_id=1").fetchone()[0] == 0
         assert db.execute("SELECT COUNT(*) FROM merge_events").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM job_identity").fetchone()[0] == 2
-        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
         audit = db.execute("SELECT * FROM audit_log WHERE action='delete_review_job'").fetchone()
         assert audit and audit["object_id"] == 1 and audit["actor_name"] == "共享管理员"
     assert client.request("DELETE", "/api/jobs/1", headers=ADMIN, json={
@@ -134,10 +134,17 @@ def test_merge_conflict_and_audit_failure_roll_back(
         assert db.execute("SELECT COUNT(*) FROM review_jobs").fetchone()[0] == 2
         assert db.execute("SELECT COUNT(*) FROM review_issue_occurrences").fetchone()[0] == 3
         db.execute("DELETE FROM review_issues WHERE fingerprint='alias'")
-        db.execute("""CREATE TRIGGER reject_delete_audit BEFORE INSERT ON audit_log
-            WHEN NEW.action='delete_review_job' BEGIN SELECT RAISE(ABORT,'合成审计失败'); END""")
-    with pytest.raises(sqlite3.IntegrityError, match="合成审计失败"):
-        delete_task(store, 1, expected, actor_id=None, actor_name="合成管理员", correlation_id="")
+    with pg_fault_trigger(
+        store,
+        "reject_delete_audit",
+        "audit_log",
+        when="NEW.action='delete_review_job'",
+        message="合成审计失败",
+    ):
+        with pytest.raises(sqlite3.IntegrityError):
+            delete_task(
+                store, 1, expected, actor_id=None, actor_name="合成管理员", correlation_id=""
+            )
     assert store.get_job(1)
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) FROM review_issue_occurrences").fetchone()[0] == 3
@@ -159,7 +166,6 @@ def test_recovery_protects_active_and_cascades_terminal_sources(
     with store.connection() as db:
         assert db.execute("SELECT COUNT(*) FROM review_recoveries").fetchone()[0] == (
             0 if state == "failed" else 1)
-        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_artifact_operation_prevents_delete(client: TestClient, settings: Settings) -> None:

@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -44,11 +42,10 @@ def test_demo_preserves_independent_results_and_coverage(tmp_path: Path) -> None
     assert result["findings"][0]["evidence"]["line"] == 24
     assert complete["comparison"]["previous_id"] == partial["comparison"]["id"]
     assert any("[20,25)/25" in step for step in timeline)
-    with closing(sqlite3.connect(tmp_path / "review.sqlite3")) as db:
-        assert db.execute("SELECT count(*) FROM inputs").fetchone() == (3,)
-        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (8,)
-        assert db.execute("SELECT count(*) FROM comparisons").fetchone() == (5,)
-        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+    state = json.loads((tmp_path / "review-state.json").read_text(encoding="utf-8"))
+    assert len(state["inputs"]) == 3
+    assert len(state["attempts"]) == 8
+    assert len(state["comparisons"]) == 5
 
 
 def test_frozen_git_input_ignores_new_head_and_dirty_files(tmp_path: Path) -> None:
@@ -102,7 +99,7 @@ def test_model_cannot_jump_to_unplanned_offset(tmp_path: Path) -> None:
 def test_request_conflicts_and_attempt_claim(tmp_path: Path) -> None:
     """同请求不同快照或配置不能混用；独立读连接可看到已提交的领取状态。"""
     snapshot = create_fixture(tmp_path / "repo", "protected")
-    store = PrototypeStore.create(tmp_path / "review.sqlite3")
+    store = PrototypeStore.create(tmp_path / "review-state.json")
     comparison = store.enqueue(snapshot, request_key="same", configuration="cfg")
     assert store.enqueue(snapshot, request_key="same", configuration="cfg") == comparison
     with pytest.raises(ValueError, match="请求键已绑定"):

@@ -48,7 +48,7 @@ def test_issue_lifecycle_tracks_occurrences_without_inferred_fix(
     """相同开放问题跨 MR 复用；认可反馈和后续结果不推断修复。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     first = finish_with_finding(store, repository_id, 7, "a" * 40)
     second = finish_with_finding(store, repository_id, 8, "b" * 40, 9)
     listing = client.get("/api/review-issues", headers=ADMIN).json()
@@ -106,16 +106,19 @@ def test_backfill_is_idempotent_and_only_uses_current_result(
 ) -> None:
     """迁移中断后可重新补建；当前结果为空的旧尝试不推断问题已修复。"""
 
+    from ocr_manager.review_issues import backfill_existing_issues
+
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     job_id = finish_with_finding(store, repository_id, 7, "a" * 40)
     with store.connection() as db:
         db.execute("DELETE FROM review_issue_occurrences")
         db.execute("DELETE FROM review_issue_events")
         db.execute("DELETE FROM review_issues")
         db.execute("UPDATE review_issue_backfill SET completed=0 WHERE id=1")
-    store.migrate()
-    store.migrate()
+    with store.connection() as db:
+        backfill_existing_issues(db)
+        backfill_existing_issues(db)
     detail = client.get(f"/api/jobs/{job_id}", headers=ADMIN).json()
     assert len(detail["issue_ids"]) == 1
     assert client.get("/api/review-issues", headers=ADMIN).json()["total"] == 1
@@ -127,7 +130,7 @@ def test_issue_author_comes_from_latest_occurrence_and_detail_keeps_each_author(
     """跨提交问题只返回一行；最新任务缺失作者时不误用历史作者。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     first = finish_with_finding(store, repository_id, 1, "a" * 40)
     second = finish_with_finding(store, repository_id, 2, "b" * 40)
     with store.connection() as db:
@@ -159,7 +162,7 @@ def test_merged_issue_author_follows_latest_occurrence_not_merge_target(
     """合并问题后按出现记录选取提交人，不将目标问题原作者当成所有提交的作者。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     first = finish_with_finding(store, repository_id, 1, "a" * 40)
     second = finish_with_finding(store, repository_id, 2, "b" * 40, content="另一个发现")
     with store.connection() as db:

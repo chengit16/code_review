@@ -40,7 +40,8 @@ def test_recover_respects_stop(client: TestClient, settings: Settings) -> None:
     store, _ = populate(client, settings, 1)
     assert store.next_job()
     cancel_job(store, 1)
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     assert store.next_job() is None
     job = store.get_job(1)
     assert job and job["status"] == "cancelled"

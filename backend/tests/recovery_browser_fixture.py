@@ -84,7 +84,8 @@ def install(app: FastAPI, store: Store, settings: Settings) -> None:
                 db.execute('UPDATE review_jobs SET result_json=? WHERE id=?', (encoded, job['id']))
                 db.execute('UPDATE review_attempts SET result_json=? WHERE job_id=?',
                            (encoded, job['id']))
-    assert import_diagnostics(settings.data_dir, apply=True)['counts'].get('imported') == 1
+    imported = import_diagnostics(settings.data_dir, apply=True, store=store)['counts']
+    assert imported.get('imported') == 1
     with store.connection() as db:
         db.execute("UPDATE notification_deliveries SET status='sent'")
 

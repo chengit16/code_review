@@ -45,7 +45,7 @@ def test_users_mode_requires_admin_and_enforces_reader(client: TestClient,
                       json={"users_enabled": True}).status_code == 409
     administrator = create_user(client, "alice", "admin")
     reader = create_user(client, "bob", "reader")
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     with store.connection() as db:
         hashes = [row[0] for row in db.execute("SELECT password_hash FROM management_users")]
     assert all("testing-password-123" not in value for value in hashes)
@@ -107,7 +107,7 @@ def test_login_lockout_and_actor_audit(client: TestClient, settings: Settings) -
     assert client.post("/api/auth/login", json={"username": "alice",
                                                   "password": "testing-password-123"}
                        ).status_code == 401
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     with store.connection() as db:
         attempts = db.execute("SELECT failed_attempts FROM management_users WHERE username='alice'"
                               ).fetchone()[0]

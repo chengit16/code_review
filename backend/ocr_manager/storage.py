@@ -1,4 +1,4 @@
-"""管理 SQLite 迁移、事件收件箱、评审队列与通知状态。"""
+"""管理 PostgreSQL 事件收件箱、评审队列与通知状态。"""
 
 from __future__ import annotations
 
@@ -11,300 +11,25 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ocr_manager.agent_capability_migration import AGENT_CAPABILITY_MIGRATION
-from ocr_manager.agent_comparison_migration import AGENT_COMPARISON_MIGRATION
-from ocr_manager.agent_pilot_migration import AGENT_PILOT_MIGRATION
-from ocr_manager.agent_review_migration import AGENT_REVIEW_MIGRATION
-from ocr_manager.alert_migration import ALERT_MIGRATION
 from ocr_manager.artifact_lock import artifact_lock
-from ocr_manager.attempt_migration import ATTEMPT_MIGRATION
-from ocr_manager.auth import AUTH_MIGRATION
-from ocr_manager.chat_capture_migration import CHAT_CAPTURE_MIGRATION
-from ocr_manager.config_history import history_migration
 from ocr_manager.connection_targets import check_is_current, connection_fingerprint
-from ocr_manager.event_search import EVENT_SEARCH_MIGRATION
-from ocr_manager.feedback_value_migration import MIGRATION as FEEDBACK_VALUE_MIGRATION
-from ocr_manager.improvement_archive_migration import IMPROVEMENT_ARCHIVE_MIGRATION
-from ocr_manager.improvement_maintenance_migration import IMPROVEMENT_MAINTENANCE_MIGRATION
-from ocr_manager.improvement_migration import IMPROVEMENT_MIGRATION
-from ocr_manager.improvement_retirement_migration import IMPROVEMENT_RETIREMENT_MIGRATION
-from ocr_manager.improvement_theme_migration import IMPROVEMENT_THEME_MIGRATION
-from ocr_manager.issue_disposition_migration import MIGRATION as ISSUE_DISPOSITION_MIGRATION
-from ocr_manager.maintenance_migration import MAINTENANCE_MIGRATION
-from ocr_manager.model_pricing import PRICING_MIGRATION
-from ocr_manager.multibranch_migration import MIGRATION as MULTIBRANCH_MIGRATION
-from ocr_manager.newline_filter_migration import NEWLINE_FILTER_MIGRATION
-from ocr_manager.onboarding_migration import MIGRATION as ONBOARDING_MIGRATION
-from ocr_manager.operation_migrations import FEEDBACK_MIGRATION, READINESS_MIGRATION, TASK_MIGRATION
-from ocr_manager.premerge import PREMERGE_CONTEXT_MIGRATION, PREMERGE_MIGRATION
-from ocr_manager.project_limits import LIMITS_MIGRATION
-from ocr_manager.publication_migration import PUBLICATION_MIGRATION
-from ocr_manager.recovery_budget import MIGRATION as RECOVERY_BUDGET_MIGRATION
+from ocr_manager.postgres_schema import AGENT_SHADOW_PG_SCHEMA_VERSION
 from ocr_manager.repository_branches import branches, normalize_branches
-from ocr_manager.review_diagnostic_import_migration import DIAGNOSTIC_IMPORT_MIGRATION
-from ocr_manager.review_effective_migration import EFFECTIVE_MIGRATION
-from ocr_manager.review_effectiveness import EFFECTIVENESS_MIGRATION
 from ocr_manager.review_failures import attempt_limit
-from ocr_manager.review_finding_migration import FINDING_MIGRATION
-from ocr_manager.review_issues import ISSUES_MIGRATION, backfill_existing_issues, capture_findings
+from ocr_manager.review_issues import capture_findings
 from ocr_manager.review_observability import enrich_jobs, reason_code
-from ocr_manager.review_observability_migration import OBSERVABILITY_MIGRATION
-from ocr_manager.review_policy_migration import REVIEW_POLICY_MIGRATION
-from ocr_manager.review_recovery_migration import RECOVERY_MIGRATION
 from ocr_manager.review_results import REVIEW_HAS_FINDINGS_SQL, project_review_result
-from ocr_manager.scheduler_config import BUSY_MODEL_REPOSITORIES, CONCURRENCY_MIGRATION
-from ocr_manager.scheduler_state import SCHEDULER_MIGRATION
-from ocr_manager.task_control_migration import CONTROL_MIGRATION
+from ocr_manager.scheduler_config import BUSY_MODEL_REPOSITORIES
 from ocr_manager.task_issue_summary import attach_task_facts
-from ocr_manager.unified_review_migration import MIGRATION as UNIFIED_REVIEW_MIGRATION
 
 if TYPE_CHECKING:
     from ocr_manager.config import Settings
 
-SCHEMA_VERSION = 59
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS repositories (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
-  gitlab_url TEXT NOT NULL,
-  project_id INTEGER NOT NULL,
-  remote_url TEXT NOT NULL,
-  target_branch TEXT NOT NULL,
-  auth_kind TEXT NOT NULL CHECK (auth_kind IN ('signing', 'secret')),
-  webhook_secret TEXT NOT NULL,
-  feishu_webhook TEXT NOT NULL,
-  enabled INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(gitlab_url, project_id, target_branch)
-);
-CREATE TABLE IF NOT EXISTS merge_events (
-  id INTEGER PRIMARY KEY,
-  repository_id INTEGER NOT NULL REFERENCES repositories(id),
-  mr_iid INTEGER NOT NULL,
-  delivery_id TEXT,
-  merge_sha TEXT,
-  squash_sha TEXT,
-  status TEXT NOT NULL DEFAULT 'queued',
-  error TEXT,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(repository_id, mr_iid),
-  UNIQUE(repository_id, delivery_id)
-);
-CREATE TABLE IF NOT EXISTS review_jobs (
-  id INTEGER PRIMARY KEY,
-  repository_id INTEGER NOT NULL REFERENCES repositories(id),
-  event_id INTEGER NOT NULL REFERENCES merge_events(id),
-  mr_iid INTEGER NOT NULL,
-  commit_sha TEXT NOT NULL,
-  ordinal INTEGER NOT NULL,
-  config_hash TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'queued',
-  result_path TEXT,
-  result_json TEXT,
-  error TEXT,
-  attempts INTEGER NOT NULL DEFAULT 0,
-  next_run_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  finished_at TEXT,
-  UNIQUE(repository_id, mr_iid, commit_sha, config_hash)
-);
-CREATE TABLE IF NOT EXISTS notification_deliveries (
-  id INTEGER PRIMARY KEY,
-  job_id INTEGER NOT NULL UNIQUE REFERENCES review_jobs(id),
-  status TEXT NOT NULL DEFAULT 'pending',
-  attempts INTEGER NOT NULL DEFAULT 0,
-  next_run_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  error TEXT,
-  sent_at TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_events_queue ON merge_events(status, id);
-CREATE INDEX IF NOT EXISTS idx_jobs_queue ON review_jobs(status, next_run_at, id);
-CREATE INDEX IF NOT EXISTS idx_deliveries_queue ON notification_deliveries(status, next_run_at, id);
-"""
-SCHEMA_V2 = """
-ALTER TABLE merge_events ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;
-ALTER TABLE merge_events ADD COLUMN next_run_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;
-CREATE TABLE model_profile (
-  id INTEGER PRIMARY KEY CHECK (id=1),
-  provider TEXT NOT NULL,
-  model TEXT NOT NULL,
-  api_key_ciphertext TEXT NOT NULL,
-  version INTEGER NOT NULL DEFAULT 1,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE TABLE review_attempts (
-  id INTEGER PRIMARY KEY,
-  job_id INTEGER NOT NULL REFERENCES review_jobs(id),
-  attempt_number INTEGER NOT NULL,
-  status TEXT NOT NULL,
-  result_path TEXT,
-  error TEXT,
-  finished_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE(job_id, attempt_number)
-);
-CREATE INDEX idx_events_ready ON merge_events(status, next_run_at, id);
-"""
-SCHEMA_V3 = """
-ALTER TABLE review_jobs ADD COLUMN retry_start_attempts INTEGER NOT NULL DEFAULT 0;
-"""
-SCHEMA_V4 = """
-ALTER TABLE repositories ADD COLUMN webhook_id TEXT;
-ALTER TABLE repositories ADD COLUMN last_webhook_at TEXT;
-"""
-SCHEMA_V5 = """
-CREATE TABLE audit_log (
-  id INTEGER PRIMARY KEY,
-  action TEXT NOT NULL,
-  object_type TEXT NOT NULL,
-  object_id INTEGER,
-  outcome TEXT NOT NULL,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_audit_recent ON audit_log(id DESC);
-"""
-SCHEMA_V6 = """
-CREATE TABLE connection_checks (
-  id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('git', 'gitlab', 'model', 'feishu')),
-  repository_id INTEGER REFERENCES repositories(id),
-  status TEXT NOT NULL DEFAULT 'queued'
-    CHECK (status IN ('queued', 'running', 'passed', 'failed')),
-  error TEXT,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  finished_at TEXT,
-  CHECK ((kind='model' AND repository_id IS NULL)
-    OR (kind!='model' AND repository_id IS NOT NULL))
-);
-CREATE UNIQUE INDEX idx_connection_checks_active
-ON connection_checks(kind, COALESCE(repository_id, 0))
-WHERE status IN ('queued', 'running');
-CREATE INDEX idx_connection_checks_queue ON connection_checks(status, id);
-"""
-SCHEMA_V7 = """
-ALTER TABLE review_jobs ADD COLUMN rule_digest TEXT NOT NULL DEFAULT '';
-"""
-SCHEMA_V8 = """
-CREATE TABLE notification_targets (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
-  webhook_ciphertext TEXT NOT NULL,
-  signing_secret_ciphertext TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-ALTER TABLE repositories ADD COLUMN feishu_target_id INTEGER
-  REFERENCES notification_targets(id) ON DELETE SET NULL;
-CREATE INDEX idx_repositories_feishu_target ON repositories(feishu_target_id);
-INSERT INTO notification_targets(id, name, webhook_ciphertext)
-SELECT id, name || ' 通知', feishu_webhook FROM repositories WHERE feishu_webhook != '';
-UPDATE repositories SET feishu_target_id=id, feishu_webhook=''
-WHERE feishu_webhook != '';
-"""
-SCHEMA_V9 = """
-ALTER TABLE repositories ADD COLUMN path_with_namespace TEXT NOT NULL DEFAULT '';
-ALTER TABLE repositories ADD COLUMN gitlab_token_ciphertext TEXT NOT NULL DEFAULT '';
-ALTER TABLE repositories ADD COLUMN enable_merge_requests INTEGER NOT NULL DEFAULT 1;
-ALTER TABLE repositories ADD COLUMN enable_default_branch_pushes INTEGER NOT NULL DEFAULT 0;
-"""
-SCHEMA_V10 = """
-CREATE TABLE model_profiles (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
-  provider TEXT NOT NULL,
-  model TEXT NOT NULL,
-  base_url TEXT NOT NULL DEFAULT '',
-  api_key_ciphertext TEXT NOT NULL,
-  enabled INTEGER NOT NULL DEFAULT 0,
-  version INTEGER NOT NULL DEFAULT 1,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE UNIQUE INDEX idx_model_profiles_enabled ON model_profiles(enabled) WHERE enabled=1;
-INSERT INTO model_profiles(id, name, provider, model, api_key_ciphertext, enabled, version)
-SELECT id, '原有模型', provider, model, api_key_ciphertext, 1, version FROM model_profile;
-"""
-SCHEMA_V11 = """
-CREATE TABLE review_rule_configs (
-  id INTEGER PRIMARY KEY,
-  repository_id INTEGER UNIQUE REFERENCES repositories(id) ON DELETE CASCADE,
-  content TEXT NOT NULL,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE UNIQUE INDEX idx_review_rule_global ON review_rule_configs((1))
-WHERE repository_id IS NULL;
-"""
-SCHEMA_V12 = """
-CREATE TABLE review_rule_revisions (
-  id INTEGER PRIMARY KEY,
-  repository_id INTEGER REFERENCES repositories(id) ON DELETE CASCADE,
-  content TEXT,
-  action TEXT NOT NULL CHECK (action IN ('saved', 'deleted', 'restored')),
-  restored_from INTEGER,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_review_rule_revisions_scope
-ON review_rule_revisions(repository_id, id DESC);
-INSERT INTO review_rule_revisions(repository_id, content, action)
-SELECT repository_id, content, 'saved' FROM review_rule_configs;
-"""
-SCHEMA_V13 = """
-CREATE TABLE rule_previews (
-  id INTEGER PRIMARY KEY,
-  repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
-  file_path TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'queued'
-    CHECK (status IN ('queued', 'running', 'passed', 'failed')),
-  commit_sha TEXT,
-  output TEXT,
-  error TEXT,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  finished_at TEXT
-);
-CREATE INDEX idx_rule_previews_queue ON rule_previews(status, id);
-"""
-SCHEMA_V14 = """
-CREATE TABLE webhook_diagnostics (
-  id INTEGER PRIMARY KEY,
-  repository_id INTEGER REFERENCES repositories(id) ON DELETE CASCADE,
-  claimed_project_id INTEGER,
-  claimed_branch TEXT,
-  event_kind TEXT NOT NULL,
-  outcome TEXT NOT NULL CHECK (outcome IN ('queued', 'duplicate', 'ignored', 'rejected')),
-  reason TEXT NOT NULL,
-  http_status INTEGER NOT NULL,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX idx_webhook_diagnostics_recent ON webhook_diagnostics(id DESC);
-"""
-SCHEMA_V32 = """
-ALTER TABLE review_jobs ADD COLUMN base_sha TEXT;
-"""
-SCHEMA_V33 = """
-ALTER TABLE review_jobs ADD COLUMN commit_author TEXT;
-"""
-SCHEMA_V34 = """
-ALTER TABLE audit_log ADD COLUMN correlation_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE merge_events ADD COLUMN correlation_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE review_jobs ADD COLUMN correlation_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE review_attempts ADD COLUMN correlation_id TEXT NOT NULL DEFAULT '';
-ALTER TABLE notification_deliveries ADD COLUMN correlation_id TEXT NOT NULL DEFAULT '';
-UPDATE merge_events SET correlation_id='legacy-event-' || id WHERE correlation_id='';
-UPDATE review_jobs SET correlation_id=COALESCE(
-  (SELECT correlation_id FROM merge_events WHERE id=event_id), 'legacy-job-' || id
-) WHERE correlation_id='';
-UPDATE review_attempts SET correlation_id=COALESCE(
-  (SELECT correlation_id FROM review_jobs WHERE id=job_id), 'legacy-attempt-' || id
-) WHERE correlation_id='';
-UPDATE notification_deliveries SET correlation_id=COALESCE(
-  (SELECT correlation_id FROM review_jobs WHERE id=job_id), 'legacy-delivery-' || id
-) WHERE correlation_id='';
-CREATE INDEX idx_events_correlation ON merge_events(correlation_id);
-CREATE INDEX idx_jobs_correlation ON review_jobs(correlation_id);
-"""
+SCHEMA_VERSION = AGENT_SHADOW_PG_SCHEMA_VERSION
 
 
 class Store:
-    """提供短事务数据操作；外部调用必须在事务结束后执行。"""
+    """提供短事务数据操作；生产与测试统一通过 PostgreSQL 实现连接与持久化。"""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -312,127 +37,52 @@ class Store:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Store:
-        """API、Worker 和 monitor 使用同一个配置入口选择存储。"""
+        """API、Worker 和 monitor 统一经此入口创建 PostgreSQL 存储。"""
 
-        path = settings.data_dir / "app.db"
-        if settings.postgres_dsn:
-            from ocr_manager.postgres_store import PostgresStore
+        if not settings.postgres_dsn:
+            raise RuntimeError("必须配置 OCR_APP_POSTGRES_DSN")
+        from ocr_manager.postgres_store import PostgresStore
 
-            return PostgresStore(path, settings.postgres_dsn)
-        return cls(path)
+        return PostgresStore(settings.data_dir / "app.db", settings.postgres_dsn)
 
     @property
     def backend(self) -> str:
         """返回运维所需的数据库类型。"""
 
-        return "sqlite"
+        return "postgresql"
 
     def backup_identity(self) -> str | None:
-        """SQLite 以实例目录识别备份，不需要 PostgreSQL 数据库指纹。"""
+        """由 PostgreSQL 存储子类返回当前库指纹。"""
 
         return None
 
     def close(self) -> None:
-        """SQLite 连接随用例关闭，进程结束时无需回收额外资源。"""
+        """释放存储资源；子类负责关闭数据库连接池。"""
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
 
     @contextmanager
     def worker_owner(self) -> Iterator[None]:
-        """SQLite 协调器沿用外层数据目录的独占栅栏。"""
+        """由 PostgreSQL 存储子类持有单协调器数据库会话锁。"""
 
+        raise RuntimeError("系统仅支持 PostgreSQL，请通过 Store.from_settings 初始化存储")
         yield
 
     @contextmanager
     def connection(self) -> Iterator[sqlite3.Connection]:
-        """为每次操作建立独立连接，并保证异常时回滚与关闭。"""
+        """禁止直接实例化基类连接 SQLite；请通过 Store.from_settings 使用 PostgreSQL。"""
 
-        connection = sqlite3.connect(self.path, timeout=5)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.execute("PRAGMA journal_mode=WAL")
-        try:
-            with connection:
-                yield connection
-        finally:
-            connection.close()
+        raise RuntimeError("系统仅支持 PostgreSQL，请通过 Store.from_settings 初始化存储")
+        yield
 
     def migrate(self) -> None:
-        """仅执行已知版本迁移，拒绝打开更新版本的数据库。"""
+        """由 PostgreSQL 存储子类校验已登记的迁移版本。"""
 
-        with self.connection() as db:
-            version = int(db.execute("PRAGMA user_version").fetchone()[0])
-            if version > SCHEMA_VERSION:
-                raise RuntimeError("数据库版本高于当前程序")
-            migrations = (
-                (1, SCHEMA),
-                (2, SCHEMA_V2),
-                (3, SCHEMA_V3),
-                (4, SCHEMA_V4),
-                (5, SCHEMA_V5),
-                (6, SCHEMA_V6),
-                (7, SCHEMA_V7),
-                (8, SCHEMA_V8),
-                (9, SCHEMA_V9),
-                (10, SCHEMA_V10),
-                (11, SCHEMA_V11),
-                (12, SCHEMA_V12),
-                (13, SCHEMA_V13),
-                (14, SCHEMA_V14),
-                (15, TASK_MIGRATION),
-                (16, history_migration()),
-                (17, READINESS_MIGRATION),
-                (18, FEEDBACK_MIGRATION),
-                (19, CONTROL_MIGRATION),
-                (20, ATTEMPT_MIGRATION),
-                (21, ALERT_MIGRATION),
-                (22, LIMITS_MIGRATION),
-                (23, EVENT_SEARCH_MIGRATION),
-                (24, MAINTENANCE_MIGRATION),
-                (25, PUBLICATION_MIGRATION),
-                (26, PREMERGE_MIGRATION),
-                (27, AUTH_MIGRATION),
-                (28, PRICING_MIGRATION),
-                (29, ISSUES_MIGRATION),
-                (30, EFFECTIVENESS_MIGRATION),
-                (31, PREMERGE_CONTEXT_MIGRATION),
-                (32, SCHEMA_V32),
-                (33, SCHEMA_V33),
-                (34, SCHEMA_V34),
-                (35, REVIEW_POLICY_MIGRATION),
-                (36, OBSERVABILITY_MIGRATION),
-                (37, NEWLINE_FILTER_MIGRATION),
-                (38, SCHEDULER_MIGRATION),
-                (39, IMPROVEMENT_MIGRATION),
-                (40, IMPROVEMENT_THEME_MIGRATION),
-                (41, IMPROVEMENT_ARCHIVE_MIGRATION),
-                (42, IMPROVEMENT_MAINTENANCE_MIGRATION),
-                (43, RECOVERY_MIGRATION),
-                (44, FINDING_MIGRATION),
-                (45, EFFECTIVE_MIGRATION),
-                (46, DIAGNOSTIC_IMPORT_MIGRATION),
-                (47, CHAT_CAPTURE_MIGRATION),
-                (48, RECOVERY_BUDGET_MIGRATION),
-                (49, CONCURRENCY_MIGRATION),
-                (50, ISSUE_DISPOSITION_MIGRATION),
-                (51, FEEDBACK_VALUE_MIGRATION),
-                (52, ONBOARDING_MIGRATION),
-                (53, UNIFIED_REVIEW_MIGRATION),
-                (54, MULTIBRANCH_MIGRATION),
-                (55, AGENT_REVIEW_MIGRATION),
-                (56, AGENT_COMPARISON_MIGRATION),
-                (57, AGENT_PILOT_MIGRATION),
-                (58, AGENT_CAPABILITY_MIGRATION),
-                (59, IMPROVEMENT_RETIREMENT_MIGRATION),
-            )
-            for target_version, script in migrations:
-                if version >= target_version:
-                    continue
-                # executescript 会先提交现有事务，因此每版显式包住 DDL 与版本号。
-                # 任一步失败都由外层 connection 上下文回滚该版本，避免半成品 schema。
-                db.executescript(
-                    f"BEGIN IMMEDIATE;\n{script}\nPRAGMA user_version={target_version};\nCOMMIT;"
-                )
-            # 升级后的旧结果只补建一次；标记和出现记录同事务提交，重启可安全重试。
-            backfill_existing_issues(db)
+        raise RuntimeError("系统仅支持 PostgreSQL，请通过 Store.from_settings 初始化存储")
 
     def enqueue_connection_check(
         self,
@@ -1668,6 +1318,9 @@ class Store:
                     job_id,
                 ),
             )
+            from ocr_manager.agent_review_store import bind_shadow_attempt
+
+            bind_shadow_attempt(db, job_id, int(job["attempts"]))
 
     def defer_job(
         self,
@@ -1749,6 +1402,9 @@ class Store:
                     projected_json,
                 ),
             )
+            from ocr_manager.agent_review_store import bind_shadow_attempt
+
+            bind_shadow_attempt(db, job_id, attempts)
             # 3. 最终失败仍可保留可信发现；只有这些发现需要投递。
             if final and not cancelled and projection and projection["comments"]:
                 db.execute(

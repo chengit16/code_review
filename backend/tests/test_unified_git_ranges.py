@@ -74,7 +74,7 @@ def test_exact_merged_diff_proof(
         git("merge", "--ff-only", "feature")
     after = git("rev-parse", "HEAD")
     git("update-ref", "refs/remotes/origin/main", after)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert enqueue_premerge(store, rid, 7, head)
     repository = store.get_repository(rid)
     assert repository

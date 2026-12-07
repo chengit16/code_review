@@ -72,7 +72,7 @@ def test_task_summary_uses_current_attempt_and_independent_delivery(
     """重审未完成时不会沿用旧发现数量，通知失败也不改写评审状态。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     job_id = finish_with_finding(store, repository_id, 1, "a" * 40)
     first = client.get("/api/task-search", headers=ADMIN).json()["items"][0]
     assert (first["finding_count"], first["highest_severity"]) == (1, "high")
@@ -90,7 +90,7 @@ def test_issue_search_is_literal_and_combines_filters(
     """描述、路径和编号可搜索；SQL 通配符与引号不获得特殊含义。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     finish_with_finding(store, repository_id, 1, "a" * 40, content="输入包含 20%_ ' 仍需校验")
     finish_with_finding(store, repository_id, 2, "b" * 40, content="另一条发现")
     for q, count in (("20%_ '", 1), ("SRC/APP", 2), ("1", 1), ("   ", 2), ("' OR 1=1", 0)):
@@ -108,7 +108,7 @@ def test_premerge_latest_is_chosen_before_status_filter_and_paginated(
     """默认只展示每个 MR 最新接收版本，旧成功不会冒充当前成功，历史可单独翻页。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert client.put(f"/api/repositories/{repository_id}/premerge", headers=ADMIN,
                       json={"enabled": True}).status_code == 200
     for index in range(102):
@@ -162,7 +162,7 @@ def test_overview_issue_scope_lifecycle_and_unclassified(
     """全局问题去重、不受项目暂停影响，合并和重开立即改变汇总。"""
 
     repository_id = create_repository(client)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     finish_with_finding(store, repository_id, 1, "a" * 40)
     finish_with_finding(store, repository_id, 2, "b" * 40)
     with store.connection() as db:

@@ -14,6 +14,7 @@ from cryptography.fernet import Fernet
 
 from ocr_manager.api import create_app
 from ocr_manager.config import Settings
+from ocr_manager.storage import Store
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "docs" / "openapi.json"
@@ -25,15 +26,26 @@ PATH_PATTERN = re.compile(
 
 
 def generated_schema() -> dict[str, Any]:
-    """用临时 SQLite 和随机密钥生成 schema，不读取开发者本机配置。"""
+    """用无连接占位存储与随机密钥生成 schema，不访问数据库或本机配置。"""
 
     with tempfile.TemporaryDirectory(prefix="ocr-openapi-") as temporary:
-        app = create_app(Settings(
-            data_dir=Path(temporary), admin_token="", master_key=Fernet.generate_key().decode(),
-            gitlab_api_token="", ocr_command="ocr", ocr_provider="", ocr_model="",
-            ocr_api_key="", ocr_timeout_seconds=30, public_url="https://example.invalid",
-            dev_mode=True,
-        ))
+        app = create_app(
+            Settings(
+                data_dir=Path(temporary),
+                admin_token="",
+                master_key=Fernet.generate_key().decode(),
+                gitlab_api_token="",
+                ocr_command="ocr",
+                ocr_provider="",
+                ocr_model="",
+                ocr_api_key="",
+                ocr_timeout_seconds=30,
+                public_url="https://example.invalid",
+                dev_mode=True,
+            ),
+            store=Store(Path(temporary) / "schema-only"),
+            migrate_store=False,
+        )
         return app.openapi()
 
 

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import shutil
-import sqlite3
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,23 +18,10 @@ from ocr_manager.storage import Store
 
 
 def _backup_snapshot(store: Store, data_dir: Path, backup_dir: Path) -> dict[str, Any]:
-    if identity := store.backup_identity():
-        return dict(postgres_backup_health(backup_dir, data_dir, identity))
-    snapshots = sorted(backup_dir.glob("app-*.db"), key=lambda path: path.stat().st_mtime,
-                       reverse=True) if backup_dir.is_dir() else []
-    latest = snapshots[0] if snapshots else None
-    health: dict[str, Any] = {"last_at": None, "healthy": False, "age_seconds": None}
-    if latest:
-        try:
-            timestamp = datetime.fromtimestamp(latest.stat().st_mtime, UTC)
-            health["last_at"] = timestamp.isoformat()
-            health["age_seconds"] = int((datetime.now(UTC) - timestamp).total_seconds())
-            with closing(sqlite3.connect(f"file:{latest}?mode=ro", uri=True)) as db:
-                health["healthy"] = (db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
-                                     and latest.with_suffix(".private.json").is_file())
-        except (OSError, sqlite3.Error):
-            pass
-    return health
+    identity = store.backup_identity()
+    if not identity:
+        return {"last_at": None, "healthy": False, "age_seconds": None}
+    return dict(postgres_backup_health(backup_dir, data_dir, identity))
 
 
 def backup_conditions(backup: dict[str, Any]) -> dict[str, bool]:

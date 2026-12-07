@@ -2,21 +2,18 @@
 
 from __future__ import annotations
 
-import json
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from ocr_manager import repository_discovery, storage
+from ocr_manager import repository_discovery
 from ocr_manager.config import Settings
 from ocr_manager.merge_review_reuse import push_ranges, reuse_merge
 from ocr_manager.premerge import enqueue_premerge
 from ocr_manager.repository_discovery import claim_discovery, execute_discovery
 from ocr_manager.storage import Store
-from schema_fixtures import remove_unified_schema
 from test_premerge import ADMIN, WEBHOOK, create_repository, payload
 
 A, B, C, D = (letter * 40 for letter in "abcd")
@@ -35,7 +32,7 @@ def source(client: TestClient, settings: Settings) -> tuple[Store, int, int]:
         == 200
     )
     client.put(f"/api/repositories/{rid}/premerge", headers=ADMIN, json={"enabled": True})
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert enqueue_premerge(store, rid, 7, B)
     return store, rid, int(store.list_jobs()[0]["id"])
 
@@ -140,39 +137,6 @@ def test_mixed_push_new_version_and_concurrent_events(
     response = client.post(f"/api/webhooks/gitlab/{rid}", headers=WEBHOOK, json=payload(D, "merge"))
     assert response.status_code == 200
     assert store.get_job(store.list_jobs()[0]["id"])["superseded"] == 0
-
-
-def test_legacy_migration_is_atomic_and_never_notifies(
-    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """模拟 schema 52 的终态预审；迁移回滚、旧映射及重复迁移均可验证。"""
-
-    store, rid, _ = source(client, settings)
-    with store.connection() as db:
-        remove_unified_schema(db)
-        db.execute(
-            "UPDATE premerge_reviews SET status='complete',attempts=1,result_json=?",
-            (json.dumps({"comments": []}),),
-        )
-        db.execute("PRAGMA user_version=52")
-    script = storage.UNIFIED_REVIEW_MIGRATION
-    monkeypatch.setattr(storage, "UNIFIED_REVIEW_MIGRATION", script + "INVALID;")
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 52
-        assert "source" not in {row[1] for row in db.execute("PRAGMA table_info(review_jobs)")}
-    monkeypatch.setattr(storage, "UNIFIED_REVIEW_MIGRATION", script)
-    store.migrate()
-    store.migrate()
-    assert len(store.list_jobs()) == 1
-    with store.connection() as db:
-        assert db.execute("SELECT COUNT(*) FROM notification_deliveries").fetchone()[0] == 0
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
-    assert (
-        client.get("/api/premerge-reviews/1", headers=ADMIN).json()["job_id"]
-        == store.list_jobs()[0]["id"]
-    )
 
 
 def test_query_sessions_remote_pagination_and_saved_credentials(
@@ -292,7 +256,7 @@ def test_saved_query_reference_is_authoritative_and_credentials_rotate(
 
     from ocr_manager.secrets import SecretBox
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     real = httpx.Client
 
     def respond(request: httpx.Request) -> httpx.Response:

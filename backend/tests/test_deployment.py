@@ -67,6 +67,7 @@ def test_private_config_file_loads_without_environment_secrets(
             {
                 "OCR_APP_ADMIN_TOKEN": "admin-secret",
                 "OCR_APP_MASTER_KEY": "master-secret",
+                "OCR_APP_POSTGRES_DSN": "dbname=ocr_pg_test_deploy",
                 "OCR_APP_DATA_DIR": str(tmp_path / "data"),
             }
         ),
@@ -98,6 +99,7 @@ def test_dev_mode_config_does_not_require_admin_token(
             {
                 "OCR_APP_DEV_MODE": "1",
                 "OCR_APP_MASTER_KEY": "master-secret",
+                "OCR_APP_POSTGRES_DSN": "dbname=ocr_pg_test_deploy",
                 "OCR_APP_DATA_DIR": str(tmp_path / "data"),
             }
         ),

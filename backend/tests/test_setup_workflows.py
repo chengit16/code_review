@@ -1,17 +1,15 @@
 """使用隔离数据库及网络替身验证目标版本、异步资料获取和凭据边界。"""
 from __future__ import annotations
 
-import sqlite3
 from typing import Any
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from ocr_manager import checks, storage, worker
+from ocr_manager import checks, worker
 from ocr_manager.config import Settings
 from ocr_manager.repository_discovery import claim_discovery, discovery_source
 from ocr_manager.storage import Store
-from schema_fixtures import remove_onboarding_schema
 
 ADMIN = {"X-Admin-Token": "test-admin-token"}
 
@@ -32,7 +30,7 @@ def test_explicit_model_target_and_version_races(
 
     first, second = model(client, "first"), model(client, "second")
     client.post(f"/api/model-profiles/{first}/activate", headers=ADMIN)
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     calls: list[str] = []
 
     def probe(config: Settings, _: Any) -> None:
@@ -80,7 +78,7 @@ def test_independent_notification_target_and_deleted_target(
     calls: list[str] = []
     monkeypatch.setattr(checks, "send_connection_test", lambda url: calls.append(url))
     payload = {"kind": "feishu", "notification_target_id": target.json()["id"]}
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert client.post("/api/connection-checks", headers=ADMIN, json=payload).status_code == 202
     assert calls == []
     worker.run_once(store, settings)
@@ -129,7 +127,7 @@ def test_discovery_worker_only_bounded_and_redacted(
         assert kwargs["follow_redirects"] is False
         return real_client(transport=httpx.MockTransport(response), **kwargs)
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     monkeypatch.setattr("ocr_manager.repository_discovery.httpx.Client", fake_client)
     payload = {"remote_url": "https://gitlab.test/team/repo", "gitlab_token": "synthetic-token"}
     assert client.post("/api/repository-discoveries", json=payload).status_code == 401
@@ -150,7 +148,7 @@ def test_discovery_worker_only_bounded_and_redacted(
 def test_discovery_cancel_expiry_and_recovery(client: TestClient, settings: Settings) -> None:
     """取消及过期立即清除临时令牌；中断不重复读取，迟到结果不能覆盖取消。"""
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     payload = {"remote_url": "https://gitlab.test/team/repo", "gitlab_token": "synthetic-token"}
     first = client.post("/api/repository-discoveries", headers=ADMIN, json=payload).json()["id"]
     client.delete(f"/api/repository-discoveries/{first}", headers=ADMIN)
@@ -158,7 +156,8 @@ def test_discovery_cancel_expiry_and_recovery(client: TestClient, settings: Sett
     second = client.post("/api/repository-discoveries", headers=ADMIN, json=payload).json()["id"]
     task = claim_discovery(store)
     assert task
-    store.recover()
+    with store.worker_owner():
+        store.recover()
     with store.connection() as db:
         rows = db.execute("SELECT token_ciphertext FROM repository_discoveries")
         assert all(row[0] == "" for row in rows)
@@ -169,31 +168,11 @@ def test_discovery_cancel_expiry_and_recovery(client: TestClient, settings: Sett
     assert response.json()["status"] == "failed"
 
 
-def test_migration_preserves_history_and_rolls_back(
-    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch,
+def test_deployment_summary_requires_admin_and_redacts_secrets(
+    client: TestClient, settings: Settings,
 ) -> None:
-    """升级不补造历史版本证明，失败回滚结构与版本，重复迁移不改变数据。"""
+    """部署摘要受管理鉴权保护，且绝不泄露主密钥或项目凭据。"""
 
-    store = Store(settings.data_dir / "app.db")
-    with store.connection() as db:
-        remove_onboarding_schema(db)
-        db.execute("INSERT INTO connection_checks(kind,status) VALUES('model','passed')")
-        db.execute("PRAGMA user_version=51")
-    script = storage.ONBOARDING_MIGRATION
-    monkeypatch.setattr(storage, "ONBOARDING_MIGRATION", script + "INVALID;")
-    with pytest.raises(sqlite3.OperationalError):
-        store.migrate()
-    with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 51
-        columns = {row[1] for row in db.execute("PRAGMA table_info(connection_checks)")}
-        assert "config_fingerprint" not in columns
-    monkeypatch.setattr(storage, "ONBOARDING_MIGRATION", script)
-    store.migrate()
-    store.migrate()
-    assert store.list_connection_checks()[0]["status"] == "passed"
-    assert not store.list_connection_checks()[0]["config_current"]
-    with store.connection() as db:
-        assert not db.execute("PRAGMA foreign_key_check").fetchall()
     assert client.get("/api/deployment-summary").status_code == 401
     safe = client.get("/api/deployment-summary", headers=ADMIN)
     assert safe.status_code == 200

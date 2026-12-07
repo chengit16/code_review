@@ -11,7 +11,7 @@ from ocr_manager.agent_review_config import AgentReviewConfig
 from ocr_manager.api import create_app
 from ocr_manager.config import Settings
 from ocr_manager.review_history_cleanup import apply_cleanup, plan_cleanup
-from ocr_manager.storage import SCHEMA_VERSION, Store
+from ocr_manager.storage import Store
 from test_auth import ADMIN, create_user, enable_users, login
 
 PATH = "/api/jobs/1/agent-comparisons"
@@ -25,7 +25,7 @@ def comparison_app(settings: Settings) -> tuple[TestClient, Store]:
     config = AgentReviewConfig("http://127.0.0.1:1/v1/chat/completions", "fixture-agent",
                                frozenset({1}), "fixture-key")
     app = create_app(replace(settings, agent_review=config))
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     assert seed_task(store, settings.data_dir) == 1
     return TestClient(app), store
 
@@ -135,28 +135,25 @@ def test_readers_and_conflicting_curation_are_isolated_from_history(settings: Se
         assert db.execute("SELECT COUNT(*) FROM review_finding_feedback").fetchone()[0] == 0
 
 
-def test_migration_keeps_v55_comparisons_and_cleanup_cascades_curation(settings: Settings) -> None:
-    """在有 Agent 历史的 v55 副本上迁移，裁定只随对应任务清理。"""
+def test_cleanup_cascades_curation(settings: Settings) -> None:
+    """历史清理只级联删除对应任务的裁定，保留有效表结构。"""
+
+    from ocr_manager.postgres_store import PostgresStore
 
     client, store = comparison_app(settings)
     with client:
         assert submit(client, "migration") == 1
         finish_comparison(store, settings.data_dir, 1)
-        with store.connection() as db:
-            db.execute("DROP TABLE agent_comparison_curations")
-            db.execute("DROP INDEX idx_agent_reviews_job_history")
-            db.execute("PRAGMA user_version=55")
-        store.migrate()
         assert client.get(f"{PATH}/1", headers=ADMIN).status_code == 200
         assert client.put(f"{PATH}/1/curation", headers=ADMIN, json={"expected_version": 0,
             "document": DRAFT}).status_code == 200
     with store.connection() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         db.execute("UPDATE review_jobs SET created_at='2024-01-01 00:00:00' WHERE id=1")
         db.execute("UPDATE review_issue_backfill SET completed=1")
-    with store.connection() as db:
-        plan = plan_cleanup(db, "2025-01-01 00:00:00")
+    assert isinstance(store, PostgresStore)
+    with store.raw_connection() as raw:
+        plan = plan_cleanup(raw, "2025-01-01 00:00:00")
+        raw.commit()
         assert plan.job_ids == (1,)
-        apply_cleanup(db, plan)
-        assert db.execute("SELECT COUNT(*) FROM agent_comparison_curations").fetchone()[0] == 0
-        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+        apply_cleanup(raw, plan)
+        assert raw.execute("SELECT COUNT(*) FROM agent_comparison_curations").fetchone()[0] == 0

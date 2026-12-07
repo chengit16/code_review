@@ -22,7 +22,8 @@ NUMERIC_JSON_PATHS = frozenset({
 STRUCTURED_JSON_PATHS = frozenset({"comments", "usage", "pricing"})
 # 这些插入的调用方读取 lastrowid；返回值来自本条语句，避免触发器序列干扰。
 ID_INSERTS = frozenset({
-    "agent_capability_checks", "agent_mcp_services", "agent_reviews", "agent_schemes",
+    "agent_capability_checks", "agent_evolution_replays", "agent_evolution_runs",
+    "agent_evolution_samples", "agent_mcp_services", "agent_reviews", "agent_schemes",
     "agent_skills", "connection_checks", "job_identity", "management_users", "merge_events",
     "model_profiles", "mr_backfills", "notification_targets", "premerge_reviews", "repositories",
     "repository_discoveries", "review_issues", "review_jobs", "review_recoveries", "rule_previews",
@@ -38,8 +39,8 @@ def _translate_functions(statement: str) -> str:
     statement = re.sub(r"\b(min)\(\s*300\s*,", "LEAST(300,", statement, flags=re.I)
     statement = re.sub(r"\b(max)\(\s*0\s*,", "GREATEST(0,", statement, flags=re.I)
     statement = re.sub(r"\btypeof\((\w+)\.key\)", r"\1.key_type", statement, flags=re.I)
-    # 这些判断的操作数来自 SQLite 整数标记。保留旧调用位置的参数语义。
-    statement = re.sub(r"\b(CASE\s+WHEN\s+\?)(?=\s+(?:THEN|OR|AND)\b)", r"\1<>0",
+    # 这些判断的操作数来自整数标记。保留旧调用位置的参数语义。
+    statement = re.sub(r"\b(WHEN\s+\?)(?=\s+(?:THEN|OR|AND)\b)", r"\1<>0",
                        statement, flags=re.I)
     statement = re.sub(r"\bIS\s+(NOT\s+)?(?=\?)",
                        lambda match: "IS DISTINCT FROM " if match[1] else "IS NOT DISTINCT FROM ",
@@ -73,14 +74,16 @@ def _function_name(tokens: list[str], index: int, name: str) -> str:
 
 
 @lru_cache(maxsize=512)
-def compile_sql(command: str, bind: bool) -> tuple[str, bool, bool]:
+def compile_sql(
+    command: str, bind: bool, *, allow_returning: bool = True
+) -> tuple[str, bool, bool]:
     """返回驱动 SQL、是否需要写锁及是否读取自动返回的插入 ID。"""
 
     statement = _translate_functions(command.strip().rstrip(";"))
     insert = re.match(r"INSERT\s+(OR IGNORE\s+)?INTO\s+(\w+)", statement, re.I)
     if insert and insert[1]:
         statement = "INSERT INTO " + statement[insert.start(2):] + " ON CONFLICT DO NOTHING"
-    returns_id = bool(insert and insert[2].lower() in ID_INSERTS
+    returns_id = bool(allow_returning and insert and insert[2].lower() in ID_INSERTS
                       and not re.search(r"\bRETURNING\b", statement, re.I))
     if returns_id:
         statement += " RETURNING id"

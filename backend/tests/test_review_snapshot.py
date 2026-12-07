@@ -12,7 +12,7 @@ from ocr_manager.storage import Store
 def test_queued_job_rejects_changed_configuration(settings: Settings, monkeypatch: Any) -> None:
     """任务快照不匹配时不拉取 Git，也不启动 OCR。"""
 
-    store = Store(settings.data_dir / "app.db")
+    store = Store.from_settings(settings)
     store.migrate()
     repository_id = store.add_repository(
         {

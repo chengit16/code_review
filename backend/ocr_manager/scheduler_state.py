@@ -67,6 +67,25 @@ def apply_capacity(store: Store, owner: str, concurrency: int, version: int) -> 
             applied_version=?,applied_owner=? WHERE id=1""", (concurrency, version, owner))
 
 
+def apply_shadow_capacity(store: Store, owner: str, concurrency: int) -> None:
+    """为独立影子 Agent 通道登记槽位，不与正式模型通道共享槽位编号或配额。"""
+
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        identity = db.execute("SELECT owner FROM worker_execution_slots WHERE slot_id='model'")\
+            .fetchone()
+        if identity is None or identity["owner"] != owner:
+            raise RuntimeError("执行槽身份不匹配，拒绝应用影子并发配置")
+        for index in range(1, concurrency + 1):
+            slot_id = "agent_shadow" if index == 1 else f"agent_shadow:{index}"
+            db.execute("""INSERT INTO worker_execution_slots
+                (slot_id,lane,slot_index,owner,pid,state) VALUES(?,'agent_shadow',?,?,?,'idle')
+                ON CONFLICT(slot_id) DO UPDATE SET owner=excluded.owner,pid=excluded.pid,
+                state=CASE WHEN worker_execution_slots.owner=excluded.owner
+                  THEN worker_execution_slots.state ELSE 'idle' END,
+                heartbeat_at=CURRENT_TIMESTAMP""", (slot_id, index, owner, os.getpid()))
+
+
 def start_slot(store: Store, owner: str, lane: str, kind: str,
                task: dict[str, Any]) -> int:
     """领取已经提交后登记执行身份；中间崩溃由 running 任务的独占恢复处理。"""
@@ -135,19 +154,23 @@ def scheduler_snapshot(store: Store, *, worker_mode: str = "single") -> dict[str
                 **cluster,
             }
     with store.connection() as db:
-        slots = [dict(row) for row in db.execute("""SELECT *,
+        all_slots = [dict(row) for row in db.execute("""SELECT *,
             MAX(0,CAST((julianday('now')-julianday(heartbeat_at))*86400 AS INTEGER))
             AS heartbeat_age_seconds FROM worker_execution_slots ORDER BY lane,slot_index""")]
         applied = db.execute("SELECT applied_concurrency,applied_version,applied_owner "
                              "FROM worker_scheduler_settings WHERE id=1").fetchone()
+    slots = [slot for slot in all_slots if slot["lane"] != "agent_shadow"]
+    shadow_slots = [slot for slot in all_slots if slot["lane"] == "agent_shadow"]
     config = read_scheduler_config(store)
     live = any(slot["owner"] == applied["applied_owner"] and slot["state"] in {"idle", "running"}
                and slot["heartbeat_age_seconds"] <= 15 for slot in slots)
     running = sum(slot["lane"] == "model" and slot["state"] == "running" for slot in slots)
+    running_shadow = sum(slot["state"] == "running" for slot in shadow_slots)
     limit = applied["applied_concurrency"] if live else None
     return {"model_task_concurrency": config["model_task_concurrency"],
             "config_version": config["version"], "applied_concurrency": limit,
             "applied_version": applied["applied_version"] if live else None,
-            "running_model_tasks": running, "draining": limit is not None and running > limit,
-            "slots": slots,
+            "running_model_tasks": running, "running_shadow_tasks": running_shadow,
+            "draining": limit is not None and running > limit,
+            "slots": slots, "shadow_slots": shadow_slots,
             "recovery_policy": "exclusive_process_fence"}
