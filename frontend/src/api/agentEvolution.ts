@@ -22,11 +22,11 @@ export interface ShadowSettingsInput {
   judge_model_profile_id: number | null;
   /** 单页代码差异行数上限（20~200）。 */
   page_lines: number;
-  /** 单次任务最大翻页读取次数（1~100）。 */
+  /** 单次任务最大翻页读取次数（0 表示不限，否则 1~1000）。 */
   max_reads: number;
-  /** 单页模型最大输出 Token 数（256~8192）。 */
+  /** 单页模型最大输出 Token 数（0 表示不限，否则 256~65536）。 */
   max_output_tokens: number;
-  /** 单次影子评审总超时秒数（30~600）。 */
+  /** 单次影子评审总超时秒数（0 表示不限，否则 30~3600）。 */
   timeout_seconds: number;
   /** 每日影子评审 Token 熔断上限（0 表示不限）。 */
   daily_shadow_token_limit: number;

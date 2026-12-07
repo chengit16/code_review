@@ -5661,15 +5661,15 @@
           },
           "max_output_tokens": {
             "default": 1536,
-            "maximum": 8192.0,
-            "minimum": 256.0,
+            "maximum": 65536.0,
+            "minimum": 0.0,
             "title": "Max Output Tokens",
             "type": "integer"
           },
           "max_reads": {
             "default": 32,
-            "maximum": 100.0,
-            "minimum": 1.0,
+            "maximum": 1000.0,
+            "minimum": 0.0,
             "title": "Max Reads",
             "type": "integer"
           },
@@ -5694,8 +5694,8 @@
           },
           "timeout_seconds": {
             "default": 180,
-            "maximum": 600.0,
-            "minimum": 30.0,
+            "maximum": 3600.0,
+            "minimum": 0.0,
             "title": "Timeout Seconds",
             "type": "integer"
           },
@@ -5801,15 +5801,15 @@
           },
           "max_output_tokens": {
             "default": 1536,
-            "maximum": 8192.0,
-            "minimum": 256.0,
+            "maximum": 65536.0,
+            "minimum": 0.0,
             "title": "Max Output Tokens",
             "type": "integer"
           },
           "max_reads": {
             "default": 32,
-            "maximum": 100.0,
-            "minimum": 1.0,
+            "maximum": 1000.0,
+            "minimum": 0.0,
             "title": "Max Reads",
             "type": "integer"
           },
@@ -5829,8 +5829,8 @@
           },
           "timeout_seconds": {
             "default": 180,
-            "maximum": 600.0,
-            "minimum": 30.0,
+            "maximum": 3600.0,
+            "minimum": 0.0,
             "title": "Timeout Seconds",
             "type": "integer"
           },

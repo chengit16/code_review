@@ -7,7 +7,7 @@ import sqlite3
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from ocr_manager.agent_capabilities import audit, project_selection
 from ocr_manager.agent_review_config import AgentReviewConfig
@@ -33,14 +33,28 @@ class ShadowSettingsInput(BaseModel):
     evolution_model_profile_id: Id | None = None
     judge_model_profile_id: Id | None = None
     page_lines: Annotated[int, Field(ge=20, le=200)] = 80
-    max_reads: Annotated[int, Field(ge=1, le=100)] = 32
-    max_output_tokens: Annotated[int, Field(ge=256, le=8192)] = 1536
-    timeout_seconds: Annotated[int, Field(ge=30, le=600)] = 180
+    max_reads: Annotated[int, Field(ge=0, le=1000)] = 32
+    max_output_tokens: Annotated[int, Field(ge=0, le=65536)] = 1536
+    timeout_seconds: Annotated[int, Field(ge=0, le=3600)] = 180
     daily_shadow_token_limit: Annotated[int, Field(ge=0, le=1_000_000_000)] = 0
     daily_evolution_token_limit: Annotated[int, Field(ge=0, le=1_000_000_000)] = 0
     evolution_schedule_time: ScheduleTime = "02:00"
     auto_publish_enabled: bool = True
     auto_rollback_enabled: bool = True
+
+    @field_validator("max_output_tokens")
+    @classmethod
+    def _validate_max_output_tokens(cls, value: int) -> int:
+        if value != 0 and value < 256:
+            raise ValueError("单页输出 Token 上限需为 0（不限）或 256～65536")
+        return value
+
+    @field_validator("timeout_seconds")
+    @classmethod
+    def _validate_timeout_seconds(cls, value: int) -> int:
+        if value != 0 and value < 30:
+            raise ValueError("单次超时需为 0（不限）或 30～3600 秒")
+        return value
 
 
 class ShadowSettings(ShadowSettingsInput):
@@ -217,21 +231,24 @@ def resolve_shadow_agent_config(
         if project_model_id is not None
         else shadow.default_shadow_model_profile_id
     )
+    unlimited_output = shadow.max_output_tokens == 0
+    resolved_max_reads = None if shadow.max_reads == 0 else shadow.max_reads
+    resolved_timeout = None if shadow.timeout_seconds == 0 else shadow.timeout_seconds
     base_config = AgentReviewConfig(
         "",
         "",
         frozenset({repository_id}),
         "",
-        max_reads=shadow.max_reads,
-        max_output_tokens=shadow.max_output_tokens,
-        max_total_tokens=max(256_000, shadow.max_reads * 8_000),
-        max_source_tokens=max(512_000, shadow.max_reads * 16_000),
-        timeout_seconds=shadow.timeout_seconds,
+        max_reads=resolved_max_reads,
+        max_output_tokens=1536 if unlimited_output else shadow.max_output_tokens,
+        max_total_tokens=max(256_000, (shadow.max_reads or 64) * 8_000),
+        max_source_tokens=max(512_000, (shadow.max_reads or 64) * 16_000),
+        timeout_seconds=resolved_timeout,
         page_lines=shadow.page_lines,
         model_source="project",
         managed_pilot=False,
-        enforce_token_budget=True,
-        read_timeout_seconds=min(60, shadow.timeout_seconds),
+        enforce_token_budget=not unlimited_output,
+        read_timeout_seconds=120 if resolved_timeout is None else min(60, resolved_timeout),
     )
     try:
         resolved = resolve_model(

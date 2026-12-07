@@ -213,39 +213,39 @@ function ShadowEditor({
                 </Form.Item>
               </Col>
               <Col span={12}>
-                <Form.Item label="最大翻页数" htmlFor="shadow-max-reads">
+                <Form.Item label="最大翻页数（0 为不限）" htmlFor="shadow-max-reads">
                   <InputNumber
                     id="shadow-max-reads"
-                    min={1}
-                    max={100}
+                    min={0}
+                    max={1000}
                     value={input.max_reads}
-                    onChange={(v) => draft.setValue({ ...input, max_reads: Number(v ?? 32) })}
+                    onChange={(v) => draft.setValue({ ...input, max_reads: Number(v ?? 0) })}
                   />
                 </Form.Item>
               </Col>
               <Col span={12}>
-                <Form.Item label="单页输出 Token 上限" htmlFor="shadow-max-output">
+                <Form.Item label="单页输出 Token 上限（0 为不限）" htmlFor="shadow-max-output">
                   <InputNumber
                     id="shadow-max-output"
-                    min={256}
-                    max={8192}
-                    step={128}
+                    min={0}
+                    max={65536}
+                    step={256}
                     value={input.max_output_tokens}
                     onChange={(v) =>
-                      draft.setValue({ ...input, max_output_tokens: Number(v ?? 1536) })
+                      draft.setValue({ ...input, max_output_tokens: Number(v ?? 0) })
                     }
                   />
                 </Form.Item>
               </Col>
               <Col span={12}>
-                <Form.Item label="单次超时（秒）" htmlFor="shadow-timeout">
+                <Form.Item label="单次超时秒数（0 为不限）" htmlFor="shadow-timeout">
                   <InputNumber
                     id="shadow-timeout"
-                    min={30}
-                    max={600}
+                    min={0}
+                    max={3600}
                     value={input.timeout_seconds}
                     onChange={(v) =>
-                      draft.setValue({ ...input, timeout_seconds: Number(v ?? 180) })
+                      draft.setValue({ ...input, timeout_seconds: Number(v ?? 0) })
                     }
                   />
                 </Form.Item>

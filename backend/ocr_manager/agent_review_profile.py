@@ -50,14 +50,16 @@ def resolve_model(
     ciphertext = profile["api_key_ciphertext"]
     if not ciphertext:
         raise ValueError("项目模型缺少已保存的凭据")
-    # zt 可能需要更长的推理等待。只延长响应读取阶段，连接和取消检查沿用原策略。
+    # zt 可能需要更长的推理等待。同时尊重调用方显式配置的“不限输出/不限翻页/不限超时”。
     bounded = profile["name"] != "zt"
     return replace(
         config, model=model, endpoint=endpoint,
         profile_reference=(int(profile["id"]), int(profile["version"])),
-        enforce_token_budget=bounded,
+        enforce_token_budget=(config.enforce_token_budget and bounded),
         max_reads=config.max_reads if bounded else None,
         timeout_seconds=config.timeout_seconds if bounded else None,
-        read_timeout_seconds=None if bounded else ZT_READ_TIMEOUT_SECONDS,
+        read_timeout_seconds=(
+            config.read_timeout_seconds if bounded else ZT_READ_TIMEOUT_SECONDS
+        ),
         api_key=SecretBox(master_key).decrypt(ciphertext) if master_key is not None else "",
     )

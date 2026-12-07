@@ -572,3 +572,55 @@ def replace_job_dict(job: dict[str, Any]) -> dict[str, Any]:
     """确保 review_job 接收到的任务字典包含最新字段。"""
 
     return dict(job)
+
+
+def test_shadow_zero_budgets_mean_unlimited_for_non_zt_models(settings: Settings) -> None:
+    """验证任意模型均可通过将 max_reads/max_output_tokens/timeout_seconds 设为 0 开启不限模式。"""
+
+    from ocr_manager.agent_shadow_settings import resolve_shadow_agent_config
+    from ocr_manager.api import create_app
+
+    store = Store.from_settings(settings)
+    repo_id, _, _, _ = _seed_running_job_with_git(store, settings, project_id=199)
+    model_id = _add_model(store, settings, "普通模型", "deepseek-v4")
+    client = TestClient(create_app(settings, store=store, migrate_store=False))
+
+    # 非法中间值（如 output=100、timeout=10）应被 422 拦截。
+    bad = client.put(
+        "/api/agent/shadow-settings",
+        headers=ADMIN,
+        json={"version": 1, "max_output_tokens": 100},
+    )
+    assert bad.status_code == 422
+
+    # 全部设为 0（不限）可正常保存并在解析非 zt 模型时生效。
+    saved = client.put(
+        "/api/agent/shadow-settings",
+        headers=ADMIN,
+        json={
+            "version": 1,
+            "auto_shadow_enabled": True,
+            "default_shadow_model_profile_id": model_id,
+            "page_lines": 120,
+            "max_reads": 0,
+            "max_output_tokens": 0,
+            "timeout_seconds": 0,
+        },
+    )
+    assert saved.status_code == 200
+    body = saved.json()
+    assert body["max_reads"] == 0
+    assert body["max_output_tokens"] == 0
+    assert body["timeout_seconds"] == 0
+
+    with store.connection() as db:
+        resolved = resolve_shadow_agent_config(
+            db, store, settings, repo_id, master_key=settings.master_key
+        )
+    assert resolved is not None
+    cfg, resolved_profile_id = resolved
+    assert resolved_profile_id == model_id
+    assert cfg.max_reads is None
+    assert cfg.enforce_token_budget is False
+    assert cfg.timeout_seconds is None
+    assert cfg.read_timeout_seconds == 120

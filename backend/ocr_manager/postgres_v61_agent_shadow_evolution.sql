@@ -61,9 +61,13 @@ CREATE TABLE public.agent_shadow_settings (
     evolution_model_profile_id bigint REFERENCES public.model_profiles(id) ON DELETE SET NULL,
     judge_model_profile_id bigint REFERENCES public.model_profiles(id) ON DELETE SET NULL,
     page_lines bigint NOT NULL DEFAULT 80 CHECK (page_lines BETWEEN 20 AND 200),
-    max_reads bigint NOT NULL DEFAULT 32 CHECK (max_reads BETWEEN 1 AND 100),
-    max_output_tokens bigint NOT NULL DEFAULT 1536 CHECK (max_output_tokens BETWEEN 256 AND 8192),
-    timeout_seconds bigint NOT NULL DEFAULT 180 CHECK (timeout_seconds BETWEEN 30 AND 600),
+    max_reads bigint NOT NULL DEFAULT 32 CHECK (max_reads = 0 OR max_reads BETWEEN 1 AND 1000),
+    max_output_tokens bigint NOT NULL DEFAULT 1536 CHECK (
+        max_output_tokens = 0 OR max_output_tokens BETWEEN 256 AND 65536
+    ),
+    timeout_seconds bigint NOT NULL DEFAULT 180 CHECK (
+        timeout_seconds = 0 OR timeout_seconds BETWEEN 30 AND 3600
+    ),
     daily_shadow_token_limit bigint NOT NULL DEFAULT 0 CHECK (daily_shadow_token_limit >= 0),
     daily_evolution_token_limit bigint NOT NULL DEFAULT 0 CHECK (daily_evolution_token_limit >= 0),
     evolution_schedule_time text NOT NULL DEFAULT '02:00',
