@@ -102,7 +102,11 @@ export function GitLabPublicationSetting({
     }) =>
       apiRequest<GitLabGateSetting>(token, `/api/repositories/${repositoryId}/gitlab-gate`, {
         method: "PUT",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          enabled: payload.enabled,
+          block_severities: payload.block_severities,
+          summary_comment_enabled: payload.summary_comment_enabled,
+        }),
       }),
     onSuccess: (result) => {
       client.setQueryData(["gitlab-gate", repositoryId], result);
@@ -116,11 +120,17 @@ export function GitLabPublicationSetting({
     enabled: boolean;
     block_severities: SeverityLevel[];
     summary_comment_enabled: boolean;
-  } = gateQuery.data ?? {
-    enabled: false,
-    block_severities: ["critical", "high", "medium"],
-    summary_comment_enabled: true,
-  };
+  } = gateQuery.data
+    ? {
+        enabled: gateQuery.data.enabled,
+        block_severities: gateQuery.data.block_severities,
+        summary_comment_enabled: gateQuery.data.summary_comment_enabled,
+      }
+    : {
+        enabled: false,
+        block_severities: ["critical", "high", "medium"],
+        summary_comment_enabled: true,
+      };
   const currentGate = gateDraft ?? serverGate;
   const gateDirty =
     gateDraft !== null &&

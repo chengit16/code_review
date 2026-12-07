@@ -105,17 +105,19 @@ it("行内发布失败保留服务端开关，保存期间冻结且不重复提�
 });
 
 it("MR 合并门禁可勾选阻断级别并显式保存，未选级别阻止保存", async () => {
-  let gate = {
+  let gate: Record<string, unknown> = {
     enabled: false,
     block_severities: ["critical", "high", "medium"],
     summary_comment_enabled: true,
+    updated_at: "2026-12-07T00:00:00Z",
   };
   const gateWrites: unknown[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
     if (String(url).includes("/gitlab-gate")) {
       if (options?.method === "PUT") {
-        gate = JSON.parse(String(options.body));
-        gateWrites.push(gate);
+        const body = JSON.parse(String(options.body));
+        gateWrites.push(body);
+        gate = { ...body, updated_at: "2026-12-07T00:01:00Z" };
       }
       return new Response(JSON.stringify(gate));
     }
