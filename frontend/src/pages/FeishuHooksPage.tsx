@@ -1,16 +1,16 @@
 /** @description 飞书机器人作为独立通知通道，可被多个 GitLab 仓库共享。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Checkbox, Input, Tag } from "antd";
+import { Button, Card, Checkbox, Divider, Input, Tag } from "antd";
 import { Plus, Save, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { apiRequest } from "../api/client";
 import type { NotificationTarget, NotificationTargetInput, Repository } from "../api/types";
-import { ConnectionChecks } from "../ui/ConnectionChecks";
+import { ConnectionChecks, ConnectionCheckStatus } from "../ui/ConnectionChecks";
 import { ConfigurationCards } from "../ui/ConfigurationCards";
-import { ListSearch } from "../ui/ListControls";
+import { ListSearch, ListStatusNav } from "../ui/ListControls";
 import { Modal } from "../ui/Modal";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
@@ -97,25 +97,69 @@ export function FeishuHooksPage({ token, embedded = false }: {
     remove.mutate(target.id);
   }
 
-  const list = useLocalList(targets.error ? undefined : targets.data, (item) => item.name, undefined, "feishu_");
+  const list = useLocalList(
+    targets.error ? undefined : targets.data,
+    (item) => {
+      const linkedNames = repositories.data?.filter((repo) => repo.feishu_target_id === item.id).map((repo) => repo.name).join(" ") ?? "";
+      return `${item.name} ${linkedNames}`;
+    },
+    (item) => item.has_signing_secret ? "signed" : "unsigned",
+    "feishu_",
+  );
+  const addButton = <Button type="primary" icon={<Plus size={17} />} onClick={beginAdd}>新增飞书配置</Button>;
 
   return <div className={embedded ? "settings-content" : "page"}>
-    <PageHeader headingLevel={embedded ? 2 : 1} title="飞书配置" actions={<Button type="primary" icon={<Plus size={17} />} onClick={beginAdd}>新增飞书配置</Button>} />
+    {!embedded && <PageHeader headingLevel={1} title="飞书配置" actions={addButton} />}
     <UnsavedChangesGuard dirty={dirty} />
     {feedback && <p className="form-success" role="status">{feedback}</p>}
     {remove.error && <p className="form-error" role="alert">{remove.error.message}</p>}
     <QueryState loading={targets.isLoading} error={targets.error} onRetry={() => void targets.refetch()} />
     <ReadFeedback name="关联仓库" loading={repositories.isPending} error={repositories.error} onRetry={() => void repositories.refetch()} />
-    <section className="configuration-catalog"><div className="list-toolbar"><ListSearch key={list.q} label="搜索通道" value={list.q} onSearch={(value) => list.update("q", value)} /></div>
+    <section className="configuration-catalog" aria-label="飞书通道配置">
+      <div className="configuration-toolbar">
+        <ListStatusNav value={list.status} labels={{ all: "全部", signed: "已配签名", unsigned: "未配签名" }} counts={list.counts} onChange={(value) => list.update("status", value)} />
+        <div className="configuration-toolbar-right">
+          <ListSearch key={list.q} label="搜索通道" placeholder="搜索通道名或关联项目" value={list.q} onSearch={(value) => list.update("q", value)} />
+          {embedded && addButton}
+        </div>
+      </div>
       <ConfigurationCards label="飞书通道列表" list={list} loading={targets.isFetching} failed={Boolean(targets.error)} emptyText={list.q ? "没有匹配的飞书通道" : "暂无飞书配置"} renderItem={(target) => {
-          const linked = repositories.data?.filter((item) => item.feishu_target_id === target.id) ?? [];
-          return <Card key={target.id} className="configuration-item-card" size="small"><article aria-label={`飞书通道 ${target.name}`}>
-            <header className="configuration-card-heading"><div><h3>{target.name}</h3></div><Tag>{target.repository_count} 个项目</Tag></header>
-            <dl className="configuration-card-facts"><div><dt>签名校验</dt><dd>{target.has_signing_secret ? "已配置" : "未配置"}</dd></div></dl>
-            <div className="configuration-card-projects"><span>关联项目</span><div>{!repositories.isSuccess ? "关联项目待确认" : linked.length ? linked.slice(0, 3).map((item) => <Tag key={item.id}>{item.name}</Tag>) : "尚未关联项目"}</div>{linked.length > 3 && <details><summary>其余 {linked.length - 3} 个项目</summary>{linked.slice(3).map((item) => <p key={item.id}>{item.name}</p>)}</details>}</div>
-            <footer className="configuration-card-footer"><div className="configuration-card-check"><ConnectionChecks compact token={token} kinds={["feishu"]} notificationTargetId={target.id} /></div>
-            <div className="configuration-card-actions"><Button type="text" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button><Button type="text" danger aria-label={`删除 ${target.name}`} disabled={remove.isPending} onClick={() => deleteTarget(target)}>删除</Button></div></footer>
-          </article></Card>;
+        const linked = repositories.data?.filter((item) => item.feishu_target_id === target.id) ?? [];
+        return <Card key={target.id} className={`configuration-item-card${target.has_signing_secret ? " configuration-item-card-signed" : ""}`} size="small"><article aria-label={`飞书通道 ${target.name}`}>
+          <header className="configuration-card-heading">
+            <div><h3>{target.name}</h3></div>
+            <div className="configuration-card-tags">
+              <Tag color={target.has_signing_secret ? "success" : "default"}>{target.has_signing_secret ? "已配签名" : "未配签名"}</Tag>
+              <Tag color="blue">{target.repository_count} 个项目</Tag>
+            </div>
+          </header>
+          <div className="configuration-card-feishu-facts">
+            <div className="configuration-card-feishu-col">
+              <span className="configuration-card-fact-label">关联项目</span>
+              <div className="configuration-card-project-chips">
+                {!repositories.isSuccess ? <span className="configuration-card-muted">关联项目待确认</span>
+                  : linked.length ? linked.slice(0, 3).map((item) => <Tag key={item.id} className="mono">{item.name}</Tag>)
+                    : <span className="configuration-card-muted">尚未关联项目</span>}
+                {linked.length > 3 && <details className="configuration-card-details"><summary>其余 {linked.length - 3} 个项目</summary>{linked.slice(3).map((item) => <p key={item.id}>{item.name}</p>)}</details>}
+              </div>
+            </div>
+            <div className="configuration-card-feishu-col is-right">
+              <span className="configuration-card-fact-label">最近连接测试</span>
+              <ConnectionCheckStatus token={token} kind="feishu" notificationTargetId={target.id} />
+            </div>
+          </div>
+          <footer className="configuration-card-footer configuration-card-footer-models">
+            <div className="configuration-card-footer-left">
+              <ConnectionChecks compact hideStatus buttonLabel="测试通知" token={token} kinds={["feishu"]} notificationTargetId={target.id} />
+              <Tag color="orange" className="connection-check-risk-tag">发真实消息</Tag>
+            </div>
+            <div className="configuration-card-actions">
+              <Button type="link" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button>
+              <Divider type="vertical" />
+              <Button type="text" danger aria-label={`删除 ${target.name}`} disabled={remove.isPending} onClick={() => deleteTarget(target)}>删除</Button>
+            </div>
+          </footer>
+        </article></Card>;
       }} />
     </section>
     {open && <Modal titleId="target-title" onClose={closeEditor}>

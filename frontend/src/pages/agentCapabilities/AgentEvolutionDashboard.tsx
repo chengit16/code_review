@@ -395,7 +395,10 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
     {
       title: "方案变更",
       key: "scheme",
-      render: (_, row) => `#${row.basis_scheme_id ?? "—"} → #${row.candidate_scheme_id ?? "—"}`,
+      render: (_, row) =>
+        row.candidate_scheme_id
+          ? `#${row.basis_scheme_id ?? "—"} → #${row.candidate_scheme_id}`
+          : `#${row.basis_scheme_id ?? "—"}（未生成新方案）`,
     },
     {
       title: "状态",
@@ -410,7 +413,11 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
       key: "gates",
       render: (_, row) => {
         const g = row.gate_metrics as Record<string, unknown>;
-        if (!g || g.missed_total === undefined) return row.reason ?? "—";
+        if (!g || g.missed_total === undefined) {
+          return row.status === "failed" && row.reason
+            ? <span className="agent-run-error">{row.reason}</span>
+            : row.reason ?? "—";
+        }
         return `修复 ${Number(g.missed_repaired ?? 0)}/${Number(g.missed_total)} · 锚点 ${formatPercent(
           typeof g.anchor_retention_rate === "number" ? g.anchor_retention_rate : null,
         )}`;
@@ -475,9 +482,9 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
 
       {data && (
         <>
-          <Row gutter={[12, 12]}>
+          <Row gutter={[12, 12]} align="stretch">
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
+              <Card size="small" className="agent-kpi-card">
                 <Statistic
                   title="对 OCR 有效发现语义召回率"
                   value={formatPercent(data.semantic_recall_rate)}
@@ -490,16 +497,16 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
+              <Card size="small" className="agent-kpi-card">
                 <Statistic
                   title="当前默认方案"
                   value={`#${data.default_scheme_id}`}
-                  suffix={<Tag>{data.default_scheme_name}</Tag>}
+                  suffix={<Tag className="agent-scheme-name-tag">{data.default_scheme_name}</Tag>}
                 />
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
+              <Card size="small" className="agent-kpi-card">
                 <Statistic
                   title="待消化缺 Skill 漏报"
                   value={data.undigested_missing_skill}
@@ -512,7 +519,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
               </Card>
             </Col>
             <Col xs={24} sm={12} lg={6}>
-              <Card size="small">
+              <Card size="small" className="agent-kpi-card">
                 <Statistic
                   title="近窗口影子双跑"
                   value={data.performance.completed_shadow_runs}
@@ -526,10 +533,11 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
             </Col>
           </Row>
 
-          <Row gutter={[12, 12]}>
+          <Row gutter={[12, 12]} align="stretch">
             <Col xs={24} lg={14}>
               <Card
                 size="small"
+                className="agent-kpi-card"
                 title="四维漏报归因分布"
                 extra={
                   crossFileRatio >= 0.4 ? (
@@ -577,6 +585,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
             <Col xs={24} lg={10}>
               <Card
                 size="small"
+                className="agent-kpi-card"
                 title="微调训练样本积累"
                 extra={
                   <Tag color={data.finetuning.ready ? "green" : "default"}>

@@ -3,8 +3,14 @@
 .configuration-list-page .config-row-actions .ant-btn { flex: 0 0 auto; min-width: 44px; min-height: 32px; white-space: nowrap; }
 .configuration-list-page .auth-mode-card { margin-bottom: 16px; }
 .configuration-list-page .auth-mode-setting { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; }
+.configuration-list-page .auth-mode-title { display: flex; align-items: center; gap: 10px; }
+.configuration-list-page .auth-mode-title .ant-tag { margin: 0; }
 .configuration-list-page .auth-mode-setting h2 { margin: 0; font-size: 16px; }
 .configuration-list-page .auth-mode-setting .ant-checkbox-wrapper { min-height: 40px; align-items: center; }
+.configuration-list-page .users-table-title-row { display: flex; align-items: center; gap: 8px; }
+.configuration-list-page .users-table-count { font-size: 12px; font-weight: 400; color: var(--color-muted); }
+.configuration-list-page .users-table-hint { font-size: 12px; font-weight: 400; color: var(--color-muted); }
+.configuration-list-page .users-table-toolbar { margin-bottom: 12px; }
 .configuration-list-page .users-table-card .form-note { display: block; margin-bottom: 12px; }
 @media (max-width: 600px) {
   .configuration-list-page .auth-mode-setting { align-items: flex-start; flex-direction: column; gap: 8px; }
@@ -20,6 +26,7 @@
 .configuration-card-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
 .configuration-item-card { min-width: 0; height: 100%; }
 .configuration-item-card-default { border-color: #91caff; background: linear-gradient(180deg, rgba(230, 244, 255, 0.42) 0%, #ffffff 48%); }
+.configuration-item-card-signed { border-color: #b7eb8f; background: linear-gradient(180deg, rgba(246, 255, 237, 0.45) 0%, #ffffff 46%); }
 .configuration-item-card .ant-card-body { height: 100%; padding: 14px 16px; }
 .configuration-item-card article { display: flex; flex-direction: column; gap: 10px; height: 100%; min-width: 0; }
 .configuration-card-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
@@ -41,6 +48,15 @@
 .configuration-card-endpoint-bar .connection-check-status { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; flex: none; max-width: 100%; }
 .configuration-card-endpoint-bar .connection-check-time { color: var(--color-muted); }
 .configuration-card-endpoint-bar .connection-check-muted { color: var(--color-muted); flex: none; }
+.configuration-card-feishu-facts { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 16px; padding: 9px 12px; border-radius: 8px; background: var(--color-surface-subtle, #f8fafc); }
+.configuration-card-feishu-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.configuration-card-feishu-col.is-right { align-items: flex-end; }
+.configuration-card-feishu-col .connection-check-status { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: 12px; }
+.configuration-card-feishu-col .connection-check-time, .configuration-card-feishu-col .connection-check-muted { font-size: 12px; color: var(--color-muted); }
+.configuration-card-fact-label { font-size: 11.5px; color: var(--color-muted); }
+.configuration-card-project-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.configuration-card-project-chips .ant-tag { margin: 0; background: var(--color-surface); }
+.configuration-card-muted { font-size: 12px; color: var(--color-muted); }
 .configuration-card-details { font-size: 12px; color: var(--color-muted); overflow-wrap: anywhere; }
 .configuration-card-details summary { cursor: pointer; color: var(--color-accent); }
 .configuration-card-details p { margin: 8px 0; }
@@ -68,6 +84,8 @@
   .configuration-toolbar-right { width: 100%; margin-left: 0; }
   .configuration-toolbar-right .list-search { flex: 1 1 200px; width: auto; }
   .configuration-card-facts-models { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .configuration-card-feishu-facts { grid-template-columns: minmax(0, 1fr); }
+  .configuration-card-feishu-col.is-right { align-items: flex-start; }
   .configuration-item-card .ant-card-body { padding: 12px; }
   .configuration-card-footer { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .configuration-card-actions .ant-btn { min-height: 40px; }

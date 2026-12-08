@@ -18,11 +18,24 @@
 
 .agent-settings-list-heading, .agent-scheme-toolbar { justify-content: space-between; }
 .agent-settings-list-heading > span:not(.ant-tag) { color: var(--color-muted); font-size: 13px; }
-.agent-scheme-toolbar { align-items: end; }
-.agent-scheme-picker { display: grid; gap: var(--space-1); flex: 1 1 220px; min-width: 0; max-width: 460px; }
-.agent-scheme-picker label { color: var(--color-muted); font-size: 12px; }
+.agent-scheme-toolbar { align-items: center; }
+.agent-scheme-picker { display: flex; align-items: center; gap: 10px; flex: 1 1 280px; min-width: 0; max-width: 520px; }
+.agent-scheme-picker label { color: var(--color-muted); font-size: 13px; white-space: nowrap; }
 .agent-scheme-select { width: 100%; min-width: 0; }
 .agent-scheme-toolbar-actions { max-width: 100%; }
+.agent-empty-value { display: block; margin-top: var(--space-1); color: var(--color-muted); font-size: 13px; }
+.agent-kpi-card { height: 100%; }
+.agent-scheme-name-tag { max-width: 100%; white-space: normal; }
+.agent-run-error { color: var(--color-danger); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.agent-skill-toolbar-right { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.agent-skill-search { width: min(280px, 100%); }
+.agent-skill-title-row { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.agent-skill-title-row .ant-tag { margin: 0; font-weight: 400; }
+.agent-skill-collapse .ant-collapse-header { padding: 4px 0 !important; }
+.agent-advanced-collapse { border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-subtle); }
+.agent-shadow-save-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: 14px; padding: 12px 16px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); }
+.agent-mcp-form-grid { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 14px; }
+.agent-mcp-form-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 12px; border-top: 1px solid var(--color-border); }
 .agent-scheme-card, .agent-skill-card, .agent-mcp-service, .agent-trial, .agent-project-effective { overflow-wrap: anywhere; }
 .agent-skill-card .ant-tag, .agent-mcp-service .ant-tag { max-width: 100%; white-space: normal; }
 .agent-scheme-card .ant-card-head-title, .agent-skill-card .ant-card-head-title, .agent-mcp-service .ant-card-head-title {
@@ -188,7 +201,8 @@
   .agent-select-grid,
   .agent-scheme-capabilities,
   .agent-shadow-grid,
-  .agent-skill-diff-grid {
+  .agent-skill-diff-grid,
+  .agent-mcp-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .agent-scheme-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
