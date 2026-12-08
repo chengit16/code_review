@@ -128,7 +128,7 @@ export function ComparisonWorkspace({ comparison, canEdit, onEdit, onCurationVer
             <span><strong>{totals ? `${totals.reviewed}/${totals.total}` : "未知"}</strong> 条差异已核对</span>
             <span><strong>{displayedAgentFindings.length}</strong> 条{filter === "agent" ? "未匹配发现" : "发现"}</span>
           </div>
-          {agent.reason && agent.reason !== "covered" && <p className="agent-comparison-reason">{reasonLabels[agent.reason] ?? `结束原因：${agent.reason}`}</p>}
+          {agent.reason && agent.reason !== "covered" && <p className={`agent-comparison-reason${["failed", "partial"].includes(comparison.status) ? " is-alert" : ""}`}>{reasonLabels[agent.reason] ?? `结束原因：${agent.reason}`}</p>}
         </header>
         <div className="agent-engine-results">
           {displayedAgentFindings.length > 0

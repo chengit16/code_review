@@ -1,12 +1,13 @@
 /* 双路评审沿用任务详情的灰白蓝背景，代码定位和独立覆盖优先。 */
 .agent-comparison {
   margin-block: 16px;
-  padding: clamp(12px, 2vw, 20px);
+  padding: clamp(14px, 2vw, 20px);
   border: 1px solid var(--color-border);
   border-radius: 10px;
   background: var(--color-surface);
   min-width: 0;
 }
+.job-tab-panel > .agent-comparison { margin-top: 0; }
 .agent-comparison-main-heading,
 .agent-comparison-controls,
 .agent-comparison-scope {
@@ -62,7 +63,8 @@
 .agent-engine-results .ant-empty-image { height: 32px; }
 .agent-engine-results .ant-empty-description { overflow-wrap: anywhere; font-size: 13px; }
 .agent-usage, .agent-comparison-reason { font-size: 12px; color: var(--color-muted); }
-.agent-engine-summary .agent-comparison-reason { margin: var(--space-1) 0 0; }
+.agent-engine-summary .agent-comparison-reason { margin: 8px 0 0; }
+.agent-comparison-reason.is-alert { display: inline-flex; align-items: center; padding: 4px 10px; border: 1px solid #ffccc7; border-radius: 6px; background: #fff2f0; color: #cf1322; font-weight: 500; }
 .agent-usage { margin-block-end: var(--space-2); overflow-wrap: anywhere; }
 .agent-coverage-files, .agent-finding-files ul, .agent-human-review ul { margin: 0; padding: 0; list-style: none; }
 .agent-coverage-files li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: var(--space-2) 0; border-top: 1px solid var(--color-border); }
@@ -85,6 +87,7 @@
 .agent-comparison-location { display: block; color: var(--color-muted); font-size: 12px; }
 .agent-comparison-location, .agent-coverage-files, .agent-curation-row, .agent-evidence { overflow-wrap: anywhere; }
 .agent-human-review { border-top: 1px solid var(--color-border); margin-top: 14px; padding-top: 12px; }
+.agent-human-review > p { margin: 0; color: var(--color-muted); font-size: 13px; }
 .agent-human-review p { margin: 0 0 3px; }
 .agent-human-review h4 { color: var(--color-muted); font-size: 12px; margin-top: 8px; }
 .agent-match-links { display: flex; flex-wrap: wrap; gap: 2px; }

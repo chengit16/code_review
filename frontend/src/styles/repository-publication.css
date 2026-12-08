@@ -12,9 +12,21 @@
 .publication-guide-box-plain .ant-collapse-header { padding: 9px 14px !important; }
 .publication-guide-box-plain .ant-collapse-header-text { flex: 1 1 auto; min-width: 0; }
 .publication-guide-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.gitlab-gate-panel { display: grid; gap: var(--space-3); }
-.gitlab-gate-description { margin: 0; color: var(--color-ink); font-size: 13px; line-height: 1.65; }
-.gitlab-gate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; color: var(--color-muted); font-size: 12px; }
+.gitlab-gate-panel { display: grid; gap: 10px; padding: 14px 18px; border: 1px solid var(--color-border); border-left: 3px solid var(--color-border-strong); border-radius: 10px; background: var(--color-surface); }
+.gitlab-gate-panel[data-decision="pass"] { border-left-color: #52c41a; }
+.gitlab-gate-panel[data-decision^="blocked_"] { border-left-color: #ff4d4f; }
+.gitlab-gate-panel[data-decision="overridden"] { border-left-color: #faad14; }
+.gitlab-gate-panel[data-decision="pending"],
+.gitlab-gate-panel[data-decision="running"] { border-left-color: #1677ff; }
+.gitlab-gate-head { align-items: center; margin-bottom: 0; }
+.gitlab-gate-head .ant-tag { margin-inline-end: 0; }
+.gitlab-gate-description { margin: 0; color: var(--color-ink); font-size: 13px; line-height: 1.6; }
+.gitlab-gate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding-top: 9px; border-top: 1px solid var(--color-border); color: var(--color-muted); font-size: 12px; }
+.gitlab-gate-meta-item { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.gitlab-gate-meta-item strong { color: var(--color-ink); font-weight: 600; }
+.gitlab-gate-meta-item .ant-tag { margin-inline-end: 0; }
+.gitlab-gate-meta-label { color: var(--color-muted); }
+.gitlab-gate-meta-time { color: var(--color-muted); font-variant-numeric: tabular-nums; }
 .gitlab-gate-modal-note { margin: 0 0 12px; color: var(--color-muted); font-size: 13px; line-height: 1.6; }
 .publication-section-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .publication-section-heading h3 { margin: 0; font-size: 15px; }

@@ -3,7 +3,7 @@
 import { Button, Divider, Tag } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, ExternalLink, RotateCcw, Send } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { setFindingFeedback } from "../api/reviewConclusions";
@@ -40,15 +40,48 @@ export function JobDetailPage({ token, canEdit = true }: {
   return <JobDetail key={id} token={token} canEdit={canEdit} />;
 }
 
+type JobDetailTab = "result" | "comparison" | "execution" | "cost" | "history" | "notifications";
+
+const TAB_HASH: Record<JobDetailTab, string> = {
+  result: "#job-result",
+  comparison: "#job-agent-comparison",
+  execution: "#job-execution",
+  cost: "#job-cost",
+  history: "#job-history",
+  notifications: "#job-notifications",
+};
+
+const HASH_TO_TAB: Record<string, JobDetailTab> = {
+  "#job-result": "result",
+  "#job-agent-comparison": "comparison",
+  "#job-execution": "execution",
+  "#job-cost": "cost",
+  "#job-history": "history",
+  "#job-notifications": "notifications",
+};
+
+function resolveInitialTab(hash: string, search: string): JobDetailTab {
+  if (HASH_TO_TAB[hash]) return HASH_TO_TAB[hash];
+  const params = new URLSearchParams(search);
+  if (params.has("agent_comparison")) return "comparison";
+  return "result";
+}
+
 function JobDetail({ token, canEdit }: {
   token: string;
   canEdit: boolean;
 }) {
   const { id } = useParams();
   const navigate = useNavigate();
-  const [expanded, setExpanded] = useState<string[]>(() => window.location.hash === "#job-cost" ? ["cost"] : window.location.hash === "#job-execution" ? ["execution"] : []);
   const location = useLocation();
-  function openDiagnostic(key: string, anchor: string) { setExpanded((value) => [...new Set([...value, key])]); requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView({ block: "start" })); }
+  const [activeTab, setActiveTab] = useState<JobDetailTab>(() => resolveInitialTab(location.hash, location.search));
+  function selectTab(tab: JobDetailTab) {
+    setActiveTab(tab);
+    const targetHash = TAB_HASH[tab];
+    if (location.hash !== targetHash) {
+      navigate({ pathname: location.pathname, search: location.search, hash: targetHash }, { replace: true, preventScrollReset: true, state: location.state });
+    }
+  }
   // 来源保存在 URL 中，刷新和分享仍保留筛选；兼容旧版列表的路由 state。
   const listParams = new URLSearchParams(location.search);
   const openFindings = listParams.get("finding_state") === "open";
@@ -60,9 +93,8 @@ function JobDetail({ token, canEdit }: {
   const query = useQuery({ queryKey: ["job", id], queryFn: ({ signal }) => apiRequest<ReviewJobDetail>(token, `/api/jobs/${id}`, { signal }), refetchInterval: (current) => (["queued", "running"].includes(current.state.data?.status ?? "") || current.state.data?.active_recovery_id) ? 5000 : 30000, enabled: Boolean(id) });
   const repositories = useQuery({ queryKey: ["repositories"], queryFn: ({ signal }) => apiRequest<Repository[]>(token, "/api/repositories", { signal }), staleTime: 60000 });
   useEffect(() => {
-    const key = location.hash === "#job-execution" ? "execution" : location.hash === "#job-cost" ? "cost" : null;
-    if (!key) return;
-    setExpanded((value) => value.includes(key) ? value : [...value, key]);
+    const mapped = HASH_TO_TAB[location.hash];
+    if (mapped) setActiveTab(mapped);
   }, [location.hash]);
   const retry = useMutation({ mutationFn: () => apiRequest<{ job_id: number }>(token, `/api/jobs/${id}/retry`, { method: "POST" }), onSuccess: (result) => { void queryClient.invalidateQueries({ queryKey: ["job", id] }); void queryClient.invalidateQueries({ queryKey: ["jobs"] }); void queryClient.invalidateQueries({ queryKey: ["overview"] }); void queryClient.invalidateQueries({ queryKey: ["job-neighbors"] }); if (result.job_id !== Number(id)) navigate(`/jobs/${result.job_id}${back.startsWith("/jobs?") ? back.slice(5) : ""}`, { state: { back } }); } });
   const resend = useMutation({ mutationFn: () => apiRequest<unknown>(token, `/api/jobs/${id}/notification/retry`, { method: "POST" }), onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["job", id] }) });
@@ -106,6 +138,27 @@ function JobDetail({ token, canEdit }: {
   const shortCorrelation = job?.correlation_id && job.correlation_id.length > 18
     ? `${job.correlation_id.slice(0, 10)}…${job.correlation_id.slice(-5)}`
     : job?.correlation_id;
+  const fileCount = useMemo(() => {
+    if (!job) return 0;
+    let parsed: unknown = [];
+    try { parsed = job.changed_files ? JSON.parse(job.changed_files) : []; } catch { parsed = []; }
+    const changed = Array.isArray(parsed)
+      ? parsed.filter((item): item is { path: string } => typeof item === "object" && item !== null && typeof (item as { path?: unknown }).path === "string").map((item) => item.path)
+      : [];
+    const previewPaths = job.result?.preview?.files.map((item) => item.path) ?? [];
+    return new Set([...changed, ...previewPaths]).size;
+  }, [job]);
+  const executionNeedsAttention = Boolean(job && (["partial", "failed"].includes(job.status) || job.active_recovery_id));
+  const costNeedsAttention = Boolean(job?.result?.summary?.budget_exceeded || (coverage?.failed.length ?? 0) > 0);
+  const notificationFailed = job?.delivery?.status === "failed";
+  const tabs: { key: JobDetailTab; label: string; count?: number; dot?: "error" | "warning" }[] = [
+    { key: "result", label: "结论与发现", count: effectiveFindings.length },
+    { key: "comparison", label: "双评审对比" },
+    { key: "execution", label: "执行与恢复", dot: executionNeedsAttention ? "warning" : undefined },
+    { key: "cost", label: "覆盖与费用", dot: costNeedsAttention ? "warning" : undefined },
+    { key: "history", label: "文件与历史", count: fileCount > 0 ? fileCount : undefined },
+    { key: "notifications", label: "通知与尝试", dot: notificationFailed ? "error" : undefined },
+  ];
 
   return <div className="page job-detail-page">
     <JobNavigation token={token} id={Number(id)} back={back} />
@@ -167,7 +220,7 @@ function JobDetail({ token, canEdit }: {
         <div>
           <span>飞书通知</span>
           <div className="job-summary-val">
-            <a href="#job-notifications" className="job-summary-link"><Status value={job.delivery?.status ?? "未创建"} /></a>
+            <a href="#job-notifications" className="job-summary-link" onClick={(event) => { event.preventDefault(); selectTab("notifications"); }}><Status value={job.delivery?.status ?? "未创建"} /></a>
           </div>
         </div>
         <div>
@@ -185,36 +238,56 @@ function JobDetail({ token, canEdit }: {
         </div>
       </div>}
       <nav className="job-detail-jump" aria-label="任务详情分区">
-        <div className="job-detail-jump-links">
-          <a href="#job-result">结论与发现（{effectiveFindings.length}）</a>
-          <a href="#job-agent-comparison">双评审对比</a>
-          <a href="#job-execution" onClick={() => openDiagnostic("execution", "job-execution")}>执行与恢复</a>
-          <a href="#job-cost" onClick={() => openDiagnostic("cost", "job-cost")}>覆盖与费用</a>
-          <a href="#job-history" onClick={() => { const detail = document.getElementById("job-history"); if (detail instanceof HTMLDetailsElement) detail.open = true; }}>文件与历史</a>
-          <a href="#job-notifications">通知与尝试</a>
+        <div className="job-detail-jump-links" role="tablist" aria-label="任务详情页签">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.key;
+            return <button key={tab.key} type="button" role="tab" id={`job-tab-${tab.key}`}
+              aria-selected={active} aria-controls={`job-panel-${tab.key}`}
+              className={`job-detail-tab${active ? " is-active" : ""}`}
+              onClick={() => selectTab(tab.key)}>
+              <span>{tab.label}</span>
+              {tab.count != null && <span className="job-detail-tab-count">{tab.count}</span>}
+              {tab.dot && <span className={`job-detail-tab-dot is-${tab.dot}`} aria-hidden="true" />}
+            </button>;
+          })}
         </div>
         {job.correlation_id && <span className="job-correlation-inline" title={`关联编号（用于诊断包检索）：${job.correlation_id}`}>诊断 ID <code>{shortCorrelation}</code></span>}
       </nav>
       {download.error && <p className="form-error" role="alert">{download.error.message}</p>}
       {job.error && <div className="detail-error" role="alert">{job.error}<p>{["configuration", "ocr_configuration"].includes(job.failure_stage ?? "") ? <Link to="/settings?tab=model">检查模型配置 →</Link> : <Link to="/repositories">打开项目配置，查看接入诊断 →</Link>}</p></div>}
-      <GitLabGatePanel token={token} job={job} canEdit={canEdit} />
-      <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
-        {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} initialIssueState={openFindings ? "open" : "all"} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts })} />}
-      </section>
-      <AgentComparisonPanel token={token} jobId={job.id} canEdit={canEdit} />
-      <JobDiagnosticSections token={token} job={job} canEdit={canEdit} expanded={expanded} onExpanded={setExpanded} />
-      {job.result?.summary?.budget_exceeded && <p className="form-error">Token 预算已用尽，本次结果为部分覆盖</p>}
-      {canEdit && !job.effective_document && <GitLabPublications token={token} job={job} />}
-      <details id="job-history" className="advanced-panel"><summary>变更文件与排除范围</summary><JobFiles job={job} />      {job.result?.preview && excluded.length > 0 && <section className="section scope-preview-section"><div className="section-head"><h2>排除文件</h2><span>{excluded.length} 个文件未进入评审</span></div><ListTable rowKey="path" dataSource={excluded} pagination={false} scroll={{ x: 650 }} columns={[
-        { title: "文件", key: "path", render: (_, file) => <ListExcerpt text={file.path} /> },
-        { title: "原因", key: "reason", render: (_, file) => <ListExcerpt text={file.exclude_reason ?? "未说明"} /> },
-      ]} /></section>}
-</details>
-      <details className="advanced-panel"><summary>历史报告与对比</summary><AttemptReports token={token} job={job} key={`${job.id}-${job.attempts}`} /></details>
-      <div id="job-notifications" className="job-footer-grid job-detail-region">
-        <section className="section delivery-card"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
-        <AttemptTimeline job={job} />
-      </div>
+      {activeTab === "result" && <div id="job-panel-result" role="tabpanel" aria-labelledby="job-tab-result" className="job-tab-panel">
+        <GitLabGatePanel token={token} job={job} canEdit={canEdit} />
+        <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
+          {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} initialIssueState={openFindings ? "open" : "all"} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts })} />}
+        </section>
+        {canEdit && !job.effective_document && <GitLabPublications token={token} job={job} />}
+      </div>}
+      {activeTab === "comparison" && <div id="job-panel-comparison" role="tabpanel" aria-labelledby="job-tab-comparison" className="job-tab-panel">
+        <AgentComparisonPanel token={token} jobId={job.id} canEdit={canEdit} onViewResult={() => selectTab("result")} />
+      </div>}
+      {activeTab === "execution" && <div id="job-panel-execution" role="tabpanel" aria-labelledby="job-tab-execution" className="job-tab-panel">
+        <JobDiagnosticSections token={token} job={job} canEdit={canEdit} section="execution" />
+      </div>}
+      {activeTab === "cost" && <div id="job-panel-cost" role="tabpanel" aria-labelledby="job-tab-cost" className="job-tab-panel">
+        {job.result?.summary?.budget_exceeded && <p className="form-error">Token 预算已用尽，本次结果为部分覆盖</p>}
+        <JobDiagnosticSections token={token} job={job} canEdit={canEdit} section="cost" />
+      </div>}
+      {activeTab === "history" && <div id="job-panel-history" role="tabpanel" aria-labelledby="job-tab-history" className="job-tab-panel">
+        <div id="job-history" className="job-history-stack job-detail-region">
+          <JobFiles job={job} />
+          {job.result?.preview && excluded.length > 0 && <section className="section scope-preview-section"><div className="section-head"><h2>排除文件</h2><span>{excluded.length} 个文件未进入评审</span></div><ListTable rowKey="path" dataSource={excluded} pagination={false} scroll={{ x: 650 }} columns={[
+            { title: "文件", key: "path", render: (_, file) => <ListExcerpt text={file.path} /> },
+            { title: "原因", key: "reason", render: (_, file) => <ListExcerpt text={file.exclude_reason ?? "未说明"} /> },
+          ]} /></section>}
+          <AttemptReports token={token} job={job} key={`${job.id}-${job.attempts}`} />
+        </div>
+      </div>}
+      {activeTab === "notifications" && <div id="job-panel-notifications" role="tabpanel" aria-labelledby="job-tab-notifications" className="job-tab-panel">
+        <div id="job-notifications" className="job-footer-grid job-detail-region">
+          <section className="section delivery-card"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
+          <AttemptTimeline job={job} />
+        </div>
+      </div>}
     </>}
   </div>;
 }

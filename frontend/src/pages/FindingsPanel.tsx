@@ -1,6 +1,7 @@
 /** @description 任务发现按持久化反馈展示已处理和待处理；筛选保留原始索引，不修改跟进问题。 */
-import { Select, Tag } from "antd";
-import { useState } from "react";
+import { Button, Select, Tag } from "antd";
+import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { ReviewComment, ReviewJobDetail } from "../api/types";
@@ -8,7 +9,7 @@ import { formatCategory, formatSeverity } from "../ui/format";
 
 import { FindingActions, findingFeedbackOptions, isFindingHandled } from "./FindingActions";
 import type { FindingFeedbackChoice, FindingVerdict } from "./FindingActions";
-import { FindingDescription } from "./FindingDescription";
+import { FindingDescription, hasExpandableFindingSections } from "./FindingDescription";
 import "../styles/findings.css";
 
 const severityColors: Record<string, string> = { critical: "red", high: "red", medium: "gold", low: "blue" };
@@ -32,6 +33,8 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
   const [file, setFile] = useState("all");
   const [verdict, setVerdict] = useState("all");
   const [issueState, setIssueState] = useState<string>(initialIssueState);
+  const [expandAll, setExpandAll] = useState(false);
+  const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const files = [...new Set(comments.map((comment) => comment.path))].sort();
   // 筛选不改变原始索引；发现有反馈即已处理，跟进问题的修复记录不影响此视图。
   const visible = comments.map((comment, index) => ({ comment, index })).filter(({ comment, index }) =>
@@ -39,8 +42,22 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
     (file === "all" || comment.path === file) &&
     (issueState === "all" || (issueState === "handled" ? isFindingHandled(feedback[index]) : !isFindingHandled(feedback[index]))) &&
     (verdict === "all" || (feedback[index] === "fixed" ? "unmarked" : feedback[index] ?? "unmarked") === verdict)));
+  const hasExpandableDetails = useMemo(
+    () => comments.some((comment) => hasExpandableFindingSections(comment.content)),
+    [comments],
+  );
   const canSubmit = !pending && ["complete", "partial", "failed", "skipped"].includes(status);
   const filtersLocked = pending;
+  function toggleAllEvidence() {
+    setExpandAll((current) => !current);
+    setExpandedOverrides({});
+  }
+  function toggleCardEvidence(cardKey: string) {
+    setExpandedOverrides((current) => {
+      const currentlyExpanded = current[cardKey] ?? expandAll;
+      return { ...current, [cardKey]: !currentlyExpanded };
+    });
+  }
 
   return <section className="section findings-section">
     <div className="findings-head">
@@ -50,16 +67,21 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
         <div><Select size="small" disabled={filtersLocked} aria-label="发现的文件" value={file} onChange={setFile} options={[{ value: "all", label: "全部文件" }, ...files.map((value) => ({ value, label: value }))]} /></div>
         <div><Select size="small" disabled={filtersLocked} aria-label="发现的反馈" value={verdict} onChange={setVerdict} options={[{ value: "all", label: "全部反馈" }, { value: "unmarked", label: "未评价" }, ...findingFeedbackOptions.map(({ value, label }) => ({ value, label }))]} /></div>
         <div><Select size="small" virtual={false} disabled={filtersLocked} aria-label="发现的处理状态" value={issueState} onChange={setIssueState} options={[{ value: "all", label: "全部处理状态" }, { value: "open", label: "待处理" }, { value: "handled", label: "已处理" }]} /></div>
+        {hasExpandableDetails && <Button size="small" disabled={filtersLocked} className="finding-expand-all-btn"
+          icon={expandAll ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
+          onClick={toggleAllEvidence}>{expandAll ? "收起全部依据" : "展开全部依据"}</Button>}
       </div>}
     </div>
     {visible.length ? <div className="findings">{visible.map(({ comment, index }) => {
       const handled = isFindingHandled(feedback[index]);
-      return <article className="finding finding-card" aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={findingIds?.[index] ?? `${comment.path}-${index}`}>
+      const cardKey = findingIds?.[index] ?? `${comment.path}-${index}`;
+      const isExpanded = expandedOverrides[cardKey] ?? expandAll;
+      return <article className="finding finding-card" aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={cardKey}>
         <div className="finding-head">
           <div className="finding-meta"><strong>发现 {index + 1}</strong><Tag color={severityColors[comment.severity ?? ""]}>{formatSeverity(comment.severity)}</Tag><Tag>{formatCategory(comment.category)}</Tag><Tag color={handled ? "green" : "orange"} aria-label={`发现 ${index + 1} 的处理状态`}>{handled ? "已处理" : "待处理"}</Tag></div>
-          <span className="mono finding-path">{comment.path}{comment.start_line ? `:${comment.start_line}` : ""}</span>
+          <span className="mono finding-path" title={`${comment.path}${comment.start_line ? `:${comment.start_line}` : ""}`}>{comment.path}{comment.start_line ? `:${comment.start_line}` : ""}</span>
         </div>
-        <div className="finding-body">{findingSources?.[index] && <small className="finding-source">{findingSources[index]}</small>}<FindingDescription content={comment.content} /></div>
+        <div className="finding-body">{findingSources?.[index] && <small className="finding-source">{findingSources[index]}</small>}<FindingDescription content={comment.content} compact={!isExpanded} onToggleExpand={() => toggleCardEvidence(cardKey)} expandDisabled={filtersLocked} /></div>
         <div className="finding-footer">
           {issueIds[index] ? <Link className="finding-issue-link" to={`/issues?issue=${issueIds[index]}`}>
             跟进问题 #{issueIds[index]}

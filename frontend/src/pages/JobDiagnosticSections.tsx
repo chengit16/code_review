@@ -8,13 +8,14 @@ import { ModelUsage } from "./ModelUsage";
 import { ReviewFailureAnalysis } from "./ReviewFailureAnalysis";
 import { ReviewRecoveryPanel } from "./ReviewRecoveryPanel";
 
-/** 成功任务保留锚点和全部证据，折叠不改变失败恢复、调用或计费语义。 */
-export function JobDiagnosticSections({ token, job, canEdit, expanded, onExpanded }: {
+/** 成功任务保留锚点和全部证据，按独立页签展示时直接展开；保留组合折叠模式兼容旧调用。 */
+export function JobDiagnosticSections({ token, job, canEdit, expanded = [], onExpanded, section = "all" }: {
   /** 内存管理会话。 */ token: string;
   /** 当前任务完整事实。 */ job: ReviewJobDetail;
   /** 控制管理动作显示；后端仍负责授权。 */ canEdit: boolean;
-  /** 由详情导航打开指定分区。 */ expanded: string[];
-  /** 保留当前展开状态。 */ onExpanded: (keys: string[]) => void;
+  /** 由详情导航打开指定分区。 */ expanded?: string[];
+  /** 保留当前展开状态。 */ onExpanded?: (keys: string[]) => void;
+  /** 独立 Tab 渲染指定分区，默认渲染全部。 */ section?: "all" | "execution" | "cost";
 }) {
   const coverage = job.result?.manifest?.coverage;
   const excluded = job.result?.preview?.files.filter((file) => !file.will_review) ?? [];
@@ -33,8 +34,10 @@ export function JobDiagnosticSections({ token, job, canEdit, expanded, onExpande
         </section>
       </div>
 </>;
+  if (section === "execution") return execution;
+  if (section === "cost") return cost;
   if (job.status !== "complete") return <>{execution}{cost}</>;
-  return <Collapse activeKey={expanded} onChange={(keys) => onExpanded(Array.isArray(keys) ? keys : [keys])} items={[
+  return <Collapse activeKey={expanded} onChange={(keys) => onExpanded?.(Array.isArray(keys) ? keys : [keys])} items={[
     { key: "execution", label: "执行明细与恢复记录", forceRender: true, children: execution },
     { key: "cost", label: "覆盖与费用明细", forceRender: true, children: cost },
   ]} />;

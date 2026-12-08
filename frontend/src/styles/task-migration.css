@@ -97,10 +97,24 @@
 .job-summary-val .status { width: auto; }
 .job-summary-sub { color: var(--color-muted); font-size: 12px; }
 .job-summary-link { text-decoration: none; }
-.job-detail-jump { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 8px 0 14px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--color-border); border-radius: 0; background: color-mix(in srgb, var(--color-bg, #f6f7f9) 95%, transparent); box-shadow: none; backdrop-filter: blur(8px); }
-.job-detail-jump-links { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
-.job-detail-jump a { display: inline-flex; min-height: 36px; align-items: center; padding: 6px 2px; border-bottom: 2px solid transparent; border-radius: 0; color: var(--color-muted); font-size: 13px; font-weight: 500; text-decoration: none; margin-bottom: -1px; }
-.job-detail-jump a:hover, .job-detail-jump a:focus-visible { background: transparent; border-bottom-color: var(--color-accent); color: var(--color-accent); outline-color: var(--color-accent); }
+.job-detail-jump { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0 16px; padding: 0 2px; border: 0; border-bottom: 1px solid var(--color-border); border-radius: 0; background: color-mix(in srgb, var(--color-bg, #f6f7f9) 96%, transparent); box-shadow: none; backdrop-filter: blur(8px); }
+.job-detail-jump-links { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 18px; }
+.job-detail-tab { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 8px 2px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--color-muted); font: inherit; font-size: 13.5px; font-weight: 500; cursor: pointer; transition: color .15s ease, border-color .15s ease; }
+.job-detail-tab:hover, .job-detail-tab:focus-visible { color: var(--color-accent); outline: none; }
+.job-detail-tab:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-accent) 35%, transparent); border-radius: 4px 4px 0 0; }
+.job-detail-tab.is-active { border-bottom-color: var(--color-accent); color: var(--color-accent); font-weight: 600; }
+.job-detail-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--color-surface-subtle); border: 1px solid var(--color-border); color: var(--color-muted); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.job-detail-tab.is-active .job-detail-tab-count { background: #e6f4ff; border-color: #91caff; color: var(--color-accent); }
+.job-detail-tab-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.job-detail-tab-dot.is-warning { background: #fa8c16; }
+.job-detail-tab-dot.is-error { background: #ff4d4f; }
+.job-tab-panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.job-tab-panel > .section,
+.job-tab-panel > .job-detail-region > .section,
+.job-tab-panel > .job-detail-region,
+.job-tab-panel > .job-footer-grid { margin-top: 0; }
+.job-history-stack { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.job-history-stack > .section { margin-top: 0; }
 .job-correlation-inline { font-size: 12px; color: var(--color-muted); white-space: nowrap; }
 .job-correlation-inline code { font-size: 11.5px; color: var(--color-ink); }
 .job-detail-region { scroll-margin-top: 56px; }
@@ -136,8 +150,9 @@
   .issue-search { grid-template-columns: minmax(0, 1fr) auto; }
   .issue-table-card .ant-pagination { justify-content: flex-start; }
   .event-pagination { overflow-x: auto; }
-  .job-detail-jump { top: 0; gap: 2px; padding: 5px; overflow-x: auto; flex-wrap: nowrap; }
-  .job-detail-jump a { flex: 0 0 auto; padding-inline: 8px; font-size: 12px; }
+  .job-detail-jump { top: 0; gap: 6px; padding: 4px 2px; overflow-x: auto; flex-wrap: nowrap; }
+  .job-detail-jump-links { flex-wrap: nowrap; gap: 12px; }
+  .job-detail-tab { flex: 0 0 auto; padding-inline: 4px; font-size: 12.5px; white-space: nowrap; }
   .premerge-drawer .ant-drawer-content-wrapper { width: 100vw !important; }
   .premerge-drawer .ant-drawer-body { padding: 12px; }
   .history-filter-grid { grid-template-columns: minmax(0, 1fr); }
