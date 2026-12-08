@@ -196,12 +196,13 @@ def test_gate_lifecycle_pipeline_binding_summary_and_inline_filter(
 
     monkeypatch.setattr("ocr_manager.gitlab_gate_sync.GitLabClient", FakeGitLab)
 
-    # 1. 入队后同步 pending，准确挂到 head_pipeline #9001。
+    # 1. 入队后同步 pending，准确挂到 head_pipeline #9001 且不携带冲突的源分支 ref。
     pending_item = next_gate_sync(store)
     assert pending_item is not None and pending_item["desired_state"] == "pending"
     sync_one_gate(store, settings, pending_item)
     assert status_calls[-1]["state"] == "pending"
     assert status_calls[-1]["pipeline_id"] == 9001
+    assert status_calls[-1]["ref"] is None
     assert status_calls[-1]["name"] == "open-code-review/gate"
     assert next_gate_summary(store) is None
 
@@ -396,3 +397,75 @@ def test_multi_worker_route_b_gate_transitions(client: TestClient, settings: Set
     assert detail["gitlab_gate"]["decision"] == "blocked_findings"
     assert detail["gitlab_gate"]["desired_state"] == "failed"
     assert [item["comment_index"] for item in detail["publications"]] == [0]
+
+
+def test_gate_sync_handles_mr_pipeline_ref_and_branch_fallback(
+    client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MR 流水线命中 pipeline_id 时省略 ref 避免 404，无 head_pipeline 时回退源分支。"""
+
+    store, repository_id = _setup_premerge_repo(client, settings)
+    calls: list[dict[str, Any]] = []
+    mr_payloads: dict[int, dict[str, Any]] = {
+        41: {
+            "state": "opened",
+            "sha": SHA_1,
+            "source_branch": "feature/mr-pipeline",
+            "target_branch": "main",
+            "target_project_id": 42,
+            "head_pipeline": {
+                "id": 94506,
+                "sha": SHA_1,
+                "ref": "refs/merge-requests/41/head",
+                "project_id": 42,
+            },
+        },
+        42: {
+            "state": "opened",
+            "sha": SHA_2,
+            "source_branch": "feature/no-ci",
+            "target_branch": "main",
+            "target_project_id": 42,
+            "head_pipeline": None,
+        },
+    }
+
+    class FakeGitLab:
+        """分别模拟 merge_request_event 流水线与无流水线两类 MR。"""
+
+        def __init__(self, _base: str, _token: str) -> None:
+            pass
+
+        def get_merge_request(self, _project: int, iid: int) -> dict[str, Any]:
+            return mr_payloads[iid]
+
+        def set_commit_status(
+            self,
+            _project_id: int,
+            sha: str,
+            *,
+            state: str,
+            name: str,
+            description: str,
+            target_url: str | None = None,
+            ref: str | None = None,
+            pipeline_id: int | None = None,
+        ) -> dict[str, Any]:
+            calls.append({"sha": sha, "state": state, "ref": ref, "pipeline_id": pipeline_id})
+            return {"state": state, "pipeline_id": pipeline_id or 8888}
+
+    monkeypatch.setattr("ocr_manager.gitlab_gate_sync.GitLabClient", FakeGitLab)
+
+    assert enqueue_premerge(store, repository_id, 41, SHA_1) is True
+    first = next_gate_sync(store)
+    assert first is not None
+    sync_one_gate(store, settings, first)
+    assert calls[-1]["pipeline_id"] == 94506
+    assert calls[-1]["ref"] is None
+
+    assert enqueue_premerge(store, repository_id, 42, SHA_2) is True
+    second = next_gate_sync(store)
+    assert second is not None
+    sync_one_gate(store, settings, second)
+    assert calls[-1]["pipeline_id"] is None
+    assert calls[-1]["ref"] == "feature/no-ci"

@@ -163,16 +163,24 @@ def sync_one_gate(store: Store, settings: Settings, item: dict[str, Any]) -> Non
             return
 
         # 2. 优先绑定 MR 当前生效的 head_pipeline，避免与项目 .gitlab-ci.yml 冲突。
+        # 已确定 pipeline_id 时不再同时传 source_branch 作为 ref：
+        # merge_request_event 流水线的 ref 为 refs/merge-requests/<iid>/head，
+        # 同时传源分支名会导致 GitLab 按 sha + ref + pipeline_id 交集查询返回 404。
         head_pipeline = mr.get("head_pipeline")
         pipeline_id: int | None = None
         if (
             isinstance(head_pipeline, dict)
             and head_pipeline.get("sha") == item["head_sha"]
             and isinstance(head_pipeline.get("id"), int)
+            and head_pipeline.get("project_id") in (None, repository["project_id"])
         ):
             pipeline_id = int(head_pipeline["id"])
         source_branch = mr.get("source_branch")
-        ref = source_branch if isinstance(source_branch, str) and source_branch else None
+        ref = (
+            None
+            if pipeline_id is not None
+            else (source_branch if isinstance(source_branch, str) and source_branch else None)
+        )
 
         # 3. 写入外部流水线状态并记录已确认的流水线 ID。
         response = gitlab.set_commit_status(

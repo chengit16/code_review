@@ -184,3 +184,13 @@ def test_model_gateway_failure_is_not_reported_as_save_validation(
         check_model_connection(settings, tmp_path / "check")
     assert "不是保存配置时的字段校验" in str(error.value)
     assert "private-model-key" not in str(error.value)
+
+
+def test_gitlab_gate_permission_error_is_preserved() -> None:
+    """开启 MR 门禁的令牌权限不足提示直接透传，不误报为配置与目标不匹配。"""
+
+    message = "GitLab 令牌权限不足：开启 MR 合并门禁需 Developer 及以上角色与 api scope"
+    assert checks.connection_error("gitlab", ValueError(message)) == message
+    assert checks.connection_error("gitlab", ValueError("GitLab 项目或目标分支与配置不符")) == (
+        "gitlab 配置与目标不匹配"
+    )

@@ -35,6 +35,8 @@ def connection_error(kind: str, error: Exception) -> str:
     if isinstance(error, ValueError):
         if str(error) == "飞书 Hook 尚未配置":
             return str(error)
+        if kind == "gitlab" and str(error).startswith("GitLab 令牌权限不足"):
+            return str(error)
         return f"{kind} 配置与目标不匹配"
     if kind == "model" and isinstance(error, RuntimeError) and str(error).startswith("OCR 模型"):
         return str(error)
