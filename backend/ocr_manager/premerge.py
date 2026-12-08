@@ -142,16 +142,10 @@ def description_digest(value: Any) -> str | None:
 
 
 def invalidate_premerge(store: Store, repository_id: int, mr_iid: int) -> None:
-    """关闭事件先撤销旧结论，再让 Worker 复核是否其实已被重新打开。"""
+    """关闭事件直接撤销旧结论并取消未完成任务，不新建空跑复核任务。"""
 
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        latest = db.execute(
-            """SELECT commit_sha AS head_sha,context_hint,status,target_branch FROM review_jobs
-            WHERE repository_id=? AND mr_iid=? AND source='premerge' AND superseded=0
-            ORDER BY id DESC LIMIT 1""",
-            (repository_id, mr_iid),
-        ).fetchone()
         supersede(db, repository_id, mr_iid)
         db.execute(
             """UPDATE premerge_reviews SET status='superseded',
@@ -159,25 +153,6 @@ def invalidate_premerge(store: Store, repository_id: int, mr_iid: int) -> None:
             AND status!='superseded'""",
             (repository_id, mr_iid),
         )
-        enabled = db.execute(
-            "SELECT enabled FROM premerge_settings WHERE repository_id=?", (repository_id,)
-        ).fetchone()
-        if latest and latest["status"] != "superseded" and enabled and enabled["enabled"]:
-            cursor = db.execute(
-                """INSERT INTO premerge_reviews
-                (repository_id,mr_iid,head_sha,context_hint,execution_policy,target_branch)
-                VALUES(?,?,?,?,?,?)""",
-                (
-                    repository_id,
-                    mr_iid,
-                    latest["head_sha"],
-                    latest["context_hint"],
-                    premerge_policy(db, repository_id),
-                    latest["target_branch"],
-                ),
-            )
-            assert cursor.lastrowid is not None
-            attach_premerge(db, cursor.lastrowid)
 
 
 def enqueue_premerge(

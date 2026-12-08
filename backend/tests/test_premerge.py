@@ -176,7 +176,7 @@ def test_premerge_cancel_and_retry_latest_version(client: TestClient,
 
 
 def test_closed_mr_invalidates_without_postmerge_enabled(client: TestClient) -> None:
-    """关闭 MR 时不依赖合并后开关，已有预审必须失效。"""
+    """关闭 MR 时不依赖合并后开关，已有预审必须失效且不新建复核任务；重新打开可再次入队。"""
 
     repo_id = create_repository(client)
     client.put(f"/api/repositories/{repo_id}/premerge", headers=ADMIN,
@@ -187,9 +187,17 @@ def test_closed_mr_invalidates_without_postmerge_enabled(client: TestClient) -> 
     client.post(url, headers=WEBHOOK, json=payload("a" * 40))
     assert client.post(url, headers=WEBHOOK, json=payload("a" * 40, "close")).json() == {
         "status": "ignored"}
-    # 关闭事件可能乱序到达；旧结果已失效，复核任务由 Worker 确认 MR 实际状态。
     assert [row["status"] for row in client.get("/api/premerge-reviews",
-            headers=ADMIN).json()[:2]] == ["queued", "superseded"]
+            headers=ADMIN).json()] == ["superseded"]
+    jobs = client.get("/api/jobs", headers=ADMIN).json()
+    assert len(jobs) == 1
+    assert jobs[0]["status"] == "cancelled"
+    detail = client.get(f"/api/jobs/{jobs[0]['id']}", headers=ADMIN).json()
+    assert detail["superseded"] == 1
+    assert client.post(url, headers=WEBHOOK, json=payload("a" * 40, "reopen")).json() == {
+        "status": "queued"}
+    assert [row["status"] for row in client.get("/api/premerge-reviews",
+            headers=ADMIN).json()] == ["queued", "superseded"]
 
 
 def test_worker_uses_full_range_and_requeues_authoritative_head(
