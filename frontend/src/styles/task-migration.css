@@ -124,7 +124,7 @@
 .job-detail-region { scroll-margin-top: 56px; }
 .jobs-gate-tag { margin: 2px 0 0 !important; font-size: 11px !important; line-height: 18px !important; }
 .jobs-ref-input { min-width: 0; width: 100%; }
-.job-file-path { display: block; font-size: 12.5px; line-height: 1.55; color: var(--color-ink); word-break: break-all; }
+.job-file-path { display: block; font-size: 12.5px; line-height: 1.55; color: var(--color-ink); word-break: normal; overflow-wrap: anywhere; }
 .dashboard-view-bar { display: flex; align-items: center; justify-content: flex-start; margin: 2px 0 0; }
 .dashboard-view-bar .ant-segmented { background: #e9edf3; padding: 3px; }
 .premerge-drawer .ant-drawer-body { padding: 18px; }
