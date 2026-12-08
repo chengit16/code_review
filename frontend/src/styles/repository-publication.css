@@ -174,7 +174,7 @@
 .repository-webhook-item { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .repository-webhook-label { font-size: 12px; color: var(--color-muted); }
 .repository-webhook-inline { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.repository-webhook-inline code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 3px 8px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); }
+.repository-webhook-inline code { flex: 1 1 auto; min-width: 0; display: inline-flex; align-items: center; min-height: 32px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface); }
 .overview-onboarding-card { margin-bottom: 16px; border-color: #bae0ff; background: linear-gradient(180deg, #f8fbff 0%, #ffffff 100%); }
 .overview-onboarding-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .overview-onboarding-step { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-surface); }

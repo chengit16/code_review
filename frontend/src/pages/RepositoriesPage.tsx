@@ -357,7 +357,7 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
               <span className="repository-webhook-label">回调地址</span>
               <div className="repository-webhook-inline">
                 <code className="mono">{editing.webhook_url}</code>
-                <Button size="small" icon={callbackCopied ? <Check size={13} /> : <Copy size={13} />} onClick={() => void copyCallback(editing.webhook_url)}>{callbackCopied ? "已复制" : "复制"}</Button>
+                <Button icon={callbackCopied ? <Check size={14} /> : <Copy size={14} />} onClick={() => void copyCallback(editing.webhook_url)}>{callbackCopied ? "已复制" : "复制"}</Button>
               </div>
             </div>
             <div className="repository-webhook-item">

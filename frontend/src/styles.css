@@ -318,10 +318,10 @@ input:not(:where([class^="ant-"], [class*=" ant-"])):focus, button:not(:where([c
 .scope-badge--excluded { background: var(--color-warning-soft); color: var(--color-warning); }
 .attempt-report-section { padding: 18px 20px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); }
 .attempt-report-section .section-head { min-height: 28px; margin-bottom: 14px; }
-.attempt-toolbar { display: grid; grid-template-columns: minmax(170px, .95fr) auto minmax(150px, .7fr) minmax(170px, .95fr) auto; align-items: end; gap: 10px; }
-.attempt-toolbar > label.attempt-field { display: grid; gap: 6px; min-width: 0; color: var(--color-ink); font-size: 13px; font-weight: 600; }
+.attempt-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.attempt-toolbar > label.attempt-field { display: grid; gap: 6px; flex: 0 1 180px; min-width: 140px; color: var(--color-ink); font-size: 13px; font-weight: 600; }
 .attempt-toolbar > label.attempt-field > span { line-height: 1.4; }
-.attempt-toolbar .select-field { display: grid; gap: 6px; min-width: 0; }
+.attempt-toolbar .select-field { display: grid; gap: 6px; flex: 1 1 200px; max-width: 280px; min-width: 160px; }
 .attempt-download, .attempt-compare-btn { align-self: end; }
 .attempt-comparison { margin-top: 17px; padding-top: 15px; border-top: 1px solid var(--color-border); }
 .comparison-summary { display: flex; flex-wrap: wrap; gap: 8px; }
