@@ -22,17 +22,21 @@ export function AttemptReports({ token, job }: {
   const options = job.attempt_history.map((item) => ({ value: String(item.attempt_number), label: `第 ${item.attempt_number} 次 · ${item.status}` }));
   const [before, setBefore] = useState(options.at(-1)?.value ?? "1");
   const [after, setAfter] = useState(options[0]?.value ?? "1");
+  const [crossJob, setCrossJob] = useState(false);
   const [other, setOther] = useState("");
   const download = useMutation({ mutationFn: () => downloadTaskReport(token, job.id, Number(before)) });
-  const compare = useMutation({ mutationFn: () => apiRequest<Comparison>(token, `/api/jobs/${job.id}/comparison?before=${before}&after=${after}${other ? `&other_job_id=${other}` : ""}`) });
+  const compare = useMutation({ mutationFn: () => apiRequest<Comparison>(token, `/api/jobs/${job.id}/comparison?before=${before}&after=${after}${crossJob && other ? `&other_job_id=${other}` : ""}`) });
   if (!options.length) return null;
   return <section className="section attempt-report-section">
-    <div className="section-head"><h2>历史报告与对比</h2><span>可下载任一次报告，或比较发现变化</span></div>
+    <div className="section-head">
+      <h2>历史报告与对比</h2>
+      <Button type="link" size="small" onClick={() => { setCrossJob((value) => !value); setOther(""); }}>{crossJob ? "收起跨任务对比" : "跨任务对比"}</Button>
+    </div>
     <div className="attempt-toolbar">
       <SelectField label="基准尝试" value={before} onValueChange={setBefore} options={options} />
       <Button className="attempt-download" icon={<Download size={15} />} title="下载此次报告与配置快照" aria-label="下载历史报告" loading={download.isPending} disabled={download.isPending} onClick={() => download.mutate()} />
-      <label className="attempt-field"><span>其他任务 ID（可选）</span><Input type="number" min={1} value={other} onChange={(event) => setOther(event.target.value)} placeholder={String(job.id)} /></label>
-      {other ? <label className="attempt-field"><span>对比尝试</span><Input type="number" min={1} value={after} onChange={(event) => setAfter(event.target.value)} /></label> : <SelectField label="对比尝试" value={after} onValueChange={setAfter} options={options} />}
+      {crossJob && <label className="attempt-field"><span>对比任务 ID</span><Input type="number" min={1} value={other} onChange={(event) => setOther(event.target.value)} placeholder={String(job.id)} /></label>}
+      {crossJob && other ? <label className="attempt-field"><span>对比尝试</span><Input type="number" min={1} value={after} onChange={(event) => setAfter(event.target.value)} /></label> : <SelectField label="对比尝试" value={after} onValueChange={setAfter} options={options} />}
       <Button type="default" className="attempt-compare-btn" icon={<GitCompare size={15} />} loading={compare.isPending} disabled={compare.isPending} onClick={() => compare.mutate()}>比较结果</Button>
     </div>
     {(compare.error || download.error) && <p className="form-error" role="alert">{(compare.error || download.error)?.message}</p>}

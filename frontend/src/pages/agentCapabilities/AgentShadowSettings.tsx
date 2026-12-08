@@ -156,6 +156,19 @@ function ShadowEditor({
       </Row>
 
       <Form layout="vertical" disabled={save.isPending} onFinish={() => save.mutate()}>
+        {!input.auto_shadow_enabled ? (
+          <Card size="small" title="全量仓库自动影子双跑">
+            <div className="agent-settings-list-heading">
+              <span>当前未开启全量影子双跑，开启后可配置独立并发、模型分工、日预算熔断与每日定时进化。</span>
+              <Switch
+                id="shadow-auto-enabled"
+                aria-label="开启全量仓库自动影子双跑"
+                checked={input.auto_shadow_enabled}
+                onChange={(checked) => draft.setValue({ ...input, auto_shadow_enabled: checked })}
+              />
+            </div>
+          </Card>
+        ) : (
         <div className="agent-shadow-grid">
           <Card size="small" title="全量并发双跑与模型分工">
             <Row gutter={12}>
@@ -360,6 +373,7 @@ function ShadowEditor({
             />
           </Card>
         </div>
+        )}
 
         <footer className="agent-shadow-save-bar">
           <span className={`repository-footer-status${draft.dirty ? " is-dirty" : save.isSuccess ? " is-saved" : ""}`} role="status">

@@ -1,7 +1,7 @@
 /** @description 同页维护 GitLab 项目、Webhook 与评审开关；飞书和模型配置独立。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Checkbox, Collapse, Divider, Drawer, Input, Select, Switch, Tag, Tooltip } from "antd";
+import { Button, Card, Checkbox, Divider, Drawer, Select, Switch, Tag, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
 import { Check, ChevronDown, ChevronUp, Copy, HelpCircle, Plus, RotateCcw, X } from "lucide-react";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -18,7 +18,6 @@ import { Modal } from "../ui/Modal";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
 import { ReadFeedback } from "../ui/ReadFeedback";
-import { SelectField } from "../ui/SelectField";
 import { confirmDiscard, UnsavedChangesGuard } from "../ui/UnsavedChangesGuard";
 import { copyText } from "../ui/clipboard";
 import { formatTime } from "../ui/format";
@@ -44,7 +43,7 @@ type RepositoryEditSection = "connection" | "review" | "agent" | "publication" |
 const initial: RepositoryInput = {
   name: "", gitlab_url: "", project_id: 0, remote_url: "", target_branch: "", target_branches: [],
   path_with_namespace: "", gitlab_token: "", enable_merge_requests: false,
-  enable_default_branch_pushes: true, auth_kind: "secret",
+  enable_default_branch_pushes: true, premerge_enabled: true, auth_kind: "secret",
 };
 
 /** 保存项目接入配置，密钥提交成功后立即从表单内存清除。 */
@@ -348,19 +347,27 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
             </div>
           </div>}
         />
-        <div className="repository-webhook-collapse">
-          <Collapse ghost size="small" items={[{
-            key: "webhook",
-            label: <div className="repository-webhook-collapse-head"><span>Webhook 密钥与高级鉴权</span><span className="repository-form-card-meta">{(editForm.auth_kind ?? editing.auth_kind) === "signing" ? "Signing token" : "Secret token"} · 点击展开查看或轮换密钥</span></div>,
-            children: <div className="form-grid repository-webhook-grid">
-              <SelectField label="鉴权方式" value={editForm.auth_kind ?? editing.auth_kind} onValueChange={(value) => setEditForm((current) => ({ ...current, auth_kind: value === "signing" ? "signing" : "secret" }))} options={[{ value: "secret", label: "Secret token" }, { value: "signing", label: "Signing token" }]} />
-              <label>新 Webhook Token<Input.Password autoComplete="new-password" value={editForm.webhook_token ?? ""} onChange={(event) => setEditForm((current) => ({ ...current, webhook_token: event.target.value }))} placeholder="留空则保留" required={editForm.auth_kind === "signing" && editing.auth_kind !== "signing"} /></label>
-              <div className="webhook-editor wide"><div className="webhook-editor-callback"><span>回调地址</span><code>{editing.webhook_url}</code></div><div><span>当前 Token</span><WebhookTokenCell key={`${editing.id}-${tokenRevision}`} token={token} repositoryId={editing.id} repositoryName={editing.name} /></div><Button icon={<RotateCcw size={15} />} disabled={rotate.isPending || editing.auth_kind !== "secret"} onClick={() => rotateToken(editing)}>重新生成 Secret</Button></div>
-              {rotate.error && <p className="form-error wide" role="alert">{rotate.error.message}</p>}
-              {rotate.isSuccess && <p className="form-success wide" role="status">Secret 已更新，请同步修改 GitLab Webhook</p>}
-            </div>,
-          }]} />
-        </div>
+        <section className="repository-webhook-card" aria-label="GitLab Webhook 凭证">
+          <div className="repository-webhook-card-head">
+            <h3>GitLab Webhook 接入凭证</h3>
+            <Button size="small" icon={<RotateCcw size={14} />} disabled={rotate.isPending || editing.auth_kind !== "secret"} onClick={() => rotateToken(editing)}>重新生成 Secret</Button>
+          </div>
+          <div className="repository-webhook-card-grid">
+            <div className="repository-webhook-item">
+              <span className="repository-webhook-label">回调地址</span>
+              <div className="repository-webhook-inline">
+                <code className="mono">{editing.webhook_url}</code>
+                <Button size="small" icon={callbackCopied ? <Check size={13} /> : <Copy size={13} />} onClick={() => void copyCallback(editing.webhook_url)}>{callbackCopied ? "已复制" : "复制"}</Button>
+              </div>
+            </div>
+            <div className="repository-webhook-item">
+              <span className="repository-webhook-label">Webhook Secret</span>
+              <WebhookTokenCell key={`${editing.id}-${tokenRevision}`} token={token} repositoryId={editing.id} repositoryName={editing.name} />
+            </div>
+          </div>
+          {rotate.error && <p className="form-error" role="alert">{rotate.error.message}</p>}
+          {rotate.isSuccess && <p className="form-success" role="status">Secret 已更新，请同步修改 GitLab Webhook</p>}
+        </section>
         <div className="repository-checks-summary" role="region" aria-label="当前连接验证状态">
           <div className="repository-checks-summary-left">
             <span className="repository-checks-summary-label">连接验证状态</span>

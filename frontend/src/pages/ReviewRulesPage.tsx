@@ -14,7 +14,6 @@ import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
 import { formatTime } from "../ui/format";
 import { RulePreviewPanel } from "./RulePreviewPanel";
-import { ReviewFeedbackPanel } from "./ReviewFeedbackPanel";
 import { UnsavedChangesGuard } from "../ui/UnsavedChangesGuard";
 import { ReviewRuleEditor } from "./ReviewRuleEditor";
 
@@ -114,7 +113,7 @@ export function ReviewRulesPage({ token, embedded = false }: {
       <ReviewRuleEditor value={form} includeText={includeText} excludeText={excludeText} scopeName={scopeName} configured={Boolean(current)} dirty={dirty} busy={busy} saving={save.isPending} error={localError || save.error?.message || remove.error?.message} feedback={feedback}
         onChange={setForm} onIncludeChange={setIncludeText} onExcludeChange={setExcludeText} onSubmit={submit} onDelete={() => { if (window.confirm("确定删除当前范围的评审规则配置？")) remove.mutate(); }} />
       <Collapse className="review-rule-secondary" items={[
-        { key: "preview", label: "规则预览与反馈", children: <div className="review-rule-secondary-content"><ReviewFeedbackPanel token={token} repositoryId={repositoryId} /><RulePreviewPanel token={token} scopeRepositoryId={repositoryId} repositories={repositories.data ?? []} dirty={dirty} /></div> },
+        { key: "preview", label: "规则生效预览", children: <div className="review-rule-secondary-content"><RulePreviewPanel token={token} scopeRepositoryId={repositoryId} repositories={repositories.data ?? []} dirty={dirty} /></div> },
         { key: "history", label: `版本历史${revisions.data?.length ? `（最近 ${revisions.data.length} 条）` : " · 最近 50 次变更"}`, children: <section className="rule-workspace rule-history" aria-label="版本历史">
         <QueryState loading={revisions.isLoading} error={revisions.error} />
         {restore.error && <p className="form-error" role="alert">{restore.error.message}</p>}

@@ -89,7 +89,8 @@ it("不确定响应后保留同一源版本、预算和幂等键，不自动调�
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "继续审核剩余部分" }));
   const dialog = screen.getByRole("dialog");
-  await user.type(within(dialog).getByLabelText("本批 Token 上限"), "1000");
+  await user.click(within(dialog).getByRole("button", { name: "推荐 1000" }));
+  expect(within(dialog).getByLabelText("本批 Token 上限")).toHaveValue(1000);
   await user.click(within(dialog).getByRole("button", { name: "确认并排队" }));
   await within(dialog).findByRole("alert");
   expect(create).toHaveBeenCalledTimes(1);
@@ -107,7 +108,9 @@ it("随机标识不可生成时在确认框解释且不提交，恢复后可以�
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "继续审核剩余部分" }));
   const dialog = within(screen.getByRole("dialog"));
-  await user.type(dialog.getByLabelText("本批 Token 上限"), "1000");
+  const tokenInput = dialog.getByLabelText("本批 Token 上限");
+  await user.clear(tokenInput);
+  await user.type(tokenInput, "1000");
   await user.click(dialog.getByRole("button", { name: "确认并排队" }));
   expect(dialog.getByRole("alert")).toHaveTextContent("无法生成安全的请求标识");
   expect(create).not.toHaveBeenCalled();

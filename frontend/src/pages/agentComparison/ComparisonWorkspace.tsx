@@ -157,17 +157,28 @@ export function ComparisonWorkspace({ comparison, canEdit, onEdit, onCurationVer
       </section>
     </div>
     <section className="agent-human-review" aria-label="人工整理">
-      <div className="agent-comparison-controls"><h3>人工整理</h3>{editable && <Space wrap>
-        {ocr.findings.length > 0 && agent.findings.length > 0 && <Button size="small" onClick={() => addRecord("match")}>建立同根因组</Button>}
-        <Button size="small" onClick={() => addRecord("missed")}>补录共同漏报</Button>
-      </Space>}</div>
-      {document.matches.length > 0 && <><h4>已确认同根因</h4><ul>{document.matches.map((item) => renderGroup(item, false))}</ul></>}
-      {suggestions.length > 0 && <><h4>同位置待核对</h4><ul>{suggestions.map((item) => renderGroup(item, true))}</ul></>}
-      {document.missed.length > 0 && <><h4>共同漏报</h4><ul>{document.missed.map((item) => <li key={item.id} className="agent-curation-row">
-        <div><strong>{item.title}</strong><FindingLocation finding={item} />{item.note && <p>{item.note}</p>}</div>
-        {editable && <Button size="small" onClick={() => onEdit({ kind: "missed", value: item })}>编辑漏报</Button>}
-      </li>)}</ul></>}
-      {!document.matches.length && !suggestions.length && !document.missed.length && <p>暂无匹配或共同漏报记录。</p>}
+      <Collapse
+        ghost
+        size="small"
+        defaultActiveKey={document.matches.length || suggestions.length || document.missed.length ? ["human-review"] : []}
+        items={[{
+          key: "human-review",
+          label: `人工整理（同根因 ${document.matches.length} · 待核对 ${suggestions.length} · 漏报 ${document.missed.length}）`,
+          children: <>
+            {editable && <div className="agent-comparison-controls"><Space wrap>
+              {ocr.findings.length > 0 && agent.findings.length > 0 && <Button size="small" onClick={() => addRecord("match")}>建立同根因组</Button>}
+              <Button size="small" onClick={() => addRecord("missed")}>补录共同漏报</Button>
+            </Space></div>}
+            {document.matches.length > 0 && <><h4>已确认同根因</h4><ul>{document.matches.map((item) => renderGroup(item, false))}</ul></>}
+            {suggestions.length > 0 && <><h4>同位置待核对</h4><ul>{suggestions.map((item) => renderGroup(item, true))}</ul></>}
+            {document.missed.length > 0 && <><h4>共同漏报</h4><ul>{document.missed.map((item) => <li key={item.id} className="agent-curation-row">
+              <div><strong>{item.title}</strong><FindingLocation finding={item} />{item.note && <p>{item.note}</p>}</div>
+              {editable && <Button size="small" onClick={() => onEdit({ kind: "missed", value: item })}>编辑漏报</Button>}
+            </li>)}</ul></>}
+            {!document.matches.length && !suggestions.length && !document.missed.length && <p>暂无匹配或共同漏报记录。</p>}
+          </>,
+        }]}
+      />
     </section>
     <ComparisonFindingDrawer comparison={comparison} finding={evidence} evaluation={evaluation}
       onClose={() => setEvidence(null)} onEvaluate={editable ? (finding) => {

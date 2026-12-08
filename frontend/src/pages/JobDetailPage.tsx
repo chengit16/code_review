@@ -138,9 +138,6 @@ function JobDetail({ token, canEdit }: {
   const topSeverityColor: Record<string, string> = { critical: "red", high: "red", medium: "orange", low: "blue" };
   const showTriggerHistory = Boolean(job && (job.superseded || (job.event_links?.length ?? 0) > 1));
   const singleEvent = job?.event_links?.length === 1 ? job.event_links[0] : null;
-  const shortCorrelation = job?.correlation_id && job.correlation_id.length > 18
-    ? `${job.correlation_id.slice(0, 10)}…${job.correlation_id.slice(-5)}`
-    : job?.correlation_id;
   const fileCount = useMemo(() => {
     if (!job) return 0;
     let parsed: unknown = [];
@@ -179,14 +176,14 @@ function JobDetail({ token, canEdit }: {
         <Button icon={<Download size={15} />} title="下载脱敏报告" aria-label="下载脱敏报告" loading={download.isPending} onClick={() => download.mutate()}>下载报告</Button>
         {canEdit && ["complete", "partial", "failed", "skipped"].includes(job.status) && <>
           <Button icon={<Send size={15} />} disabled={resend.isPending || !["failed", "sent"].includes(job.delivery?.status ?? "")} onClick={() => resend.mutate()}>重发通知</Button>
-          <Button icon={<RotateCcw size={15} />} disabled={retry.isPending || Boolean(job.active_recovery_id)} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用，不会修改代码。仅通知失败请使用重发通知。`)) retry.mutate(); }}>重新评审</Button>
+          <Button icon={<RotateCcw size={15} />} disabled={retry.isPending || Boolean(job.active_recovery_id)} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }}>重新评审</Button>
         </>}
         {canEdit && <><Divider type="vertical" /><TaskDelete token={token} target={job} back={back} disabled={Boolean(job.active_recovery_id) || retry.isPending || resend.isPending || feedback.isPending} /></>}
       </div>}
     />
     <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     {(retry.error || resend.error || feedback.error) && <p className="form-error" role="alert">{(retry.error || resend.error || feedback.error)?.message}</p>}
-    {feedback.error && <p role="alert">反馈未保存，操作版本与输入已保留，请刷新核对后重新选择。<span>保留目标 j{id}:a{feedback.variables?.sourceAttempt}:c{feedback.variables?.index} · 版本 {feedback.variables?.sourceAttempt}/0 · 反馈 {feedback.variables?.verdict ?? "撤销"}。</span><Button onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></p>}
+    {feedback.error && <p role="alert">反馈未保存，请刷新核对后重新选择。<Button size="small" onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></p>}
     {job && <>
       {showTriggerHistory && <section className="section job-trigger-history">
         <div className="section-head"><h2>版本与触发记录</h2>{job.superseded && <Tag color="orange">此版本已失效，保留历史</Tag>}</div>
@@ -234,7 +231,7 @@ function JobDetail({ token, canEdit }: {
       {(canEdit && (["queued", "running", "cancelled"].includes(job.status)) || job.failure_stage) && <div className="job-action-row">
         <div className="job-state-actions">
           {canEdit && <TaskStop token={token} id={job.id} status={job.status} stopping={Boolean(job.cancel_requested)} />}
-          {canEdit && job.status === "cancelled" && <Button icon={<RotateCcw size={15} />} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用，不会修改代码。仅通知失败请使用重发通知。`)) retry.mutate(); }} disabled={retry.isPending || Boolean(job.active_recovery_id)}>重新评审</Button>}
+          {canEdit && job.status === "cancelled" && <Button icon={<RotateCcw size={15} />} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }} disabled={retry.isPending || Boolean(job.active_recovery_id)}>重新评审</Button>}
           {job.failure_stage && <p className="detail-line">{job.status === "running" ? "当前阶段" : "失败阶段"}：{({ configuration: "配置校验", git: "Git 拉取与提交准备", ocr_configuration: "OCR 模型配置", preflight: "固定范围预检", preview: "范围预览", review: "模型评审", validation: "结果校验" } as Record<string, string>)[job.failure_stage] ?? job.failure_stage}</p>}
         </div>
       </div>}
@@ -252,7 +249,6 @@ function JobDetail({ token, canEdit }: {
             </button>;
           })}
         </div>
-        {job.correlation_id && <span className="job-correlation-inline" title={`关联编号（用于诊断包检索）：${job.correlation_id}`}>诊断 ID <code>{shortCorrelation}</code></span>}
       </nav>
       {download.error && <p className="form-error" role="alert">{download.error.message}</p>}
       {job.error && <div className="detail-error" role="alert">{job.error}<p>{["configuration", "ocr_configuration"].includes(job.failure_stage ?? "") ? <Link to="/settings?tab=model">检查模型配置 →</Link> : <Link to="/repositories">打开项目配置，查看接入诊断 →</Link>}</p></div>}
@@ -274,6 +270,7 @@ function JobDetail({ token, canEdit }: {
           <section className="section delivery-card"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
           <AttemptTimeline job={job} />
         </div>
+        {job.correlation_id && <p className="coverage-note">诊断 ID：<code className="mono">{job.correlation_id}</code></p>}
       </div>}
       {activeTab === "history" && <div id="job-panel-history" role="tabpanel" aria-labelledby="job-tab-history" className="job-tab-panel">
         <div id="job-history" className="job-history-stack job-detail-region">

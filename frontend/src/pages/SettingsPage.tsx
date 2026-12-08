@@ -67,8 +67,33 @@ export function SettingsPage({ token, embedded = false }: {
     void queryClient.invalidateQueries({ queryKey: ["model-profiles"] });
   };
   const create = useMutation({
-    mutationFn: (input: ModelForm) => apiRequest<ModelConfiguration>(token, "/api/model-profiles", { method: "POST", body: JSON.stringify({ ...input, input_price_per_million: input.input_price_per_million || null, output_price_per_million: input.output_price_per_million || null }) }),
-    onSuccess: () => { setOpen(false); setForm(initial); setFeedback("模型已保存；请测试此配置，再按需设为全局默认"); refresh(); },
+    mutationFn: async (input: ModelForm) => {
+      const created = await apiRequest<ModelConfiguration>(token, "/api/model-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          ...input,
+          input_price_per_million: input.input_price_per_million || null,
+          output_price_per_million: input.output_price_per_million || null,
+        }),
+      });
+      const hasDefault = Boolean(profiles.data?.some((item) => item.enabled));
+      let autoActivated = false;
+      if (!hasDefault && !created.enabled && created.model && created.has_api_key) {
+        try {
+          await apiRequest<ModelConfiguration>(token, `/api/model-profiles/${created.id}/activate`, { method: "POST" });
+          autoActivated = true;
+        } catch {
+          // 自动设为默认失败不影响保存成功，用户可在卡片上手动启用。
+        }
+      }
+      return { created, autoActivated };
+    },
+    onSuccess: ({ autoActivated }) => {
+      setOpen(false);
+      setForm(initial);
+      setFeedback(autoActivated ? "模型已保存并自动设为全局默认" : "模型已保存；请测试此配置，再按需设为全局默认");
+      refresh();
+    },
   });
   const update = useMutation({
     mutationFn: ({ id, input }: { id: number; input: ModelForm }) => {
@@ -152,7 +177,7 @@ export function SettingsPage({ token, embedded = false }: {
               </div>
             </header>
             <dl className="configuration-card-facts configuration-card-facts-models">
-              <div><dt>Provider</dt><dd>{profile.provider === "dashscope" ? "百练 / DashScope" : profile.provider}</dd></div>
+              <div><dt>Provider</dt><dd>{profile.provider === "dashscope" ? "百炼 / DashScope" : profile.provider}</dd></div>
               <div><dt>输入 / 输出单价</dt><dd title={pricing.title}>{pricing.text}</dd></div>
               <div><dt>项目指定</dt><dd>{usage.isSuccess ? `${usage.data[String(profile.id)] ?? 0} 个项目` : "待确认"}</dd></div>
             </dl>
@@ -182,8 +207,8 @@ export function SettingsPage({ token, embedded = false }: {
     {open && <Modal titleId="model-title" onClose={closeEditor}>
       <div className="modal-heading"><h2 id="model-title">{editing ? `编辑 ${editing.name}` : "新增模型"}</h2><button className="icon-button" type="button" title="关闭" aria-label="关闭" onClick={closeEditor}><X size={19} /></button></div>
       <form className="settings-form hook-form" noValidate onSubmit={submit}><fieldset className="form-fields" disabled={create.isPending || update.isPending}>
-        <label>配置名称<Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="例如：百练主力模型" /></label>
-        <SelectField label="Provider" value={form.provider} onValueChange={(value) => { catalog.reset(); setForm((current) => ({ ...current, provider: value })); }} options={[{ value: "dashscope", label: "百练 / DashScope" }, { value: "openai", label: "OpenAI" }, { value: "anthropic", label: "Anthropic" }]} />
+        <label>配置名称<Input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} placeholder="例如：百炼主力模型" /></label>
+        <SelectField label="Provider" value={form.provider} onValueChange={(value) => { catalog.reset(); setForm((current) => ({ ...current, provider: value })); }} options={[{ value: "dashscope", label: "百炼 / DashScope" }, { value: "openai", label: "OpenAI" }, { value: "anthropic", label: "Anthropic" }]} />
         <Collapse defaultActiveKey={form.base_url ? ["endpoint"] : []} items={[{ key: "endpoint", label: form.base_url ? "自定义端点（已设置）" : "可选：自定义服务端点", children: <label>Base URL<Input value={form.base_url} onChange={(event) => { catalog.reset(); setForm((current) => ({ ...current, base_url: event.target.value })); }} placeholder="内置 Provider 可留空，OpenAI 兼容服务填写完整 /v1 地址" /></label> }]} />
         <label>API Key<Input.Password autoComplete="new-password" value={form.api_key} onChange={(event) => { catalog.reset(); setForm((current) => ({ ...current, api_key: event.target.value })); }} placeholder={editing ? "留空则保留现有密钥（改端点需重填）" : "填写 API Key（可先留空存草稿）"} /></label>
         <label htmlFor="model-identifier">模型标识

@@ -1,6 +1,7 @@
 /** @description 仓库创建表单先读取元数据再核对；不保存远端凭据、不绕过服务端预检。 */
 import { Button, Checkbox, Select } from "antd";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 
 import type { NotificationTarget, RepositoryInput } from "../api/types";
 import { RepositoryConnectionFields } from "./RepositoryConnectionFields";
@@ -43,7 +44,10 @@ export function RepositoryCreateForm({ token, form, targets, pending, error, onF
         onBranches={(value) => onField("target_branches", value)}
         onResolved={onMetadata}
         scopeSide={<div className="repository-field-block">
-          <div className="repository-field-head"><label htmlFor="add-feishu-target">飞书配置</label></div>
+          <div className="repository-field-head">
+            <label htmlFor="add-feishu-target">飞书配置</label>
+            {targets.length === 0 && <Link className="repository-field-hint" to="/settings?tab=feishu">去新增通道 →</Link>}
+          </div>
           <Select id="add-feishu-target" aria-label="飞书配置" value={form.feishu_target_id ?? 0} disabled={pending} onChange={(value) => onField("feishu_target_id", value || null)} options={[{ value: 0, label: "暂不关联" }, ...targets.map((target) => ({ value: target.id, label: target.name }))]} />
         </div>}
         scopeFooter={<div className="repository-trigger-section">

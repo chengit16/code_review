@@ -11,6 +11,7 @@ import {
   Button,
   Card,
   Col,
+  Collapse,
   Descriptions,
   Drawer,
   Empty,
@@ -534,7 +535,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
           </Row>
 
           <Row gutter={[12, 12]} align="stretch">
-            <Col xs={24} lg={14}>
+            <Col xs={24}>
               <Card
                 size="small"
                 className="agent-kpi-card"
@@ -581,18 +582,33 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
                 </div>
               </Card>
             </Col>
+          </Row>
 
-            <Col xs={24} lg={10}>
-              <Card
-                size="small"
-                className="agent-kpi-card"
-                title="微调训练样本积累"
-                extra={
+          <Card size="small" title="自动进化版本时间轴">
+            <Table
+              size="small"
+              rowKey="id"
+              columns={runColumns}
+              dataSource={data.recent_runs}
+              pagination={false}
+              locale={{ emptyText: "尚未执行自动进化批次" }}
+            />
+          </Card>
+
+          <Collapse
+            size="small"
+            className="agent-advanced-collapse"
+            items={[{
+              key: "finetuning",
+              label: (
+                <Space size={8}>
+                  <span>微调训练样本积累（SFT / DPO）</span>
                   <Tag color={data.finetuning.ready ? "green" : "default"}>
                     {data.finetuning.ready ? "已达启动条件" : "持续沉淀中"}
                   </Tag>
-                }
-              >
+                </Space>
+              ),
+              children: (
                 <div className="agent-attribution-list">
                   <div className="agent-attribution-row">
                     <div className="agent-settings-list-heading">
@@ -635,20 +651,9 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
                     />
                   </div>
                 </div>
-              </Card>
-            </Col>
-          </Row>
-
-          <Card size="small" title="自动进化版本时间轴">
-            <Table
-              size="small"
-              rowKey="id"
-              columns={runColumns}
-              dataSource={data.recent_runs}
-              pagination={false}
-              locale={{ emptyText: "尚未执行自动进化批次" }}
-            />
-          </Card>
+              ),
+            }]}
+          />
         </>
       )}
 

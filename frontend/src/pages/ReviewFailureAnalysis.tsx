@@ -7,10 +7,10 @@ export function ReviewFailureAnalysis({ analysis, importedAt }: {
   analysis: FailureAnalysis | null | undefined;
   /** 历史诊断的独立导入时间，不代表重新评审。 */ importedAt?: string | null;
 }) {
-  if (!analysis) return <section className="section"><h2>分层失败诊断</h2><p className="coverage-note">历史结果未保存分层诊断；需要受控历史诊断导入，单纯重启或刷新页面不会补齐。下方文件级 timeout 只说明超时，不能确定网关、模型、上下文或工具中的具体故障层。</p><p className="coverage-note">如原始工件仍在，可由管理员使用只读诊断工具核对请求、分组和计时，无需再次调用模型；只读报告不会自动回填本任务；管理员可预览后执行批量导入。工件也缺失时需明确保留未知，不能猜测详细原因。</p></section>;
+  if (!analysis) return <section className="section"><h2>分层失败诊断</h2><p className="coverage-note">该历史任务未记录分层失败诊断，下方仅保留文件级错误摘要。</p></section>;
   return <section className="section execution-panel" aria-label="分层失败诊断">
-    <h2>分层失败诊断</h2>{importedAt && <p className="coverage-note">历史诊断导入于 {importedAt}；仅补充证据，没有重跑模型或修改初审结果。</p>}<p>{analysis.summary}</p>
-    <p className="coverage-note">请求报告：{({ available: "可用", missing: "缺失", unsupported: "版本不兼容", malformed: "结构损坏", limited: "超限或截断" })[analysis.report_state]}；失败分组数：{analysis.failed_group_count ?? "未知"}。记录超时不等于确认网络或大文件是根因。</p>
+    <h2>分层失败诊断</h2>{importedAt && <p className="coverage-note">历史诊断导入于 {importedAt}（仅补充诊断证据，未重跑模型）。</p>}<p>{analysis.summary}</p>
+    <p className="coverage-note">请求报告：{({ available: "可用", missing: "缺失", unsupported: "版本不兼容", malformed: "结构损坏", limited: "超限或截断" })[analysis.report_state]} · 失败分组数：{analysis.failed_group_count ?? "未知"}</p>
     <ul>{analysis.signals.map((signal) => <li key={signal.code}>{signal.message} · {signal.count} 次 / 项</li>)}</ul>
     {analysis.groups.map((group) => <details key={group.group_id}><summary>{group.group_id} · {group.failed_count} 个文件未完成</summary><ul>{group.paths.map((path) => <li className="mono file-path" key={path}>{path}</li>)}</ul></details>)}
     <details><summary>失败请求证据 · {analysis.requests.length} 条</summary>

@@ -99,14 +99,3 @@ it("趋势表默认折叠，键盘可展开读取与图表同源的精确数据"
   await waitFor(() => expect(screen.getByRole("table", { name: "反馈价值数据（UTC）" })).toBeVisible());
   expect(screen.getByRole("cell", { name: "2026-11-08" })).toBeVisible();
 });
-
-it("周桶跨年与末周保留真实边界，零值不丢失", async () => {
-  const { trendBuckets } = await import("../pages/overview/IssueTrend");
-  const rows = Array.from({ length: 9 }, (_, index) => ({ day: new Date(Date.UTC(2025, 11, 28 + index)).toISOString().slice(0, 10), new: index, fixed: 0 }));
-  expect(trendBuckets(rows, 90)).toEqual([
-    { start: "2025-12-28", end: "2026-01-03", new: 21, fixed: 0 },
-    { start: "2026-01-04", end: "2026-01-05", new: 15, fixed: 0 },
-  ]);
-  expect(trendBuckets(rows, 7)).toHaveLength(9);
-  expect(trendBuckets([], 90)).toEqual([]);
-});

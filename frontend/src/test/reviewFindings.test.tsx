@@ -48,7 +48,7 @@ it("单项反馈冻结主身份及版本，409 保留输入并禁用重复提交
   await userEvent.click(await screen.findByRole("button", { name: "检查授权边界" }));
   const helpful = await screen.findByRole("button", { name: "有帮助" });
   await userEvent.click(helpful);
-  expect(await screen.findByText(/操作目标和版本已保留/)).toBeVisible();
+  expect(await screen.findByText(/请刷新后重试/)).toBeVisible();
   expect(requests.find((item) => item.path.includes("/finding-feedback/"))).toEqual({ path: "/api/jobs/1/finding-feedback/j1%3Aa2%3Ac0", body: { source_attempt: 2, revision: 3, verdict: "helpful" } });
   expect(helpful).toBeDisabled();
   expect(requests.filter((item) => item.path.includes("/finding-feedback/"))).toHaveLength(1);

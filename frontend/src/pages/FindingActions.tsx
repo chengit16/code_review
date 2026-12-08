@@ -8,9 +8,9 @@ export type FindingVerdict = FindingFeedbackChoice | "fixed";
 
 /** 价值反馈标签及业务边界；未评价与明确忽略分别统计。 */
 export const findingFeedbackOptions = [
-  { value: "helpful", label: "有帮助", title: "发现有价值，值得采纳；不代表代码已修复" },
-  { value: "false_positive", label: "误报", title: "发现不成立或判断错误；不自动关闭跟进问题" },
-  { value: "ignored", label: "忽略", title: "本次不采纳，不等于发现错误；不自动关闭跟进问题" },
+  { value: "helpful", label: "有帮助", title: "发现有价值，值得采纳" },
+  { value: "false_positive", label: "误报", title: "发现不成立或判断错误" },
+  { value: "ignored", label: "忽略", title: "本次暂不采纳" },
 ] as const;
 
 /** 当前三类价值反馈均表示发现已处理；无反馈及旧修复值仍按待反馈处理。 */

@@ -192,7 +192,6 @@ export function GitLabPublicationSetting({
           <div className="publication-card-head-left">
             <h3>GitLab 行内评论</h3>
           </div>
-          <Tag>自动保存</Tag>
         </div>
         <p className="publication-section-description">
           将可定位的新增行发现发布到 MR，需项目令牌具备创建 discussion 的权限。
@@ -271,7 +270,6 @@ export function GitLabPublicationSetting({
               {serverGate.enabled ? "已开启" : "未开启"}
             </Tag>
           </div>
-          <Tag color="orange">手动保存</Tag>
         </div>
         <p className="publication-section-description">
           通过 Commit Status（<code>open-code-review/gate</code>）绑定 MR 流水线；命中阻断级别、部分完成或评审失败时阻断合并，需修复重审或由管理员填写原因放行。
@@ -415,7 +413,6 @@ export function GitLabPublicationSetting({
           <div className="publication-card-head-left">
             <h3>飞书通知摘要</h3>
           </div>
-          <Tag>自动保存</Tag>
         </div>
         <div className="publication-fields">
           <div className="publication-toggle-row">

@@ -151,7 +151,6 @@ export function FeishuHooksPage({ token, embedded = false }: {
           <footer className="configuration-card-footer configuration-card-footer-models">
             <div className="configuration-card-footer-left">
               <ConnectionChecks compact hideStatus buttonLabel="测试通知" token={token} kinds={["feishu"]} notificationTargetId={target.id} />
-              <Tag color="orange" className="connection-check-risk-tag">发真实消息</Tag>
             </div>
             <div className="configuration-card-actions">
               <Button type="link" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button>
