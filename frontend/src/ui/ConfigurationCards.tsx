@@ -19,6 +19,6 @@ export function ConfigurationCards<T>({ list, loading, failed, emptyText, label,
       <div className="configuration-card-grid">{visible.map(renderItem)}</div>
       {!failed && !loading && visible.length === 0 && <Empty description={emptyText} image={Empty.PRESENTED_IMAGE_SIMPLE} />}
     </Spin>
-    {list.filtered !== undefined && <nav className="configuration-card-pagination" aria-label={`${label}分页`}><Pagination {...list.pagination} /></nav>}
+    {list.filtered !== undefined && list.filtered.length > list.pageSize && <nav className="configuration-card-pagination" aria-label={`${label}分页`}><Pagination {...list.pagination} /></nav>}
   </section>;
 }
