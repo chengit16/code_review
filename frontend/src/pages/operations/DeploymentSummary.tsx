@@ -19,13 +19,13 @@ export function DeploymentSummary({ token, active }: {
   const query = useQuery({ queryKey: ["deployment-summary"], enabled: active, queryFn: ({ signal }) => apiRequest<Summary>(token, "/api/deployment-summary", { signal }) });
   const data = query.data;
   return <Card title="部署配置" className="operations-deployment"><QueryState loading={query.isPending} error={query.error} onRetry={() => void query.refetch()} />
-    {data && <><Descriptions column={1} size="small" items={[
+    {data && <><Descriptions column={{ xs: 1, sm: 2 }} size="small" items={[
       { key: "auth", label: "认证", children: data.auth_mode === "dev" ? "开发模式" : "受保护模式" },
       { key: "command", label: "OCR 命令", children: data.ocr_command },
       { key: "timeout", label: "默认超时", children: `${data.timeout_seconds} 秒` },
       { key: "tasks", label: "模型任务并发上限", children: data.model_task_concurrency },
       { key: "internal", label: "单任务内部并发", children: data.ocr_internal_concurrency },
       { key: "language", label: "评审语言 / 推理力度", children: `${data.review_language} / ${data.effort}` },
-    ]} /><Collapse ghost size="small" items={[{ key: "source", label: "配置来源与应用方式", children: <><p>默认超时可由项目覆盖；实际任务并发见「运行与并发」，与单任务内部并发分别设置。</p><p>{data.source}</p><p>{data.restart}</p></> }]} /></>}
+    ]} /><div className="operations-card-footnote"><Collapse ghost size="small" items={[{ key: "source", label: "配置来源与应用方式", children: <><p className="operations-caption">默认超时可由项目覆盖；实际任务并发见「运行与并发」，与单任务内部并发分别设置。</p><p className="operations-caption">{data.source}</p><p className="operations-caption">{data.restart}</p></> }]} /></div></>}
   </Card>;
 }

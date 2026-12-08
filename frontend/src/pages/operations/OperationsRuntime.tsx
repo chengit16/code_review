@@ -61,11 +61,11 @@ export function OperationsRuntime({ data, token, active }: {
     </div>
     {data && (hasAttention || infrastructure.length > 0 || extraAlerts.length > 0) && <div className="operations-attention">
       {(hasAttention || (data.alerts.length > 0 && extraAlerts.length === 0)) && <div className="operations-attention-bar" role="status">
-        <span>
-          {`历史评审待关注 ${attention ?? 0} 项${failedDeliveries > 0 ? ` · 通知失败 ${failedDeliveries} 项` : ""}${data.alerts.length > 0 ? "（运行告警已触发）" : ""}`}
+        <span className="operations-attention-text">
+          <i className="operations-attention-dot" aria-hidden="true" />
+          {`${data.alerts.length > 0 ? "运行告警已触发 · " : ""}历史评审待关注 ${attention ?? 0} 项${failedDeliveries > 0 ? ` · 通知失败 ${failedDeliveries} 项` : ""}`}
         </span>
         <span className="operations-attention-links">
-          {(attention ?? 0) > 0 && <Link to="/jobs?view=attention">查看待关注任务 ›</Link>}
           {failedDeliveries > 0 && <Link to="/jobs?view=notification_failed">查看通知失败 ›</Link>}
           {data.alerts.length > 0 && <Link to="/operations?tab=alerts">告警设置 ›</Link>}
         </span>
