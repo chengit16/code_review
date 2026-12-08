@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 import re
 import time
 from dataclasses import asdict
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Annotated, Literal
 
 import httpx
@@ -25,7 +28,33 @@ from ocr_manager.storage import Store
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 128 * 1024
 HTTP_TIMEOUT_SECONDS = 20.0
+RATE_LIMIT_MAX_RETRIES = 4
+RATE_LIMIT_BASE_DELAY_SECONDS = 2.0
+RATE_LIMIT_MAX_DELAY_SECONDS = 30.0
+RATE_LIMIT_SLEEP_SLICE_SECONDS = 0.25
 LOGGER = logging.getLogger(__name__)
+
+
+def _retry_after_delay(header: str | None, attempt: int) -> float:
+    """解析上游 Retry-After 响应头；缺失或非法时使用带抖动的指数退避。"""
+
+    if header:
+        raw = header.strip()
+        parsed = -1.0
+        try:
+            parsed = float(raw)
+        except ValueError:
+            try:
+                when = parsedate_to_datetime(raw)
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=UTC)
+                parsed = (when - datetime.now(UTC)).total_seconds()
+            except (TypeError, ValueError, OverflowError):
+                parsed = -1.0
+        if parsed > 0:
+            return min(max(parsed, 0.5), RATE_LIMIT_MAX_DELAY_SECONDS)
+    base = float(RATE_LIMIT_BASE_DELAY_SECONDS * (2**attempt))
+    return float(min(base + random.uniform(0.0, 1.0), RATE_LIMIT_MAX_DELAY_SECONDS))
 
 
 class ModelCandidate(BaseModel):
@@ -98,41 +127,68 @@ class ChatPageModel:
             raise TimeoutError()
         return min(maximum, remaining)
 
+    def _sleep_backoff(self, seconds: float) -> None:
+        """退避等待期间按短切片检查取消与总超时，避免阻塞停止信号。"""
+
+        until = time.monotonic() + seconds
+        while True:
+            check_cancellation()
+            self._io_timeout()
+            remaining = until - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(RATE_LIMIT_SLEEP_SLICE_SECONDS, remaining))
+
     def _response(self, payload: bytes, call_id: str) -> object:
         headers = {"Content-Type": "application/json", "Accept-Encoding": "identity",
                    "X-Client-Request-Id": call_id}
         if self.config.api_key:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
-        data = bytearray()
-        started = time.monotonic()
-        try:
-            timeout = httpx.Timeout(
-                self._io_timeout(),
-                read=self._io_timeout(self.config.read_timeout_seconds or HTTP_TIMEOUT_SECONDS),
-            )
-            with self.client.stream(
-                "POST", self.config.endpoint, content=payload, headers=headers,
-                timeout=timeout,
-                follow_redirects=False,
-            ) as response:
-                response.raise_for_status()
-                for chunk in response.iter_raw():
-                    check_cancellation()
-                    self._io_timeout()
-                    if len(data) + len(chunk) > MAX_RESPONSE_BYTES:
-                        raise ModelPageFailure("model_response")
-                    data.extend(chunk)
-        except httpx.TimeoutException as error:
-            LOGGER.warning("Agent %s 调用 %s 在 %.1f 秒后超时：%s",
-                           self.run_id, call_id, time.monotonic() - started, type(error).__name__)
-            raise TimeoutError() from None
-        except httpx.HTTPStatusError as error:
-            LOGGER.warning("Agent 调用 %s 网关响应 HTTP %s", call_id, error.response.status_code)
-            raise ModelPageFailure("model_unavailable") from None
-        except httpx.HTTPError as error:
-            LOGGER.warning("Agent 调用 %s 传输失败：%s", call_id, type(error).__name__)
-            raise ModelPageFailure("model_unavailable") from None
-        return json.loads(data)
+        for attempt in range(RATE_LIMIT_MAX_RETRIES + 1):
+            data = bytearray()
+            started = time.monotonic()
+            try:
+                timeout = httpx.Timeout(
+                    self._io_timeout(),
+                    read=self._io_timeout(self.config.read_timeout_seconds or HTTP_TIMEOUT_SECONDS),
+                )
+                with self.client.stream(
+                    "POST", self.config.endpoint, content=payload, headers=headers,
+                    timeout=timeout,
+                    follow_redirects=False,
+                ) as response:
+                    response.raise_for_status()
+                    for chunk in response.iter_raw():
+                        check_cancellation()
+                        self._io_timeout()
+                        if len(data) + len(chunk) > MAX_RESPONSE_BYTES:
+                            raise ModelPageFailure("model_response")
+                        data.extend(chunk)
+                return json.loads(data)
+            except httpx.TimeoutException as error:
+                LOGGER.warning(
+                    "Agent %s 调用 %s 在 %.1f 秒后超时：%s",
+                    self.run_id, call_id, time.monotonic() - started, type(error).__name__,
+                )
+                raise TimeoutError() from None
+            except httpx.HTTPStatusError as error:
+                status = error.response.status_code
+                # HTTP 429 属于网关推理前限流拒绝（未消耗推理额度），可安全退避重试；
+                # 其他 5xx/传输中断可能已进入上游推理，维持不自动补发以守住计费边界。
+                if status == 429 and attempt < RATE_LIMIT_MAX_RETRIES:
+                    delay = _retry_after_delay(error.response.headers.get("retry-after"), attempt)
+                    LOGGER.warning(
+                        "Agent %s 调用 %s 网关限流 HTTP 429，%.1f 秒后第 %d/%d 次重试",
+                        self.run_id, call_id, delay, attempt + 1, RATE_LIMIT_MAX_RETRIES,
+                    )
+                    self._sleep_backoff(delay)
+                    continue
+                LOGGER.warning("Agent 调用 %s 网关响应 HTTP %s", call_id, status)
+                raise ModelPageFailure("model_unavailable") from None
+            except httpx.HTTPError as error:
+                LOGGER.warning("Agent 调用 %s 传输失败：%s", call_id, type(error).__name__)
+                raise ModelPageFailure("model_unavailable") from None
+        raise ModelPageFailure("model_unavailable")
 
     def inspect(self, page: DiffPage) -> tuple[Finding, ...]:
         """把受限差异作为数据发送；无账目、无有效候选或中断时停止当前尝试。"""

@@ -567,3 +567,61 @@ def test_zt_review_checks_all_pages_without_run_budgets(
     execute(store, settings, earlier)
     assert agent_state(store, earlier)["status"] == "complete"
     assert all(timeout["read"] == 20 for timeout in timeouts[22:])
+
+
+def test_agent_retries_http_429_with_backoff_and_stops_on_exhaustion(
+    pilot: tuple[Store, Settings], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HTTP 429 遵循 Retry-After/指数退避重试并保持单次记账；重试耗尽后返回 model_unavailable。"""
+
+    store, settings = pilot
+    config = replace(config_for(settings), page_lines=40)
+    sleeps: list[float] = []
+    attempts = 0
+    mode = "recover"
+
+    def fake_sleep(self: Any, seconds: float) -> None:
+        sleeps.append(seconds)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if mode == "recover" and attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "3"}, json={"error": "rate_limit"})
+        if mode == "recover" and attempts == 2:
+            return httpx.Response(429, json={"error": "rate_limit"})
+        if mode == "exhaust":
+            return httpx.Response(429, headers={"Retry-After": "1"}, json={"error": "rate_limit"})
+        body = json.dumps({
+            "model": "synthetic-429-ok",
+            "choices": [{"finish_reason": "stop", "message": {"content": '{"findings":[]}'}}],
+            "usage": {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50},
+        })
+        return httpx.Response(200, stream=httpx.ByteStream(body.encode()))
+
+    monkeypatch.setattr("ocr_manager.agent_review_model.ChatPageModel._sleep_backoff", fake_sleep)
+    monkeypatch.setattr("ocr_manager.agent_review_worker.httpx.HTTPTransport",
+                        lambda **_kwargs: httpx.MockTransport(respond))
+
+    # 1. 前两次 429 后第三次成功：整单完成且只登记一次用量。
+    recovered_id = queue.enqueue(store, config, 1, "retry-429-recover")
+    assert queue.claim(store)
+    execute(store, replace(settings, agent_review=config), recovered_id)
+    recovered = agent_state(store, recovered_id)
+    assert recovered["status"] == "complete"
+    assert attempts == 3
+    assert sleeps[0] == 3.0
+    assert 4.0 <= sleeps[1] <= 5.0
+    assert [call["status"] for call in recovered["calls"]] == ["recorded"]
+
+    # 2. 持续 429 超过上限后停止，共请求 1 + RATE_LIMIT_MAX_RETRIES 次。
+    mode = "exhaust"
+    attempts = 0
+    sleeps.clear()
+    exhausted_id = queue.enqueue(store, config, 1, "retry-429-exhaust", recovered_id)
+    assert queue.claim(store)
+    execute(store, replace(settings, agent_review=config), exhausted_id)
+    exhausted = agent_state(store, exhausted_id)
+    assert (exhausted["status"], exhausted["reason"]) == ("failed", "model_unavailable")
+    assert attempts == 5
+    assert sleeps == [1.0, 1.0, 1.0, 1.0]
