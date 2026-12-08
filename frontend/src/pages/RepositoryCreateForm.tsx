@@ -20,14 +20,51 @@ export function RepositoryCreateForm({ token, form, targets, pending, error, onF
   /** 父页先预检再保存。 */ onSubmit: (event: FormEvent) => void;
   /** 父页执行草稿离开确认。 */ onCancel: () => void;
 }) {
-  return <form onSubmit={onSubmit} className="form-grid"><fieldset className="configuration-fields form-grid wide" disabled={pending}>
-    <RepositoryConnectionFields token={token} remoteUrl={form.remote_url} gitlabToken={form.gitlab_token} branches={form.target_branches ?? (form.target_branch ? [form.target_branch] : [])} disabled={pending} onRemote={(value) => onField("remote_url", value)} onToken={(value) => onField("gitlab_token", value)} onBranches={(value) => onField("target_branches", value)} onResolved={onMetadata} />
-    <label className="wide">飞书配置<Select aria-label="飞书配置" value={form.feishu_target_id ?? 0} disabled={pending} onChange={(value) => onField("feishu_target_id", value || null)} options={[{ value: 0, label: "暂不关联" }, ...targets.map((target) => ({ value: target.id, label: target.name }))]} /></label>
-    <div className="repository-trigger-options wide" role="group" aria-label="评审触发方式">
-    <Checkbox checked={form.premerge_enabled ?? false} onChange={(e) => onField("premerge_enabled", e.target.checked)}>合并前 MR 评审</Checkbox>
-    <Checkbox checked={form.enable_default_branch_pushes} onChange={(e) => onField("enable_default_branch_pushes", e.target.checked)}>目标分支 Push 评审</Checkbox></div>
-    <p className="form-note wide">同一版本已触发合并前评审，合入目标分支时自动复用任务。未配置飞书通道时不会发送通知。</p>
-    {error && <p className="form-error wide" role="alert">{error.message}</p>}
-    <div className="form-actions configuration-save-bar wide"><Button onClick={onCancel} disabled={pending}>取消</Button><Button htmlType="submit" type="primary" loading={pending} disabled={!form.query_session_id || !form.target_branches?.length}>保存仓库</Button></div>
-  </fieldset></form>;
+  const hasSession = Boolean(form.query_session_id);
+  const hasBranches = Boolean(form.target_branches?.length);
+  const canSubmit = hasSession && hasBranches;
+  const footerHint = canSubmit
+    ? "保存后将进入配置页查看 Webhook 密钥与连接测试"
+    : hasSession
+      ? "请至少选择 1 个目标分支后保存"
+      : "请先完成仓库识别并选择至少 1 个目标分支";
+  return <form onSubmit={onSubmit} className="repository-main-form">
+    <fieldset className="configuration-fields repository-basic-body" disabled={pending}>
+      <RepositoryConnectionFields
+        grouped
+        stepped
+        token={token}
+        remoteUrl={form.remote_url}
+        gitlabToken={form.gitlab_token}
+        branches={form.target_branches ?? (form.target_branch ? [form.target_branch] : [])}
+        disabled={pending}
+        onRemote={(value) => onField("remote_url", value)}
+        onToken={(value) => onField("gitlab_token", value)}
+        onBranches={(value) => onField("target_branches", value)}
+        onResolved={onMetadata}
+        scopeSide={<div className="repository-field-block">
+          <div className="repository-field-head"><label htmlFor="add-feishu-target">飞书配置</label></div>
+          <Select id="add-feishu-target" aria-label="飞书配置" value={form.feishu_target_id ?? 0} disabled={pending} onChange={(value) => onField("feishu_target_id", value || null)} options={[{ value: 0, label: "暂不关联" }, ...targets.map((target) => ({ value: target.id, label: target.name }))]} />
+        </div>}
+        scopeFooter={<div className="repository-trigger-section">
+          <div className="repository-field-head">
+            <span className="repository-field-title">评审触发方式</span>
+            <span className="repository-form-card-meta">同版本合入自动复用合并前任务</span>
+          </div>
+          <div className="repository-trigger-options repository-trigger-inline" role="group" aria-label="评审触发方式">
+            <Checkbox checked={form.premerge_enabled ?? false} onChange={(e) => onField("premerge_enabled", e.target.checked)}>合并前 MR 评审</Checkbox>
+            <Checkbox checked={form.enable_default_branch_pushes} onChange={(e) => onField("enable_default_branch_pushes", e.target.checked)}>目标分支 Push 评审</Checkbox>
+          </div>
+        </div>}
+      />
+      {error && <p className="form-error" role="alert">{error.message}</p>}
+    </fieldset>
+    <footer className="repository-sticky-footer">
+      <span className={`repository-footer-status${canSubmit ? " is-ready" : ""}`} role="status">{footerHint}</span>
+      <div className="form-actions">
+        <Button onClick={onCancel} disabled={pending}>取消</Button>
+        <Button htmlType="submit" type="primary" loading={pending} disabled={!canSubmit}>保存仓库</Button>
+      </div>
+    </footer>
+  </form>;
 }

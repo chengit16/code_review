@@ -22,6 +22,13 @@ const labels: Record<CheckKind, string> = {
   feishu: "飞书",
 };
 
+const cardLabels: Record<CheckKind, string> = {
+  git: "Git 拉取",
+  gitlab: "GitLab API",
+  model: "评审模型",
+  feishu: "飞书通知",
+};
+
 interface ConnectionChecksProps {
   /** 内存中的管理口令，只用于同源 API 请求。 */
   token: string;
@@ -41,6 +48,8 @@ interface ConnectionChecksProps {
   buttonLabel?: string;
   /** 隐藏按钮旁的状态文本，交由卡片其他区域独立展示。 */
   hideStatus?: boolean;
+  /** 紧凑双列卡片样式，适合嵌入配置表单底部快捷验证。 */
+  variant?: "default" | "cards";
 }
 
 interface ConnectionCheckScope {
@@ -80,7 +89,7 @@ export function ConnectionCheckStatus({ token, kind, repositoryId, modelProfileI
 }
 
 /** 创建测试任务并轮询未完成的服务端状态。 */
-export function ConnectionChecks({ token, kinds, repositoryId, modelProfileId, notificationTargetId, enabled = true, compact = false, buttonLabel, hideStatus = false }: ConnectionChecksProps) {
+export function ConnectionChecks({ token, kinds, repositoryId, modelProfileId, notificationTargetId, enabled = true, compact = false, buttonLabel, hideStatus = false, variant = "default" }: ConnectionChecksProps) {
   const { modal } = App.useApp();
   const queryClient = useQueryClient();
   const query = useConnectionChecksQuery(token);
@@ -97,11 +106,24 @@ export function ConnectionChecks({ token, kinds, repositoryId, modelProfileId, n
     } else create.mutate(kind);
   }
 
-  return <div className="connection-checks">
+  return <div className={variant === "cards" ? "connection-checks connection-checks-cards" : "connection-checks"}>
     {!compact && <div className="connection-checks-heading">连接测试 · 最近结果</div>}
     {kinds.map((kind) => {
       const latest = findLatestCheck(query.data, { kind, repositoryId, modelProfileId, notificationTargetId });
       const busy = latest?.status === "queued" || latest?.status === "running";
+      if (variant === "cards") {
+        return <div className="connection-check-card" key={kind}>
+          <div className="connection-check-card-info" aria-live="polite">
+            <div className="connection-check-card-top">
+              <span className="connection-check-card-name">{cardLabels[kind]}</span>
+              {latest ? <Status value={latest.status} /> : <span className="connection-check-muted">尚未测试</span>}
+            </div>
+            {latest && <span className="connection-check-card-time">{latest.config_current ? "当前配置" : "历史配置，需重测"} · {formatTime(latest.finished_at ?? latest.created_at)}</span>}
+            {latest?.error && <span className="connection-check-error">{latest.error}</span>}
+          </div>
+          <Button size="small" icon={<Activity size={13} />} aria-label={`测试 ${labels[kind]}`} disabled={!enabled || busy || create.isPending} onClick={() => requestCheck(kind)}>测试</Button>
+        </div>;
+      }
       return <div className="connection-check-row" key={kind}>
         <Button icon={<Activity size={15} />} disabled={!enabled || busy || create.isPending} onClick={() => requestCheck(kind)}>{buttonLabel ?? `测试 ${labels[kind]}`}</Button>
         {!hideStatus && (latest ? <span className="connection-check-result" aria-live="polite"><Status value={latest.status} /><span>{latest.config_current ? "当前连接配置" : "历史配置，需重新测试"} · {formatTime(latest.finished_at ?? latest.created_at)}</span>{latest.error && <span className="connection-check-error">{latest.error}</span>}</span> : <span className="connection-check-muted">尚未测试</span>)}

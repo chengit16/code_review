@@ -72,11 +72,73 @@
 .diagnosis-test-list .connection-check-result > span:nth-child(2) { color: var(--color-muted); }
 .diagnosis-test-unavailable { margin: 0; padding: 14px 0; color: var(--color-muted); font-size: 12px; }
 .repository-diagnosis .diagnosis-events { margin-top: 0; }
-.repository-editor-body { scrollbar-gutter: stable; scroll-padding-top: 20px; overflow-anchor: none; }
+.repository-editor-body { scrollbar-gutter: stable; scroll-padding-top: 20px; overflow-anchor: none; flex: 1 1 auto; }
+.repository-create-modal { display: flex; flex-direction: column; overflow: hidden; }
+.repository-modal-title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.repository-modal-title-group .ant-tag { margin: 0; flex: none; }
+.repository-main-form { display: flex; flex-direction: column; min-height: 100%; padding: 0; }
+.repository-basic-body { flex: 1 0 auto; display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 18px 24px 20px; border: 0; min-width: 0; }
+.repository-form-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); }
+.repository-form-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.repository-form-card-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--color-ink); }
+.repository-step-title { display: inline-flex; align-items: center; gap: 8px; }
+.repository-step-badge { width: 20px; height: 20px; border-radius: 50%; background: #e6f4ff; color: var(--color-accent-text); font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.repository-step-badge.is-muted { background: #f0f2f5; color: var(--color-muted); }
+.repository-req { margin-left: 2px; color: var(--color-danger); font-weight: 500; }
+.repository-field-prereq { font-size: 12px; color: var(--color-muted); }
+.repository-form-card-meta { font-size: 12px; font-weight: 400; color: var(--color-muted); }
+.repository-field-label { display: flex; flex-direction: column; gap: 6px; color: var(--color-ink); font-size: 13px; font-weight: 600; }
+.repository-probe-strip { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-subtle); font-size: 13px; }
+.repository-probe-strip.is-busy { border-color: #d6e4ff; background: #f5f9ff; }
+.repository-probe-strip.is-ready { border-color: #b7eb8f; background: #f6ffed; }
+.repository-probe-main { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; }
+.repository-probe-title { font-weight: 500; color: var(--color-ink); }
+.repository-probe-strip.is-busy .repository-probe-title { color: #1d39c4; }
+.repository-probe-strip.is-ready .repository-probe-title { color: #389e0d; }
+.repository-probe-sub { font-size: 12px; color: var(--color-muted); }
+.repository-scope-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 14px; }
+.repository-field-block { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.repository-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.repository-field-head label, .repository-field-title { color: var(--color-ink); font-size: 13px; font-weight: 600; }
+.repository-field-hint { font-size: 12px; color: var(--color-accent-text); white-space: nowrap; }
+.repository-branch-error { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.repository-trigger-section { display: flex; flex-direction: column; gap: 8px; }
+.repository-trigger-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding-block: 2px; }
+.repository-trigger-inline .ant-checkbox-wrapper { margin: 0; }
+.repository-webhook-collapse { border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-subtle); overflow: hidden; }
+.repository-webhook-collapse .ant-collapse-header { align-items: center !important; padding: 10px 14px !important; }
+.repository-webhook-collapse .ant-collapse-header-text { flex: 1 1 auto; min-width: 0; }
+.repository-webhook-collapse .ant-collapse-content-box { padding: 4px 16px 14px !important; background: var(--color-surface); border-top: 1px solid var(--color-border); }
+.repository-webhook-collapse-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; font-weight: 600; color: var(--color-ink); }
+.repository-webhook-grid { padding: 10px 0 0; }
+.repository-checks-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-subtle); }
+.repository-checks-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.repository-checks-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--color-ink); }
+.repository-checks-head .ant-btn { padding-inline: 0; height: auto; font-size: 12px; }
+.repository-dirty-check-hint { margin: 0; padding: 6px 10px; border: 1px solid #ffd591; border-radius: 6px; background: #fff7e6; color: #d46b08; font-size: 12px; }
+.connection-checks-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0; margin: 0; }
+.connection-checks-cards > .form-error { grid-column: 1 / -1; margin: 0; }
+.connection-check-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); min-width: 0; }
+.connection-check-card-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.connection-check-card-top { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.connection-check-card-name { font-size: 13px; font-weight: 600; color: var(--color-ink); }
+.connection-check-card-time { font-size: 12px; color: var(--color-muted); overflow-wrap: anywhere; }
+.repository-sticky-footer { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; margin-top: auto; padding: 13px 24px; border-top: 1px solid var(--color-border); background: var(--color-surface); }
+.repository-sticky-footer .form-actions { margin: 0; padding: 0; border: 0; }
+.repository-footer-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--color-muted); }
+.repository-footer-status.is-dirty { color: #d46b08; font-weight: 500; }
+.repository-footer-status.is-saved { color: #389e0d; font-weight: 500; }
+.repository-footer-status.is-ready { color: var(--color-accent-text); font-weight: 500; }
+.repository-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #bfbfbf; flex: none; }
+.repository-footer-status.is-dirty .repository-status-dot { background: #fa8c16; }
+.repository-footer-status.is-saved .repository-status-dot { background: #52c41a; }
 @media (max-width: 600px) {
   .repository-callback-panel { padding: 12px; }
   .repository-callback-actions { margin-left: 0; width: 100%; }
   .repository-unified-toolbar { align-items: stretch; }
+  .repository-basic-body { padding: 14px 16px 16px; }
+  .repository-scope-grid, .connection-checks-cards { grid-template-columns: minmax(0, 1fr); }
+  .repository-sticky-footer { padding: 12px 16px; }
   .diagnosis-tests > .section-head { align-items: flex-start; flex-direction: column; gap: 4px; }
   .diagnosis-test-list .connection-check-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
