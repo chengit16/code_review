@@ -64,7 +64,7 @@ function JobsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
     applyFilters(next);
   }
   return <div className="page jobs-migration"><PageHeader title="评审任务" actions={
-    <div className="row-actions">{canEdit && <Button disabled={batchPending} onClick={() => setMrDrawerOpen(true)}>补触发 MR</Button>}<RouteButton to="/events">合并事件记录</RouteButton><Button aria-label="刷新任务" icon={<RefreshCw size={18} />} disabled={batchPending} loading={jobs.isFetching} onClick={() => void jobs.refetch()}>刷新</Button></div>
+    <div className="row-actions">{canEdit && <Button disabled={batchPending} onClick={() => setMrDrawerOpen(true)}>补触发 MR</Button>}<RouteButton to="/findings">按发现查看</RouteButton><RouteButton to="/events">合并事件记录</RouteButton><Button aria-label="刷新任务" icon={<RefreshCw size={18} />} disabled={batchPending} loading={jobs.isFetching} onClick={() => void jobs.refetch()}>刷新</Button></div>
   } />
     <Card size="small" className="jobs-search-card">
       <div className="jobs-quick-filters" aria-label="任务快捷筛选"><div className="jobs-status-filters">{[["", "全部"], ["queued", "排队中"], ["running", "运行中"], ["complete", "已完成"], ["partial", "部分完成"], ["failed", "失败"]].map(([value, label]) => {
