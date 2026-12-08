@@ -29,7 +29,7 @@ export function JobDiagnosticSections({ token, job, canEdit, expanded = [], onEx
         <div>{job.effective_document && <p className="coverage-note">下方为初审单次用量，补审和全部历史用量见累计费用及独立批次。</p>}<ModelUsage result={job.result} /></div>
         <section className="section detail-insight-card coverage-section">
           <div className="section-head"><h2>{job.effective_document ? "初审覆盖情况（保留原记录）" : "覆盖情况"}</h2></div>
-          {coverage ? <div className="coverage-grid"><div><strong>{coverage.selected.length}</strong><span>选中文件</span></div><div><strong>{coverage.completed.length + coverage.reused.length}</strong><span>完成 / 复用</span></div><div><strong>{coverage.failed.length}</strong><span>失败</span></div><div><strong>{coverage.waived.length}</strong><span>豁免</span></div></div> : <p className="empty-inline">尚无 OCR 覆盖结果</p>}
+          {coverage ? <div className="coverage-grid"><div><span>选中文件</span><strong>{coverage.selected.length}</strong></div><div><span>完成 / 复用</span><strong>{coverage.completed.length + coverage.reused.length}</strong></div><div><span>失败</span><strong>{coverage.failed.length}</strong></div><div><span>豁免</span><strong>{coverage.waived.length}</strong></div></div> : <p className="empty-inline">尚无 OCR 覆盖结果</p>}
           {job.result?.preview && <p className="coverage-note">范围预览：{job.result.preview.reviewable_count} 个可审查文件，{excluded.length ? `排除 ${excluded.length} 个文件` : "没有排除文件"}</p>}
         </section>
       </div>

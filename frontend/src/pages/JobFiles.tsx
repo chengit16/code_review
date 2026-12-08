@@ -16,7 +16,7 @@ export function JobFiles({ job }: { /** 已鉴权的任务详情。 */ job: Revi
   const preview = job.result?.preview?.files ?? [];
   const paths = [...new Set([...files.map((f) => f.path), ...preview.map((f) => f.path)])];
   return <section className="section job-files-section job-detail-card"><div className="section-head"><h2>变更文件</h2><span>{paths.length} 个文件</span></div>{unreadable && <p className="attention-note">变更统计格式不可用，仅展示已保存的范围预览。</p>}<ListTable rowKey="path" dataSource={paths.map((path) => ({ path, stats: files.find((file) => file.path === path), scope: preview.find((file) => file.path === path) }))} pagination={false} scroll={{ x: 650 }} locale={{ emptyText: "尚无变更文件记录" }} columns={[
-    { title: "文件", key: "path", render: (_, item) => <ListExcerpt text={item.path} /> },
+    { title: "文件", key: "path", render: (_, item) => <span className="mono job-file-path" title={item.path}>{item.path}</span> },
     { title: "新增", key: "added", width: 96, render: (_, item) => item.stats?.added != null ? <span className="file-stat file-stat--added">+{item.stats.added}</span> : <span className="file-stat">未知</span> },
     { title: "删除", key: "deleted", width: 96, render: (_, item) => item.stats?.deleted != null ? <span className="file-stat file-stat--deleted">-{item.stats.deleted}</span> : <span className="file-stat">未知</span> },
     { title: "评审范围", key: "scope", width: 140, render: (_, item) => <>{item.scope ? (item.scope.will_review ? <Tag color="green">纳入</Tag> : <Tag color="orange">排除</Tag>) : <Tag>未记录</Tag>}{item.scope && !item.scope.will_review && <span className="list-secondary"><ListExcerpt text={item.scope.exclude_reason} /></span>}</> },

@@ -1,9 +1,9 @@
 /** @description 管理 OCR 全局兜底规则与项目显式覆盖规则。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Collapse, Select, Tag } from "antd";
+import { Alert, Button, Collapse, Select, Tag } from "antd";
 import { RotateCcw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useSearchParams } from "react-router-dom";
@@ -39,6 +39,10 @@ export function ReviewRulesPage({ token, embedded = false }: {
   const [excludeText, setExcludeText] = useState("");
   const [feedback, setFeedback] = useState("");
   const [localError, setLocalError] = useState("");
+  const [draftApplied, setDraftApplied] = useState(false);
+  const appliedDraftKey = useRef<string | null>(null);
+  const draftPath = scopeParams.get("draft_path")?.trim() ?? "";
+  const draftRule = scopeParams.get("draft_rule")?.trim() ?? "";
   const repositoryId = scope === "global" ? null : Number(scope);
   const current = configurations.data?.find((item) => item.repository_id === repositoryId);
   const baseline = current?.content ?? emptyRule();
@@ -55,6 +59,21 @@ export function ReviewRulesPage({ token, embedded = false }: {
     setExcludeText(saved?.content.exclude.join("\n") ?? "");
     setLocalError("");
   }, [repositoryId, configurations.data]);
+
+  useEffect(() => {
+    const draftKey = draftPath ? `${scope}:${draftPath}:${draftRule}` : null;
+    if (!configurations.isSuccess || !draftKey || appliedDraftKey.current === draftKey) return;
+    appliedDraftKey.current = draftKey;
+    setForm((currentForm) => ({
+      ...currentForm,
+      rules: [...currentForm.rules, { path: draftPath, rule: draftRule || "请补充评审约束内容", merge_system_rule: true }],
+    }));
+    setDraftApplied(true);
+    const next = new URLSearchParams(scopeParams);
+    next.delete("draft_path");
+    next.delete("draft_rule");
+    setScopeParams(next, { replace: true });
+  }, [configurations.isSuccess, draftPath, draftRule, scope, scopeParams, setScopeParams]);
 
   const endpoint = repositoryId === null ? "/api/review-rules/global" : `/api/review-rules/repositories/${repositoryId}`;
   const revisions = useQuery({ queryKey: ["review-rule-revisions", scope], queryFn: () => apiRequest<ReviewRuleRevision[]>(token, `${endpoint}/revisions`) });
@@ -110,6 +129,7 @@ export function ReviewRulesPage({ token, embedded = false }: {
         </div>
         <div className="rules-precedence" aria-label="规则优先级"><span>优先级从高到低</span><ol><li>项目页面规则</li><li>仓库 rule.json</li><li>全局页面规则</li><li>OCR 内置规则</li></ol></div>
       </section>
+      {draftApplied && dirty && <Alert type="info" showIcon closable onClose={() => setDraftApplied(false)} title="已从误报发现带入规则草稿" description="已追加至规则列表末尾，可将文件路径调整为通配模式（如 src/module/*.ts）并完善约束后点击「保存规则」。" />}
       <ReviewRuleEditor value={form} includeText={includeText} excludeText={excludeText} scopeName={scopeName} configured={Boolean(current)} dirty={dirty} busy={busy} saving={save.isPending} error={localError || save.error?.message || remove.error?.message} feedback={feedback}
         onChange={setForm} onIncludeChange={setIncludeText} onExcludeChange={setExcludeText} onSubmit={submit} onDelete={() => { if (window.confirm("确定删除当前范围的评审规则配置？")) remove.mutate(); }} />
       <Collapse className="review-rule-secondary" items={[

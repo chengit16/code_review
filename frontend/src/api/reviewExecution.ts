@@ -59,6 +59,7 @@ export interface PerformanceGroup {
   retry_count: number;
   unknown_usage_count: number;
   known_tokens: number;
+  known_costs?: Array<{ currency: "CNY" | "USD"; total: string }>;
 }
 
 /** 多 Worker 租约模式下的节点心跳快照。 */

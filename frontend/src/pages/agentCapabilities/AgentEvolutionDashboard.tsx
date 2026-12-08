@@ -415,9 +415,14 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
       render: (_, row) => {
         const g = row.gate_metrics as Record<string, unknown>;
         if (!g || g.missed_total === undefined) {
-          return row.status === "failed" && row.reason
-            ? <span className="agent-run-error">{row.reason}</span>
-            : row.reason ?? "—";
+          if (row.status === "failed" && row.reason) {
+            const raw = row.reason.trim();
+            const friendly = /^['"][a-zA-Z0-9_]+['"]$/.test(raw)
+              ? `历史批次字段读取异常（${raw}）`
+              : raw;
+            return <span className="agent-run-error" title={raw}>{friendly}</span>;
+          }
+          return row.reason ?? "—";
         }
         return `修复 ${Number(g.missed_repaired ?? 0)}/${Number(g.missed_total)} · 锚点 ${formatPercent(
           typeof g.anchor_retention_rate === "number" ? g.anchor_retention_rate : null,
@@ -446,6 +451,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
       <div className="agent-settings-list-heading">
         <Segmented
           size="small"
+          className="agent-evolution-days"
           value={days}
           options={[
             { label: "近 7 天", value: 7 },

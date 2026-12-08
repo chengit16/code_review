@@ -88,6 +88,8 @@ class TaskExecutionResponse(BaseModel):
         None, description="详情的分层失败证据，列表省略")
     failure_analysis_imported_at: str | None = Field(
         None, description="受控历史诊断导入时间；导入不修改初审结果或触发模型")
+    gate_decision: str | None = Field(None, description="MR 合并门禁决策状态，未启用时为空")
+    gate_sync_status: str | None = Field(None, description="MR 合并门禁同步状态")
     timing: ReviewTiming
     reason: ReviewReason
     cumulative_usage: CumulativeUsage
@@ -105,3 +107,5 @@ class TaskSearchResponse(BaseModel):
     status_counts: dict[str, int] = Field(default_factory=dict)
     feedback_counts: dict[str, int] = Field(
         default_factory=dict, description="反馈状态分面任务数；忽略自身条件和分页，保留其他筛选")
+    gate_blocked_count: int = Field(
+        0, description="当前筛选范围内被 MR 合并门禁阻断的任务数")

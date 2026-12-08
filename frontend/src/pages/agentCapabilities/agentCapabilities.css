@@ -57,6 +57,7 @@
 .agent-kpi-card { height: 100%; }
 .agent-scheme-name-tag { max-width: 100%; white-space: normal; }
 .agent-run-error { color: var(--color-danger); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.agent-evolution-days { background: #e9edf3 !important; padding: 2px; }
 .agent-skill-toolbar-right { display: flex; align-items: center; flex-wrap: nowrap; gap: 10px; flex: 0 1 auto; }
 .agent-skill-search { width: 260px; flex: 0 1 260px; }
 .agent-skill-title-row { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }

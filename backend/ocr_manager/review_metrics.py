@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from decimal import Decimal, DecimalException
 from typing import Any
 
 from ocr_manager.review_observability import enrich_jobs
@@ -40,6 +41,17 @@ def performance_metrics(db: sqlite3.Connection) -> list[dict[str, Any]]:
         queue = [float(item["timing"]["first_queue_seconds"]) for item in items
                  if item["attempts"] and item["timing"]["first_queue_seconds"] is not None]
         timeout_count = sum(item["reason"]["code"] == "timeout" for item in items)
+        group_costs: dict[str, Decimal] = {}
+        for item in items:
+            for cost in item["cumulative_usage"].get("known_costs") or []:
+                currency = str(cost.get("currency") or "")
+                if not currency:
+                    continue
+                try:
+                    current = group_costs.get(currency, Decimal(0))
+                    group_costs[currency] = current + Decimal(str(cost["total"]))
+                except (DecimalException, KeyError, TypeError):
+                    continue
         result.append({"repository_id": repository_id, "status": status, "size_bucket": size,
                        "count": len(items), "execution_samples": len(execution),
                        "execution_p50_seconds": _percentile(execution, .5),
@@ -52,5 +64,7 @@ def performance_metrics(db: sqlite3.Connection) -> list[dict[str, Any]]:
                        "unknown_usage_count": sum(not item["cumulative_usage"]["usage_complete"]
                                                   for item in items),
                        "known_tokens": sum((item["cumulative_usage"]["known_tokens"] or {})
-                                           .get("total_tokens", 0) for item in items)})
+                                           .get("total_tokens", 0) for item in items),
+                       "known_costs": [{"currency": currency, "total": str(value)}
+                                       for currency, value in sorted(group_costs.items())]})
     return result

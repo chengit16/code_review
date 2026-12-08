@@ -125,7 +125,7 @@ export function FeishuHooksPage({ token, embedded = false }: {
       </div>
       <ConfigurationCards label="飞书通道列表" list={list} loading={targets.isFetching} failed={Boolean(targets.error)} emptyText={list.q ? "没有匹配的飞书通道" : "暂无飞书配置"} renderItem={(target) => {
         const linked = repositories.data?.filter((item) => item.feishu_target_id === target.id) ?? [];
-        return <Card key={target.id} className={`configuration-item-card${target.has_signing_secret ? " configuration-item-card-signed" : ""}`} size="small"><article aria-label={`飞书通道 ${target.name}`}>
+        return <Card key={target.id} className="configuration-item-card" size="small"><article aria-label={`飞书通道 ${target.name}`}>
           <header className="configuration-card-heading">
             <div><h3>{target.name}</h3></div>
             <div className="configuration-card-tags">

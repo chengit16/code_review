@@ -92,4 +92,25 @@ describe("发现价值反馈", () => {
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });
+
+  it("误报反馈提供沉淀到评审规则入口，且发现路径直达 GitLab 精确代码行", () => {
+    render(<DesignProvider><MemoryRouter><FindingsPanel
+      comments={[{ path: "src/app.py", start_line: 42, content: "问题描述：误判空指针" }]}
+      feedback={{ 0: "false_positive" }}
+      status="complete"
+      coverageWaived={false}
+      pending={false}
+      canEdit
+      repositoryId={7}
+      commitUrl="https://gitlab.example.com/team/repo/-/commit/abcdef123456"
+      commitSha="abcdef123456"
+      onFeedback={vi.fn()}
+    /></MemoryRouter></DesignProvider>);
+    const codeLink = screen.getByRole("link", { name: "src/app.py:42" });
+    expect(codeLink).toHaveAttribute("href", "https://gitlab.example.com/team/repo/-/blob/abcdef123456/src/app.py#L42");
+    const ruleLink = screen.getByRole("link", { name: "沉淀到评审规则 →" });
+    expect(ruleLink.getAttribute("href")).toContain("/review-rules?");
+    expect(ruleLink.getAttribute("href")).toContain("repository=7");
+    expect(ruleLink.getAttribute("href")).toContain("draft_path=src%2Fapp.py");
+  });
 });

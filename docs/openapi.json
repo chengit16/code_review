@@ -6108,6 +6108,30 @@
               }
             ]
           },
+          "gate_decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MR 合并门禁决策状态，未启用时为空",
+            "title": "Gate Decision"
+          },
+          "gate_sync_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "MR 合并门禁同步状态",
+            "title": "Gate Sync Status"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -6322,6 +6346,12 @@
             "description": "反馈状态分面任务数；忽略自身条件和分页，保留其他筛选",
             "title": "Feedback Counts",
             "type": "object"
+          },
+          "gate_blocked_count": {
+            "default": 0,
+            "description": "当前筛选范围内被 MR 合并门禁阻断的任务数",
+            "title": "Gate Blocked Count",
+            "type": "integer"
           },
           "items": {
             "items": {
@@ -9996,7 +10026,8 @@
                   "enum": [
                     "active",
                     "attention",
-                    "notification_failed"
+                    "notification_failed",
+                    "gate_blocked"
                   ],
                   "type": "string"
                 },
@@ -15092,7 +15123,8 @@
                   "enum": [
                     "active",
                     "attention",
-                    "notification_failed"
+                    "notification_failed",
+                    "gate_blocked"
                   ],
                   "type": "string"
                 },

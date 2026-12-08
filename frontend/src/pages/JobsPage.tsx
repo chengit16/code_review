@@ -55,6 +55,14 @@ function JobsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
     if (value) next.set("status", value);
     applyFilters(next);
   }
+  function quickGateBlocked() {
+    const next = new URLSearchParams(params);
+    next.delete("page");
+    next.delete("status");
+    if (params.get("view") === "gate_blocked") next.delete("view");
+    else next.set("view", "gate_blocked");
+    applyFilters(next);
+  }
   function detailPath(id: number) { return `/jobs/${id}${params.size ? `?${params}` : ""}`; }
   function quickFeedback(value: string) {
     const next = new URLSearchParams(params);
@@ -71,7 +79,8 @@ function JobsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
         const active = (params.get("view") ?? params.get("status") ?? "") === value;
         const count = jobs.isSuccess ? jobs.data.status_counts?.[value || "total"] : undefined;
         return <Button key={value || "all"} size="small" type={active ? "primary" : "default"} aria-pressed={active} disabled={batchPending} onClick={() => quickFilter(value)}>{label} <span className="jobs-status-count">{count ?? "—"}</span></Button>;
-      })}<Dropdown disabled={batchPending} menu={{ items: [["skipped", "已跳过"], ["cancelled", "已取消"]].map(([key, label]) => ({ key, label: `${label} ${jobs.isSuccess ? jobs.data.status_counts?.[key] ?? "—" : "—"}` })), onClick: ({ key }) => quickFilter(key) }}><Button size="small">更多状态</Button></Dropdown></div>
+      })}<Dropdown disabled={batchPending} menu={{ items: [["skipped", "已跳过"], ["cancelled", "已取消"]].map(([key, label]) => ({ key, label: `${label} ${jobs.isSuccess ? jobs.data.status_counts?.[key] ?? "—" : "—"}` })), onClick: ({ key }) => quickFilter(key) }}><Button size="small">更多状态</Button></Dropdown>
+        <Button size="small" danger={params.get("view") === "gate_blocked"} type={params.get("view") === "gate_blocked" ? "primary" : "default"} aria-pressed={params.get("view") === "gate_blocked"} disabled={batchPending} onClick={quickGateBlocked}>门禁阻断 <span className="jobs-status-count">{jobs.isSuccess ? jobs.data.gate_blocked_count ?? 0 : "—"}</span></Button></div>
         <div className="jobs-feedback-filters" role="group" aria-label="反馈状态快捷筛选">
           <span className="jobs-feedback-label">反馈状态</span>
           {[["pending", "待反馈"], ["handled", "已反馈"]].map(([value, label]) => {

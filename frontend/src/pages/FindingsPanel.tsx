@@ -1,6 +1,6 @@
 /** @description 任务发现按持久化反馈展示已处理和待处理；筛选保留原始索引，不修改跟进问题。 */
 import { Button, Select, Tag } from "antd";
-import { ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -14,8 +14,29 @@ import "../styles/findings.css";
 
 const severityColors: Record<string, string> = { critical: "red", high: "red", medium: "gold", low: "blue" };
 
+/** 构造 GitLab 精确文件行直达链接；缺少仓库地址或提交 SHA 时返回 null。 */
+function buildFileLineUrl(commitUrl?: string, commitSha?: string, path?: string, line?: number): string | null {
+  if (!commitUrl || !commitSha || !path) return null;
+  const marker = commitUrl.indexOf("/-/");
+  if (marker < 0) return null;
+  const projectBase = commitUrl.slice(0, marker);
+  const encodedPath = path.split("/").map(encodeURIComponent).join("/");
+  const anchor = line && line > 0 ? `#L${line}` : "";
+  return `${projectBase}/-/blob/${encodeURIComponent(commitSha)}/${encodedPath}${anchor}`;
+}
+
+/** 从误报发现正文中提炼初始评审规则草稿文案，供管理员进一步调整。 */
+function buildRuleDraftText(content: string): string {
+  const firstLine = content
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*(?:\*{0,2})?(?:问题描述|标题)[：:]\s*(?:\*{0,2})?/, "").trim())
+    .find(Boolean) ?? "";
+  const concise = firstLine.length > 100 ? `${firstLine.slice(0, 100)}…` : firstLine;
+  return concise ? `避免以下误报：${concise}` : "请补充需要排除的误报场景与评审约束";
+}
+
 /** 文件、级别和反馈筛选只改变视图，服务端继续校验原始发现索引。 */
-export function FindingsPanel({ comments, findingIds, findingSources, feedback, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, initialIssueState = "all" }: {
+export function FindingsPanel({ comments, findingIds, findingSources, feedback, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
   /** OCR 发现原始顺序。 */ comments: ReviewComment[];
   /** 聚合后的稳定来源身份，不作为旧接口索引。 */ findingIds?: string[];
   /** 每条发现的可读来源。 */ findingSources?: string[];
@@ -28,6 +49,9 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
   /** 保存期间禁止重复触发。 */ pending: boolean;
   /** 只控制反馈按钮，服务端仍执行角色授权。 */ canEdit?: boolean;
   /** 详情直达的初始反馈处理视图；兼容旧 open 地址为尚未反馈，不提交问题处置。 */ initialIssueState?: "all" | "open";
+  /** 所属项目 ID，用于误报一键带入项目评审规则草稿。 */ repositoryId?: number;
+  /** 提交对应的 GitLab 链接，用于构造文件行直达外链。 */ commitUrl?: string;
+  /** 本次评审提交 SHA。 */ commitSha?: string;
 }) {
   const [severity, setSeverity] = useState("all");
   const [file, setFile] = useState("all");
@@ -76,16 +100,29 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
       const handled = isFindingHandled(feedback[index]);
       const cardKey = findingIds?.[index] ?? `${comment.path}-${index}`;
       const isExpanded = expandedOverrides[cardKey] ?? expandAll;
+      const locationText = `${comment.path}${comment.start_line ? `:${comment.start_line}` : ""}`;
+      const fileLineUrl = buildFileLineUrl(commitUrl, commitSha, comment.path, comment.start_line);
+      const showRuleShortcut = Boolean(canEdit && repositoryId != null && feedback[index] === "false_positive");
+      const showIssueLink = Boolean(issueIds[index] && issueStatuses[index] && issueStatuses[index] !== "open");
       return <article className="finding finding-card" aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={cardKey}>
         <div className="finding-head">
           <div className="finding-meta"><strong>发现 {index + 1}</strong><Tag color={severityColors[comment.severity ?? ""]}>{formatSeverity(comment.severity)}</Tag><Tag>{formatCategory(comment.category)}</Tag><Tag color={handled ? "green" : "orange"} aria-label={`发现 ${index + 1} 的处理状态`}>{handled ? "已处理" : "待处理"}</Tag></div>
-          <span className="mono finding-path" title={`${comment.path}${comment.start_line ? `:${comment.start_line}` : ""}`}>{comment.path}{comment.start_line ? `:${comment.start_line}` : ""}</span>
+          {fileLineUrl ? <a className="mono finding-path finding-path-link" href={fileLineUrl} target="_blank" rel="noreferrer" title={`在 GitLab 查看 ${locationText}`}><span>{locationText}</span><ExternalLink size={12} aria-hidden="true" /></a> : <span className="mono finding-path" title={locationText}>{locationText}</span>}
         </div>
         <div className="finding-body">{findingSources?.[index] && <small className="finding-source">{findingSources[index]}</small>}<FindingDescription content={comment.content} compact={!isExpanded} onToggleExpand={() => toggleCardEvidence(cardKey)} expandDisabled={filtersLocked} /></div>
         <div className="finding-footer">
-          {issueIds[index] && issueStatuses[index] && issueStatuses[index] !== "open" ? <Link className="finding-issue-link" to={`/issues?issue=${issueIds[index]}`}>
-            跟进问题 #{issueIds[index]}
-          </Link> : <span />}
+          <div className="finding-footer-links">
+            {showIssueLink && <Link className="finding-issue-link" to={`/issues?issue=${issueIds[index]}`}>
+              跟进问题 #{issueIds[index]}
+            </Link>}
+            {showRuleShortcut && <Link className="finding-rule-link" to={`/review-rules?${new URLSearchParams({
+              repository: String(repositoryId),
+              draft_path: comment.path,
+              draft_rule: buildRuleDraftText(comment.content),
+            })}`}>
+              沉淀到评审规则 →
+            </Link>}
+          </div>
           {canEdit && <FindingActions index={index} marked={feedback[index]}
             canSubmit={canSubmit} onFeedback={onFeedback} />}
         </div>
