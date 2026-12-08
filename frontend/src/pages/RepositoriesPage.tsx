@@ -11,9 +11,7 @@ import { UNSAFE_DataRouterContext, useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
 import type { NotificationTarget, Repository, RepositoryInput, RepositoryUpdateInput } from "../api/types";
-import { RouteButton } from "../ui/RouteButton";
 import { RepositoryCreateForm } from "./RepositoryCreateForm";
-import { ConnectionChecks } from "../ui/ConnectionChecks";
 import { ListSearch, ListStatusNav, ListSelect } from "../ui/ListControls";
 import { ListTable as Table } from "../ui/ListTable";
 import { Modal } from "../ui/Modal";
@@ -276,7 +274,11 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   } /><QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     <ReadFeedback name="接入状态" loading={readiness.isPending} error={readiness.error} onRetry={() => void readiness.refetch()} />
     <ReadFeedback name="飞书配置" loading={targets.isPending} error={targets.error} onRetry={() => void targets.refetch()} />{!query.isLoading && !query.error && <>
-    {query.data?.some((repo) => getReadiness(repo.id) === "needs_check") && <p className="coverage-note">有项目尚未验证当前连接配置。<RouteButton to="/onboarding">继续接入清单</RouteButton></p>}
+    {(() => {
+      const pendingRepo = query.data?.find((repo) => getReadiness(repo.id) === "needs_check");
+      if (!pendingRepo) return null;
+      return <p className="coverage-note">有项目尚未验证当前连接配置。<Button type="link" size="small" onClick={() => { const next = new URLSearchParams(listParams); next.set("repository", String(pendingRepo.id)); next.set("section", "diagnosis"); setListParams(next); }}>立即查看接入诊断 →</Button></p>;
+    })()}
     {callbackUrl && <section className="repository-callback-panel repository-callback-compact" aria-label="GitLab Webhook 接入地址">
       <div className="repository-callback-row">
         <span className="repository-callback-label">GitLab 回调地址</span>
@@ -359,14 +361,16 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
             </div>,
           }]} />
         </div>
-        <section className="repository-checks-card" aria-label="当前连接验证">
-          <div className="repository-checks-head">
-            <h3>当前连接验证</h3>
-            <Button type="link" size="small" onClick={() => selectSection("diagnosis")}>完整诊断（含模型与飞书） →</Button>
+        <div className="repository-checks-summary" role="region" aria-label="当前连接验证状态">
+          <div className="repository-checks-summary-left">
+            <span className="repository-checks-summary-label">连接验证状态</span>
+            <Tag variant="filled" color={getReadiness(editing.id) === "ready" ? "green" : getReadiness(editing.id) === "needs_check" ? "orange" : "default"}>
+              {getReadiness(editing.id) === "ready" ? "已验证" : getReadiness(editing.id) === "needs_check" ? "待重新测试" : getReadiness(editing.id) === "paused" ? "已暂停" : "待确认"}
+            </Tag>
+            {connectionDirty && <span className="repository-form-card-meta">请先保存基础接入更改后再前往测试</span>}
           </div>
-          {connectionDirty && <p className="repository-dirty-check-hint" role="status">请先保存基础接入更改，再重新测试 Git 与 GitLab API 连接。</p>}
-          <ConnectionChecks token={token} kinds={["git", "gitlab"]} repositoryId={editing.id} enabled={!connectionDirty} compact variant="cards" />
-        </section>
+          <Button type="link" size="small" onClick={() => selectSection("diagnosis")}>前往接入诊断测试连接 →</Button>
+        </div>
         {update.error && <p className="form-error" role="alert">{update.error.message}</p>}
       </fieldset>
       <footer className="repository-sticky-footer">

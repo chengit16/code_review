@@ -1,20 +1,16 @@
-/** @description 将模型、飞书和规则配置组合为管理员设置页；标签状态保存在 URL，服务端仍负责授权。 */
+/** @description 将模型、飞书通知和访问权限组合为管理员系统设置页；旧规则与自建 Agent 链接自动跳转独立入口。 */
 
 import type { KeyboardEvent } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 
 import { FeishuHooksPage } from "./FeishuHooksPage";
-import { ReviewRulesPage } from "./ReviewRulesPage";
 import { UsersPage } from "./UsersPage";
 import { SettingsPage } from "./SettingsPage";
 import { PageHeader } from "../ui/PageHeader";
-import { AgentCapabilitySettings } from "./agentCapabilities/AgentCapabilitySettings";
 
 const tabs = [
   { id: "model", label: "评审模型" },
   { id: "feishu", label: "飞书通知" },
-  { id: "rules", label: "评审规则" },
-  { id: "agent", label: "自建 Agent" },
   { id: "users", label: "访问权限" },
 ];
 
@@ -40,7 +36,20 @@ export function SystemSettingsPage({ token }: {
   /** 内存中的管理口令或会话；页面入口仅向管理员开放。 */ token: string;
 }) {
   const [params] = useSearchParams();
-  const tab = tabs.find((item) => item.id === params.get("tab"))?.id ?? "model";
+  const requestedTab = params.get("tab");
+  if (requestedTab === "rules") {
+    const next = new URLSearchParams(params);
+    next.delete("tab");
+    const suffix = next.toString();
+    return <Navigate to={suffix ? `/review-rules?${suffix}` : "/review-rules"} replace />;
+  }
+  if (requestedTab === "agent") {
+    const next = new URLSearchParams(params);
+    next.delete("tab");
+    const suffix = next.toString();
+    return <Navigate to={suffix ? `/agent?${suffix}` : "/agent"} replace />;
+  }
+  const tab = tabs.find((item) => item.id === requestedTab)?.id ?? "model";
 
   return <div className="page system-settings-page">
     <PageHeader title="系统设置" />
@@ -59,8 +68,6 @@ export function SystemSettingsPage({ token }: {
     <div id={`settings-panel-${tab}`} role="tabpanel" aria-labelledby={`settings-tab-${tab}`} tabIndex={0}>
       {tab === "model" && <SettingsPage token={token} embedded />}
       {tab === "feishu" && <FeishuHooksPage token={token} embedded />}
-      {tab === "rules" && <ReviewRulesPage token={token} embedded />}
-      {tab === "agent" && <AgentCapabilitySettings token={token} />}
       {tab === "users" && <UsersPage token={token} embedded />}
     </div>
   </div>;

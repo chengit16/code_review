@@ -168,6 +168,10 @@
 .repository-webhook-collapse-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; font-weight: 600; color: var(--color-ink); }
 .repository-webhook-grid { padding: 10px 0 0; }
 .repository-checks-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-subtle); }
+.repository-checks-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-subtle); }
+.repository-checks-summary-left { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.repository-checks-summary-label { font-size: 13px; font-weight: 600; color: var(--color-ink); }
+.repository-checks-summary .ant-btn { padding-inline: 0; height: auto; font-size: 12.5px; }
 .repository-checks-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .repository-checks-head h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--color-ink); }
 .repository-checks-head .ant-btn { padding-inline: 0; height: auto; font-size: 12px; }

@@ -84,6 +84,10 @@
 .event-backfill-collapse { margin-top: 14px; background: var(--color-surface); }
 .event-backfill-content { display: grid; gap: 14px; }
 .event-backfill-content > .section { margin: 0; }
+.mr-backfill-stack { display: grid; gap: 14px; }
+.mr-backfill-stack > .section { margin: 0; }
+.mr-backfill-drawer-form .configuration-fields { display: grid; gap: 10px; }
+.mr-backfill-drawer-form label { display: grid; gap: 5px; font-size: 13px; color: var(--color-muted); }
 .job-header-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; }
 .job-sha-chip { padding: 0 6px; border: 1px solid var(--color-border); border-radius: 4px; background: var(--color-surface-subtle); font-size: 12px; color: var(--color-ink); }
 .job-ext-link { display: inline-flex; align-items: center; gap: 3px; color: var(--color-accent); font-weight: 500; text-decoration: none; }

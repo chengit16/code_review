@@ -144,7 +144,7 @@ export function ProjectAgentSettings(props: Props) {
   const models = useQuery({ queryKey: ["model-profiles"],
     queryFn: ({ signal }) => apiRequest<ModelConfiguration[]>(token, "/api/model-profiles", { signal }) });
   return <section className="section">
-    <div className="section-head"><h3>仓库 Agent 设置</h3><Link to="/settings?tab=agent">管理评审方案 →</Link></div>
+    <div className="section-head"><h3>仓库 Agent 设置</h3><Link to="/agent">管理评审方案 →</Link></div>
     <QueryState loading={project.isPending || catalog.isPending || models.isPending}
       error={project.error ?? catalog.error ?? models.error}
       onRetry={() => { void project.refetch(); void catalog.refetch(); void models.refetch(); }} />

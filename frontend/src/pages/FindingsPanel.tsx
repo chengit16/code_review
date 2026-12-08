@@ -15,13 +15,13 @@ import "../styles/findings.css";
 const severityColors: Record<string, string> = { critical: "red", high: "red", medium: "gold", low: "blue" };
 
 /** 文件、级别和反馈筛选只改变视图，服务端继续校验原始发现索引。 */
-export function FindingsPanel({ comments, findingIds, findingSources, feedback, issueIds = {}, status, coverageWaived, onFeedback, pending, canEdit = true, initialIssueState = "all" }: {
+export function FindingsPanel({ comments, findingIds, findingSources, feedback, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, initialIssueState = "all" }: {
   /** OCR 发现原始顺序。 */ comments: ReviewComment[];
   /** 聚合后的稳定来源身份，不作为旧接口索引。 */ findingIds?: string[];
   /** 每条发现的可读来源。 */ findingSources?: string[];
   /** 原始索引对应的人工标记。 */ feedback: Record<number, FindingVerdict>;
   /** 当前尝试中原始发现索引对应的待跟进问题。 */ issueIds?: Record<number, number>;
-  /** 兼容既有调用方的跟进状态；发现处理状态仅按反馈判断，此字段不参与展示和筛选。 */ issueStatuses?: ReviewJobDetail["issue_statuses"];
+  /** 关联问题的处置状态；仅对已人工处置的问题保留详情卡片上的历史入口，不参与发现反馈筛选。 */ issueStatuses?: ReviewJobDetail["issue_statuses"];
   /** 任务当前状态。 */ status: string;
   /** 是否有未审核豁免文件。 */ coverageWaived: boolean;
   /** 发送原始索引及新标记。 */ onFeedback: (index: number, verdict: FindingFeedbackChoice | null) => void;
@@ -83,7 +83,7 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
         </div>
         <div className="finding-body">{findingSources?.[index] && <small className="finding-source">{findingSources[index]}</small>}<FindingDescription content={comment.content} compact={!isExpanded} onToggleExpand={() => toggleCardEvidence(cardKey)} expandDisabled={filtersLocked} /></div>
         <div className="finding-footer">
-          {issueIds[index] ? <Link className="finding-issue-link" to={`/issues?issue=${issueIds[index]}`}>
+          {issueIds[index] && issueStatuses[index] && issueStatuses[index] !== "open" ? <Link className="finding-issue-link" to={`/issues?issue=${issueIds[index]}`}>
             跟进问题 #{issueIds[index]}
           </Link> : <span />}
           {canEdit && <FindingActions index={index} marked={feedback[index]}

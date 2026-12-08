@@ -12,7 +12,7 @@ import { RouteButton } from "../ui/RouteButton";
 import { PageHeader } from "../ui/PageHeader";
 import { ReadFeedback } from "../ui/ReadFeedback";
 
-import { MrBatchEnqueue } from "./MrTriggerControls";
+import { MrTriggerDrawerContent } from "./MrTriggerControls";
 import { TaskFilters } from "./TaskFilters";
 import { TaskSelectionBar } from "./TaskSelectionBar";
 import { JobsPagination } from "./jobs/JobsPagination";
@@ -88,8 +88,8 @@ function JobsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
     <JobsTable token={token} items={items} canEdit={canEdit} selectable={selectable} targets={targets} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onSelect={setSelected} detailPath={detailPath} loading={jobs.isPending} failed={Boolean(jobs.error)} />
     <JobsPagination total={jobs.isSuccess ? jobs.data.total : undefined} page={page} pageSize={pageSize} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onPage={changePage} onPageSize={(size) => { const next = new URLSearchParams(params); next.set("page_size", String(size)); next.delete("page"); applyFilters(next); }} />
     </Card>
-    {canEdit && <Drawer open={mrDrawerOpen} title="补触发已合并 MR" width={460} onClose={() => setMrDrawerOpen(false)} destroyOnHidden>
-      <fieldset className="configuration-fields" disabled={batchPending || !repositories.isSuccess}><MrBatchEnqueue token={token} repositories={repositories.data ?? []} /></fieldset>
+    {canEdit && <Drawer open={mrDrawerOpen} title="补触发已合并 MR" width={580} onClose={() => setMrDrawerOpen(false)} destroyOnHidden>
+      <MrTriggerDrawerContent token={token} repositories={repositories.data ?? []} disabled={batchPending || !repositories.isSuccess} />
     </Drawer>}
   </div>;
 }

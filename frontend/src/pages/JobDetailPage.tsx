@@ -40,24 +40,22 @@ export function JobDetailPage({ token, canEdit = true }: {
   return <JobDetail key={id} token={token} canEdit={canEdit} />;
 }
 
-type JobDetailTab = "result" | "comparison" | "execution" | "cost" | "history" | "notifications";
+type JobDetailTab = "result" | "comparison" | "execution" | "history";
 
 const TAB_HASH: Record<JobDetailTab, string> = {
   result: "#job-result",
   comparison: "#job-agent-comparison",
   execution: "#job-execution",
-  cost: "#job-cost",
   history: "#job-history",
-  notifications: "#job-notifications",
 };
 
 const HASH_TO_TAB: Record<string, JobDetailTab> = {
   "#job-result": "result",
   "#job-agent-comparison": "comparison",
   "#job-execution": "execution",
-  "#job-cost": "cost",
+  "#job-cost": "execution",
+  "#job-notifications": "execution",
   "#job-history": "history",
-  "#job-notifications": "notifications",
 };
 
 function resolveInitialTab(hash: string, search: string): JobDetailTab {
@@ -75,11 +73,16 @@ function JobDetail({ token, canEdit }: {
   const navigate = useNavigate();
   const location = useLocation();
   const [activeTab, setActiveTab] = useState<JobDetailTab>(() => resolveInitialTab(location.hash, location.search));
-  function selectTab(tab: JobDetailTab) {
+  function selectTab(tab: JobDetailTab, hashOverride?: string) {
     setActiveTab(tab);
-    const targetHash = TAB_HASH[tab];
+    const targetHash = hashOverride ?? TAB_HASH[tab];
     if (location.hash !== targetHash) {
       navigate({ pathname: location.pathname, search: location.search, hash: targetHash }, { replace: true, preventScrollReset: true, state: location.state });
+    }
+    if (hashOverride) {
+      window.requestAnimationFrame(() => {
+        document.getElementById(hashOverride.slice(1))?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
     }
   }
   // 来源保存在 URL 中，刷新和分享仍保留筛选；兼容旧版列表的路由 state。
@@ -154,10 +157,8 @@ function JobDetail({ token, canEdit }: {
   const tabs: { key: JobDetailTab; label: string; count?: number; dot?: "error" | "warning" }[] = [
     { key: "result", label: "结论与发现", count: effectiveFindings.length },
     { key: "comparison", label: "双评审对比" },
-    { key: "execution", label: "执行与恢复", dot: executionNeedsAttention ? "warning" : undefined },
-    { key: "cost", label: "覆盖与费用", dot: costNeedsAttention ? "warning" : undefined },
+    { key: "execution", label: "执行与费用", dot: notificationFailed ? "error" : (executionNeedsAttention || costNeedsAttention) ? "warning" : undefined },
     { key: "history", label: "文件与历史", count: fileCount > 0 ? fileCount : undefined },
-    { key: "notifications", label: "通知与尝试", dot: notificationFailed ? "error" : undefined },
   ];
 
   return <div className="page job-detail-page">
@@ -220,7 +221,7 @@ function JobDetail({ token, canEdit }: {
         <div>
           <span>飞书通知</span>
           <div className="job-summary-val">
-            <a href="#job-notifications" className="job-summary-link" onClick={(event) => { event.preventDefault(); selectTab("notifications"); }}><Status value={job.delivery?.status ?? "未创建"} /></a>
+            <a href="#job-notifications" className="job-summary-link" onClick={(event) => { event.preventDefault(); selectTab("execution", "#job-notifications"); }}><Status value={job.delivery?.status ?? "未创建"} /></a>
           </div>
         </div>
         <div>
@@ -266,11 +267,13 @@ function JobDetail({ token, canEdit }: {
         <AgentComparisonPanel token={token} jobId={job.id} canEdit={canEdit} onViewResult={() => selectTab("result")} />
       </div>}
       {activeTab === "execution" && <div id="job-panel-execution" role="tabpanel" aria-labelledby="job-tab-execution" className="job-tab-panel">
-        <JobDiagnosticSections token={token} job={job} canEdit={canEdit} section="execution" />
-      </div>}
-      {activeTab === "cost" && <div id="job-panel-cost" role="tabpanel" aria-labelledby="job-tab-cost" className="job-tab-panel">
         {job.result?.summary?.budget_exceeded && <p className="form-error">Token 预算已用尽，本次结果为部分覆盖</p>}
+        <JobDiagnosticSections token={token} job={job} canEdit={canEdit} section="execution" />
         <JobDiagnosticSections token={token} job={job} canEdit={canEdit} section="cost" />
+        <div id="job-notifications" className="job-footer-grid job-detail-region">
+          <section className="section delivery-card"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
+          <AttemptTimeline job={job} />
+        </div>
       </div>}
       {activeTab === "history" && <div id="job-panel-history" role="tabpanel" aria-labelledby="job-tab-history" className="job-tab-panel">
         <div id="job-history" className="job-history-stack job-detail-region">
@@ -280,12 +283,6 @@ function JobDetail({ token, canEdit }: {
             { title: "原因", key: "reason", render: (_, file) => <ListExcerpt text={file.exclude_reason ?? "未说明"} /> },
           ]} /></section>}
           <AttemptReports token={token} job={job} key={`${job.id}-${job.attempts}`} />
-        </div>
-      </div>}
-      {activeTab === "notifications" && <div id="job-panel-notifications" role="tabpanel" aria-labelledby="job-tab-notifications" className="job-tab-panel">
-        <div id="job-notifications" className="job-footer-grid job-detail-region">
-          <section className="section delivery-card"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
-          <AttemptTimeline job={job} />
         </div>
       </div>}
     </>}

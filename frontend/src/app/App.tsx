@@ -1,7 +1,7 @@
 /** @description 管理台路由、会话与主导航；凭据只保留在内存中。 */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, GitPullRequest, LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, Settings2, ShieldCheck, Wrench, X } from "lucide-react";
+import { Activity, Bot, GitPullRequest, LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ScrollText, Settings2, ShieldCheck, Wrench, X } from "lucide-react";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createBrowserRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 
@@ -14,6 +14,7 @@ import type { Health } from "../api/types";
 import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 
 // 较重的配置和详情按路由加载，避免首页一次下载全部表单与历史报告代码。
+const AgentCapabilitySettings = lazy(() => import("../pages/agentCapabilities/AgentCapabilitySettings").then((module) => ({ default: module.AgentCapabilitySettings })));
 const ConfigHistoryPage = lazy(() => import("../pages/ConfigHistoryPage").then((module) => ({ default: module.ConfigHistoryPage })));
 const EventCenterPage = lazy(() => import("../pages/EventCenterPage").then((module) => ({ default: module.EventCenterPage })));
 const JobDetailPage = lazy(() => import("../pages/JobDetailPage").then((module) => ({ default: module.JobDetailPage })));
@@ -24,8 +25,8 @@ const PremergePage = lazy(() => import("../pages/PremergePage").then((module) =>
 const RepositoriesPage = lazy(() => import("../pages/RepositoriesPage").then((module) => ({ default: module.RepositoriesPage })));
 const ReviewFindingsPage = lazy(() => import("../pages/ReviewFindingsPage").then((module) => ({ default: module.ReviewFindingsPage })));
 const ReviewIssuesPage = lazy(() => import("../pages/ReviewIssuesPage").then((module) => ({ default: module.ReviewIssuesPage })));
+const ReviewRulesPage = lazy(() => import("../pages/ReviewRulesPage").then((module) => ({ default: module.ReviewRulesPage })));
 const SystemSettingsPage = lazy(() => import("../pages/SystemSettingsPage").then((module) => ({ default: module.SystemSettingsPage })));
-const UsersPage = lazy(() => import("../pages/UsersPage").then((module) => ({ default: module.UsersPage })));
 
 interface WorkspaceContextValue {
   token: string;
@@ -59,6 +60,8 @@ const primaryLinks: NavItem[] = [
 
 const managementLinks: NavItem[] = [
   { to: "/repositories", label: "项目配置", icon: GitPullRequest, adminOnly: true },
+  { to: "/review-rules", label: "评审规则", icon: ScrollText, adminOnly: true },
+  { to: "/agent", label: "自建 Agent", icon: Bot, adminOnly: true },
   { to: "/operations", label: "运行监控", icon: Wrench, adminOnly: true },
   { to: "/settings", label: "系统设置", icon: Settings2, adminOnly: true },
 ];
@@ -227,9 +230,10 @@ export function Workspace({ token, role, username, authMode, worker, onLogout }:
             <Route path="/operations" element={role === "admin" ? <OperationsPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/improvements/*" element={<Navigate to={role === "admin" ? "/operations" : "/"} replace />} />
             <Route path="/settings" element={role === "admin" ? <SystemSettingsPage token={token} /> : <Navigate to="/" replace />} />
-            <Route path="/review-rules" element={role === "admin" ? <Navigate to="/settings?tab=rules" replace /> : <Navigate to="/" replace />} />
+            <Route path="/review-rules" element={role === "admin" ? <ReviewRulesPage token={token} /> : <Navigate to="/" replace />} />
+            <Route path="/agent" element={role === "admin" ? <AgentCapabilitySettings token={token} /> : <Navigate to="/" replace />} />
             <Route path="/config-history" element={role === "admin" ? <ConfigHistoryPage token={token} /> : <Navigate to="/" replace />} />
-            <Route path="/users" element={role === "admin" ? <UsersPage token={token} /> : <Navigate to="/" replace />} />
+            <Route path="/users" element={role === "admin" ? <Navigate to="/settings?tab=users" replace /> : <Navigate to="/" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes></Suspense></PageErrorBoundary>
         </main>

@@ -6,6 +6,36 @@
   min-width: 0;
 }
 
+.agent-tab-sections {
+  gap: 20px;
+}
+
+.agent-subsection {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+.agent-subsection:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.agent-subsection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.agent-subsection-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+
 .agent-settings-list-heading,
 .agent-scheme-toolbar,
 .agent-workflow-order,

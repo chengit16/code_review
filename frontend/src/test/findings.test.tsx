@@ -17,16 +17,17 @@ function renderFindings(feedback: ReviewJobDetail["feedback"], issueStatuses: Re
 }
 
 describe("发现价值反馈", () => {
-  it("有帮助与撤销按已保存反馈更新处理状态，不由关联问题修复状态推断", () => {
+  it("有帮助与撤销按已保存反馈更新处理状态，不由关联问题修复状态推断，未处置 open 问题不强推链接", () => {
     const props = { comments: [{ path: "app.py", content: "合成发现" }], issueIds: { 0: 42 },
       status: "complete", coverageWaived: false, pending: false, onFeedback: vi.fn() };
     const show = (feedback: ReviewJobDetail["feedback"], status: "open" | "fixed") =>
       <MemoryRouter><FindingsPanel {...props} feedback={feedback} issueStatuses={{ 0: status }} /></MemoryRouter>;
     const view = render(show({}, "fixed"));
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("待处理");
+    expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
     view.rerender(show({ 0: "helpful" }, "open"));
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("已处理");
-    expect(screen.getByRole("link", { name: "跟进问题 #42" })).not.toHaveTextContent("待处理");
+    expect(screen.queryByRole("link", { name: "跟进问题 #42" })).not.toBeInTheDocument();
     view.rerender(show({}, "open"));
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("待处理");
   });
@@ -60,8 +61,8 @@ describe("发现价值反馈", () => {
     expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });
 
-  it("新反馈只提交价值选择，不改变问题状态", async () => {
-    const onFeedback = renderFindings({}, { 0: "open" });
+  it("新反馈只提交价值选择，不改变已处置问题入口", async () => {
+    const onFeedback = renderFindings({}, { 0: "ignored" });
     const user = userEvent.setup();
     for (const [label, verdict] of [["有帮助", "helpful"], ["误报", "false_positive"], ["忽略", "ignored"]]) {
       await user.click(screen.getByRole("button", { name: label }));
@@ -71,7 +72,7 @@ describe("发现价值反馈", () => {
   });
 
   it("历史修复标记不作为价值反馈选中，并归入未评价筛选", async () => {
-    renderFindings({ 0: "fixed" }, undefined);
+    renderFindings({ 0: "fixed" }, { 0: "fixed" });
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("待处理");
     expect(screen.getByText(/旧版“已修复”标记不计入价值评价/)).toBeVisible();
     expect(screen.getByRole("group").querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
@@ -86,8 +87,8 @@ describe("发现价值反馈", () => {
     for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
   });
 
-  it("只读用户保留问题入口", () => {
-    renderFindings({}, { 0: "open" }, false, false);
+  it("只读用户保留已处置问题入口", () => {
+    renderFindings({}, { 0: "fixed" }, false, false);
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });

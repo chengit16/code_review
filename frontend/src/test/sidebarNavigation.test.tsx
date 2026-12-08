@@ -1,6 +1,6 @@
 /** @description 验证左侧主导航精简项、子路由归属高亮、折叠持久化、真实 Worker 状态灯与告警红点。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -50,11 +50,11 @@ afterEach(() => {
 });
 
 describe("左侧主导航改造", () => {
-  it("去掉评审发现一级入口并按分割线区隔日常与管理菜单", () => {
+  it("独立评审规则与自建 Agent 一级入口并按分割线区隔日常与管理菜单", () => {
     renderWorkspace();
     const nav = screen.getByRole("navigation", { name: "主导航" });
     const links = within(nav).getAllByRole("link").map((item) => item.getAttribute("aria-label"));
-    expect(links).toEqual(["项目总览", "评审任务", "项目配置", "运行监控", "系统设置"]);
+    expect(links).toEqual(["项目总览", "评审任务", "项目配置", "评审规则", "自建 Agent", "运行监控", "系统设置"]);
     expect(within(nav).queryByRole("link", { name: "评审发现" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("separator")).toBeInTheDocument();
   });
@@ -67,12 +67,32 @@ describe("左侧主导航改造", () => {
     expect(isNavItemActive("/operations", "/events")).toBe(true);
     expect(isNavItemActive("/operations", "/config-history")).toBe(true);
     expect(isNavItemActive("/repositories", "/onboarding")).toBe(true);
+    expect(isNavItemActive("/review-rules", "/review-rules")).toBe(true);
+    expect(isNavItemActive("/agent", "/agent")).toBe(true);
     expect(isNavItemActive("/settings", "/users")).toBe(true);
     expect(isNavItemActive("/", "/findings")).toBe(false);
 
     renderWorkspace({ path: "/findings" });
     const jobsLink = screen.getByRole("link", { name: "评审任务" });
     expect(jobsLink).toHaveAttribute("aria-current", "page");
+  });
+
+  it("旧版设置页规则与自建 Agent 链接自动跳转到独立页面，系统设置仅保留 3 项", async () => {
+    const first = renderWorkspace({ path: "/settings?tab=rules&repository=3" });
+    await waitFor(() => expect(screen.getByRole("link", { name: "评审规则" })).toHaveAttribute("aria-current", "page"));
+    first.unmount();
+
+    const second = renderWorkspace({ path: "/settings?tab=agent&agent_section=skills" });
+    await waitFor(() => expect(screen.getByRole("link", { name: "自建 Agent" })).toHaveAttribute("aria-current", "page"));
+    second.unmount();
+
+    const third = renderWorkspace({ path: "/users" });
+    await waitFor(() => expect(screen.getByRole("link", { name: "系统设置" })).toHaveAttribute("aria-current", "page"));
+    third.unmount();
+
+    renderWorkspace({ path: "/settings" });
+    const tabs = await screen.findAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["评审模型", "飞书通知", "访问权限"]);
   });
 
   it("支持桌面端收起与展开侧边栏并持久化状态", async () => {

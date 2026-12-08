@@ -9,6 +9,7 @@ import { agentCatalogKey, getAgentCatalog, publishScheme, saveSkill, selectDefau
 import type { AgentCatalog, AgentScheme, AgentSkill } from "../../api/agentCapabilities";
 import { apiRequest } from "../../api/client";
 import type { Repository } from "../../api/types";
+import { PageHeader } from "../../ui/PageHeader";
 import { QueryState } from "../../ui/QueryState";
 import { AgentEvolutionDashboard } from "./AgentEvolutionDashboard";
 import { AgentMcpSettings } from "./AgentMcpSettings";
@@ -190,36 +191,61 @@ function Skills({ token, skills }: { token: string; skills: AgentSkill[] }) {
   </div>;
 }
 
-/** 目录按管理员权限读取，子页操作均使用真实服务端配置。 */
-export function AgentCapabilitySettings({ token }: { token: string }) {
+/** 独立自建 Agent 工作台；将方案与全量影子合并、Skill 与 MCP 收拢为能力库，消除多层嵌套页签。 */
+export function AgentCapabilitySettings({ token, embedded = false }: {
+  /** 内存管理会话。 */ token: string;
+  /** 嵌入态不渲染独立页头。 */ embedded?: boolean;
+}) {
   const [params, setParams] = useSearchParams();
   const catalog = useQuery({ queryKey: agentCatalogKey, queryFn: ({ signal }) => getAgentCatalog(token, signal) });
   const repositories = useQuery({ queryKey: ["repositories"],
     queryFn: ({ signal }) => apiRequest<Repository[]>(token, "/api/repositories", { signal }) });
-  const section = params.get("agent_section");
+  const section = params.get("tab") ?? params.get("agent_section");
   const activeTab =
-    section === "skills" ||
-    section === "mcp" ||
-    section === "shadow" ||
     section === "evolution"
-      ? section
-      : "schemes";
-  return <div className="agent-capability-settings">
+      ? "evolution"
+      : section === "capabilities" || section === "skills" || section === "mcp"
+        ? "capabilities"
+        : "schemes";
+  return <div className={embedded ? "agent-capability-settings" : "page agent-capability-page agent-capability-settings"}>
+    {!embedded && <PageHeader title="自建 Agent" />}
     <QueryState loading={catalog.isPending || repositories.isPending} error={catalog.error ?? repositories.error}
       onRetry={() => { void catalog.refetch(); void repositories.refetch(); }} />
     {catalog.data && repositories.data && <Tabs size="small" activeKey={activeTab}
       onChange={(key) => setParams((current) => {
         const next = new URLSearchParams(current);
-        if (key === "schemes") next.delete("agent_section");
-        else next.set("agent_section", key);
+        next.delete("agent_section");
+        if (key === "schemes") next.delete("tab");
+        else next.set("tab", key);
         return next;
       }, { preventScrollReset: true })} items={[
-      { key: "schemes", label: "评审方案", children: <Schemes token={token} catalog={catalog.data} repositories={repositories.data} /> },
+      {
+        key: "schemes",
+        label: "评审方案",
+        children: <div className="agent-settings-stack agent-tab-sections">
+          <Schemes token={token} catalog={catalog.data} repositories={repositories.data} />
+          <section className="agent-subsection" aria-label="全量影子与自动进化策略">
+            <div className="agent-subsection-head"><h2>全量影子与自动进化策略</h2></div>
+            <AgentShadowSettings token={token} />
+          </section>
+        </div>,
+      },
+      {
+        key: "capabilities",
+        label: "能力库",
+        children: <div className="agent-settings-stack agent-tab-sections">
+          <section className="agent-subsection" aria-label="Skill 规则库">
+            <div className="agent-subsection-head"><h2>Skill</h2></div>
+            <Skills token={token} skills={catalog.data.skills} />
+          </section>
+          <section className="agent-subsection" aria-label="MCP 服务">
+            <div className="agent-subsection-head"><h2>MCP 服务</h2></div>
+            <AgentMcpSettings token={token} services={catalog.data.services}
+              repositories={repositories.data} onDiscovered={() => void catalog.refetch()} />
+          </section>
+        </div>,
+      },
       { key: "evolution", label: "追平度与进化", children: <AgentEvolutionDashboard token={token} /> },
-      { key: "shadow", label: "全量影子配置", children: <AgentShadowSettings token={token} /> },
-      { key: "skills", label: "Skill", children: <Skills token={token} skills={catalog.data.skills} /> },
-      { key: "mcp", label: "MCP 服务", children: <AgentMcpSettings token={token} services={catalog.data.services}
-        repositories={repositories.data} onDiscovered={() => void catalog.refetch()} /> },
     ]} />}
   </div>;
 }

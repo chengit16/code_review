@@ -22,6 +22,6 @@ export function EffectiveConfiguration({ token, repositoryId }: {
       { key: "rules", label: "规则", children: `项目页面${data.rules.project_configured ? "已配置" : "未配置"}；全局页面${data.rules.global_configured ? "已配置" : "未配置"}。仓库文件：${data.rules.repository_file}` },
       { key: "change", label: "基础接入最近保存", children: data.repository_change ? formatTime(data.repository_change.created_at) : "无版本记录" },
     ]} /><Collapse ghost size="small" items={[{ key: "priority", label: "规则优先级", children: <p>项目页面 → 仓库 rule.json → 全局页面 → OCR 内置；路径规则首条命中，不全部叠加。已运行任务保持原快照。</p> }]} />
-      <RouteButton to={`/settings?tab=rules&repository=${repositoryId}`}>查看本项目规则与预览</RouteButton></>}
+      <RouteButton to={`/review-rules?repository=${repositoryId}`}>查看本项目规则与预览</RouteButton></>}
   </section>;
 }
