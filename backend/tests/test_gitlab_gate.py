@@ -396,3 +396,110 @@ def test_multi_worker_route_b_gate_transitions(client: TestClient, settings: Set
     assert detail["gitlab_gate"]["decision"] == "blocked_findings"
     assert detail["gitlab_gate"]["desired_state"] == "failed"
     assert [item["comment_index"] for item in detail["publications"]] == [0]
+
+
+def test_feedback_auto_passes_and_reblocks_mr_gate(
+    client: TestClient, settings: Settings
+) -> None:
+    """阻断项全部标记有帮助/误报/忽略后自动放行门禁，撤销反馈后恢复阻断，不绕过部分完成阻断。"""
+
+    store, repository_id = _setup_premerge_repo(client, settings)
+    assert enqueue_premerge(store, repository_id, 44, SHA_1) is True
+    job = store.next_job()
+    assert job is not None
+    store.finish_job(
+        job["id"],
+        "complete",
+        None,
+        {
+            "comments": [
+                {"path": "a.py", "start_line": 10, "severity": "high", "content": "空指针风险"},
+                {"path": "b.py", "start_line": 20, "severity": "medium", "content": "缺少边界校验"},
+                {"path": "c.py", "start_line": 30, "severity": "low", "content": "命名建议"},
+            ]
+        },
+        None,
+    )
+
+    detail = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()
+    assert detail["gitlab_gate"]["decision"] == "blocked_findings"
+    assert detail["gitlab_gate"]["desired_state"] == "failed"
+    source_attempt = int(detail["attempts"])
+    rev0 = detail["gitlab_gate"]["desired_revision"]
+    fid0 = f"j{job['id']}:a{source_attempt}:c0"
+    fid1 = f"j{job['id']}:a{source_attempt}:c1"
+
+    # 1. 仅反馈第 1 条高危（有帮助），中危仍未反馈 -> 保持阻断。
+    r1 = client.put(
+        f"/api/jobs/{job['id']}/finding-feedback/{fid0}",
+        headers=ADMIN,
+        json={"source_attempt": source_attempt, "revision": 0, "verdict": "helpful"},
+    )
+    assert r1.status_code == 200
+    after1 = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()["gitlab_gate"]
+    assert after1["decision"] == "blocked_findings"
+    assert after1["desired_state"] == "failed"
+
+    # 2. 再反馈第 2 条中危（忽略），即使低危未反馈，全部阻断项均已反馈 -> 自动放行并待同步。
+    r2 = client.put(
+        f"/api/jobs/{job['id']}/finding-feedback/{fid1}",
+        headers=ADMIN,
+        json={"source_attempt": source_attempt, "revision": 0, "verdict": "ignored"},
+    )
+    assert r2.status_code == 200
+    after2 = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()["gitlab_gate"]
+    assert after2["decision"] == "pass"
+    assert after2["base_decision"] == "blocked_findings"
+    assert after2["desired_state"] == "success"
+    assert after2["sync_status"] == "pending"
+    assert after2["summary_sync_status"] == "pending"
+    assert after2["desired_revision"] == rev0 + 1
+
+    # 3. 切换为误报仍保持放行；撤销第 2 条反馈后自动恢复阻断并重新同步。
+    r3 = client.put(
+        f"/api/jobs/{job['id']}/finding-feedback/{fid1}",
+        headers=ADMIN,
+        json={"source_attempt": source_attempt, "revision": 0, "verdict": "false_positive"},
+    )
+    assert r3.status_code == 200
+    after3 = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()["gitlab_gate"]
+    assert after3["decision"] == "pass"
+
+    r4 = client.delete(
+        f"/api/jobs/{job['id']}/finding-feedback/{fid1}"
+        f"?source_attempt={source_attempt}&revision=0",
+        headers=ADMIN,
+    )
+    assert r4.status_code == 200
+    after4 = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()["gitlab_gate"]
+    assert after4["decision"] == "blocked_findings"
+    assert after4["desired_state"] == "failed"
+    assert after4["sync_status"] == "pending"
+    assert after4["desired_revision"] == rev0 + 2
+
+    # 4. 部分完成阻断（blocked_partial）不因点反馈而绕过。
+    assert enqueue_premerge(store, repository_id, 45, SHA_2) is True
+    job2 = store.next_job()
+    assert job2 is not None
+    store.finish_job(
+        job2["id"],
+        "partial",
+        None,
+        {
+            "comments": [
+                {"path": "d.py", "start_line": 5, "severity": "high", "content": "未覆盖部分文件"},
+            ]
+        },
+        "部分文件超时",
+    )
+    detail2 = client.get(f"/api/jobs/{job2['id']}", headers=ADMIN).json()
+    att2 = int(detail2["attempts"])
+    r5 = client.put(
+        f"/api/jobs/{job2['id']}/finding-feedback/j{job2['id']}:a{att2}:c0",
+        headers=ADMIN,
+        json={"source_attempt": att2, "revision": 0, "verdict": "ignored"},
+    )
+    assert r5.status_code == 200
+    gate2 = client.get(f"/api/jobs/{job2['id']}", headers=ADMIN).json()["gitlab_gate"]
+    assert gate2["decision"] == "blocked_partial"
+    assert gate2["desired_state"] == "failed"

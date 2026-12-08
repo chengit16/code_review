@@ -538,6 +538,107 @@ def evaluate_gate_on_finish_pg(
     )
 
 
+def reconcile_gate_after_feedback(db: sqlite3.Connection, job_id: int) -> bool:
+    """在发现反馈写入或撤销后，按全部阻断项是否已反馈自动放行或恢复阻断门禁。"""
+
+    gate = db.execute(
+        "SELECT * FROM gitlab_gate_states WHERE job_id=?",
+        (job_id,),
+    ).fetchone()
+    if gate is None:
+        return False
+    if (
+        str(gate["base_decision"]) != "blocked_findings"
+        or str(gate["decision"]) not in {"blocked_findings", "pass"}
+    ):
+        return False
+    job = db.execute(
+        "SELECT superseded, cancel_requested FROM review_jobs WHERE id=?",
+        (job_id,),
+    ).fetchone()
+    if job is None or job["superseded"] or job["cancel_requested"]:
+        return False
+
+    from ocr_manager.review_conclusions import read_conclusion
+
+    try:
+        current = read_conclusion(db, job_id)
+    except LookupError:
+        return False
+    level_set = set(parse_block_severities(gate["block_severities"]))
+    blocking = [
+        item
+        for item in current.findings
+        if str(item.severity or "").strip().lower() in level_set
+    ]
+    if not blocking:
+        return False
+
+    blocking_ids = [item.finding_id for item in blocking]
+    placeholders = ",".join("?" for _ in blocking_ids)
+    marked_rows = db.execute(
+        f"""SELECT finding_id FROM review_finding_feedback
+            WHERE finding_id IN ({placeholders})
+              AND verdict IN ('helpful', 'false_positive', 'ignored')""",
+        tuple(blocking_ids),
+    ).fetchall()
+    marked_ids = {str(row["finding_id"]) for row in marked_rows}
+    unmarked = [item for item in blocking if item.finding_id not in marked_ids]
+
+    current_decision = str(gate["decision"])
+    if not unmarked:
+        if current_decision == "pass" and str(gate["desired_state"]) == "success":
+            return False
+        next_decision = "pass"
+        next_state = "success"
+        next_desc = f"合并门禁通过：全部 {len(blocking)} 条阻断项已反馈确认，自动放行"
+    else:
+        if current_decision == "blocked_findings":
+            return False
+        counts: dict[str, int] = dict.fromkeys(SEVERITIES, 0)
+        for item in unmarked:
+            sev = str(item.severity or "").strip().lower()
+            if sev in counts:
+                counts[sev] += 1
+        summary = _format_counts(counts) or f"{len(unmarked)} 条阻断项"
+        next_decision = "blocked_findings"
+        next_state = "failed"
+        next_desc = f"阻断合并：尚有 {summary} 未反馈，请反馈、修复或联系管理员放行"[:240]
+
+    summary_enabled = int(gate["summary_enabled"] or 0)
+    db.execute(
+        """UPDATE gitlab_gate_states
+        SET decision=?,
+            desired_state=?,
+            desired_description=?,
+            desired_revision=desired_revision + 1,
+            sync_status='pending',
+            sync_attempts=0,
+            next_sync_at=CURRENT_TIMESTAMP,
+            sync_error=NULL,
+            summary_desired_revision=CASE WHEN ?=1 THEN summary_desired_revision + 1
+                ELSE summary_desired_revision END,
+            summary_sync_status=CASE WHEN ?=1 THEN 'pending' ELSE summary_sync_status END,
+            summary_attempts=CASE WHEN ?=1 THEN 0 ELSE summary_attempts END,
+            summary_next_sync_at=CASE WHEN ?=1 THEN CURRENT_TIMESTAMP ELSE summary_next_sync_at END,
+            summary_error=CASE WHEN ?=1 THEN NULL ELSE summary_error END,
+            updated_at=CURRENT_TIMESTAMP
+        WHERE job_id=?""",
+        (
+            next_decision,
+            next_state,
+            next_desc,
+            summary_enabled,
+            summary_enabled,
+            summary_enabled,
+            summary_enabled,
+            summary_enabled,
+            job_id,
+        ),
+    )
+    return True
+
+
 def supersede_gate(db: sqlite3.Connection, repository_id: int, mr_iid: int) -> None:
     """新提交替代旧 MR 版本时，停止旧版本未完成的门禁和汇总评论重试。"""
 
@@ -595,6 +696,8 @@ def render_summary_markdown(
         lines.append(
             f"- **管理员放行**：{actor}（原因：{reason}；仅对当前提交 `{short_sha}` 生效）"
         )
+    elif decision == "pass" and str(gate.get("base_decision") or "") == "blocked_findings":
+        lines.append(f"- **放行说明**：{gate['desired_description']}")
     elif decision in {"blocked_partial", "blocked_failed"}:
         lines.append(f"- **阻断说明**：{gate['desired_description']}")
 

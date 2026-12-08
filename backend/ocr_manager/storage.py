@@ -756,9 +756,11 @@ class Store:
                 verdict=excluded.verdict, updated_at=CURRENT_TIMESTAMP""",
                 (job_id, comment_index, verdict),
             )
+            from ocr_manager.gitlab_gate import reconcile_gate_after_feedback
             from ocr_manager.review_finding_feedback import mirror_initial_feedback
 
             mirror_initial_feedback(db, job_id, row["attempts"], comment_index, verdict, actor)
+            reconcile_gate_after_feedback(db, job_id)
 
     def clear_review_feedback(
         self,
@@ -779,9 +781,11 @@ class Store:
             )
             row = db.execute("SELECT attempts FROM review_jobs WHERE id=?", (job_id,)).fetchone()
             if deleted and row is not None:
+                from ocr_manager.gitlab_gate import reconcile_gate_after_feedback
                 from ocr_manager.review_finding_feedback import mirror_initial_feedback
 
                 mirror_initial_feedback(db, job_id, row["attempts"], comment_index, None, actor)
+                reconcile_gate_after_feedback(db, job_id)
             return deleted
 
     def record_webhook(self, repository_id: int) -> None:

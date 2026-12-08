@@ -110,3 +110,7 @@ def write_feedback(store: Store, job_id: int, finding_id: str,
                     VALUES(?,?,?) ON CONFLICT(job_id,comment_index) DO UPDATE SET
                     verdict=excluded.verdict,updated_at=CURRENT_TIMESTAMP""",
                     (job_id, origin.comment_index, verdict))
+        # 3. 阻断级发现全部反馈后自动放行 MR 门禁，撤销反馈时自动恢复阻断。
+        from ocr_manager.gitlab_gate import reconcile_gate_after_feedback
+
+        reconcile_gate_after_feedback(db, job_id)
