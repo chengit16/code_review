@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 /** 在紧凑页面标题右侧放置必要操作。 */
 export function PageHeader({ title, subtitle, actions, headingLevel = 1 }: {
   /** 页面名称。 */ title: string;
-  /** 与当前数据相关的简短说明。 */ subtitle?: string;
+  /** 与当前数据相关的简短说明。 */ subtitle?: ReactNode;
   /** 页面命令控件。 */ actions?: ReactNode;
   /** 页面默认用一级标题，嵌入设置标签页时用二级标题。 */ headingLevel?: 1 | 2;
 }) {

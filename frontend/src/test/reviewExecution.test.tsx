@@ -23,10 +23,11 @@ it("累计三小时与首次排队六小时分开显示", () => {
   expect(screen.getByText("总历时 11 小时 0 分 · 初审 3 次 / 补审执行 0 次")).toBeVisible();
 });
 
-it("紧凑列表只显示初审执行与独立的初审、补审次数", () => {
+it("紧凑列表只显示执行时长与异常重试、补审标签", () => {
   render(<JobTimeFacts job={{ ...job, recovery_execution_count: 2 }} compact />);
-  expect(screen.getByText("初审执行 3 小时 0 分")).toBeVisible();
-  expect(screen.getByText("初审 3 次 · 补审 2 次")).toBeVisible();
+  expect(screen.getByText("3 小时 0 分")).toBeVisible();
+  expect(screen.getByText("重试 3 次")).toBeVisible();
+  expect(screen.getByText("补审 2 次")).toBeVisible();
   expect(screen.queryByText(/总历时/)).not.toBeInTheDocument();
 });
 

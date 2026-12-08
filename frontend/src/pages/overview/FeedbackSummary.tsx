@@ -64,23 +64,32 @@ export function FeedbackSummary({ quality, days, onOpenSamples }: {
       render: (count: number) => count.toLocaleString() },
   ];
 
-  return <>
+  const handledCount = Math.max(0, summary.total - summary.unmarked);
+  return <div className="overview-feedback-pair">
     <section className="dashboard-panel feedback-summary" aria-labelledby={feedbackTitle}>
-      <header><h2 id={feedbackTitle}>评审反馈</h2><span className="feedback-total">{summary.total.toLocaleString()} 条有效发现</span></header>
+      <header>
+        <h2 id={feedbackTitle}>评审反馈</h2>
+        <div className="feedback-head-meta">
+          <span className="feedback-total">已处理 {handledCount.toLocaleString()} / {summary.total.toLocaleString()} 条</span>
+          <Link to={qualitySampleHref(params, quality)}>查看全部 ›</Link>
+        </div>
+      </header>
       <dl className="feedback-metrics">{feedbackMetrics.map((series) => {
         const count = summary[series.key];
         return <div className="feedback-metric" key={series.key} data-feedback={series.key}>
           <dt>{series.label}</dt>
-          <dd className="feedback-count">{renderCount(series, count)}</dd>
-          <dd className="feedback-share">{summary.total > 0 ? <Tooltip title={`${count.toLocaleString()} / ${summary.total.toLocaleString()} 条有效发现`}>
-            <span>{(count / summary.total * 100).toFixed(1)}%</span>
-          </Tooltip> : <span aria-label="暂无有效发现">—</span>}</dd>
+          <div className="feedback-metric-values">
+            <dd className="feedback-count">{renderCount(series, count)}</dd>
+            <dd className="feedback-share">{summary.total > 0 ? <Tooltip title={`${count.toLocaleString()} / ${summary.total.toLocaleString()} 条有效发现`}>
+              <span>{(count / summary.total * 100).toFixed(1)}%</span>
+            </Tooltip> : <span aria-label="暂无有效发现">—</span>}</dd>
+          </div>
         </div>;
       })}</dl>
       {quality.unavailable_sources > 0 && <p className="feedback-source-note">{quality.unavailable_sources} 条记录缺少可核对的来源。</p>}
     </section>
     <section className="dashboard-panel feedback-projects" aria-labelledby={projectsTitle}>
-      <header><h2 id={projectsTitle}>按项目查看</h2></header>
+      <header><h2 id={projectsTitle}>按项目查看</h2><span className="feedback-total">近 {days} 天 · 按未反馈降序</span></header>
       <div className="feedback-table">
         <Table key={params.get("repository_id") ?? "all"} rowKey="id" dataSource={projects}
           columns={columns} size="small" tableLayout="fixed" showSorterTooltip={false} scroll={{ x: 348 }}
@@ -89,5 +98,5 @@ export function FeedbackSummary({ quality, days, onOpenSamples }: {
           locale={{ emptyText: "所选范围暂无有效发现" }} />
       </div>
     </section>
-  </>;
+  </div>;
 }

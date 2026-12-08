@@ -179,14 +179,14 @@ export function ReviewDashboard({ data, dashboard, quality, days, repositoryId, 
     setParams(next, { replace: true, preventScrollReset: true });
   }
   return <section className="overview-analytics review-dashboard" aria-label="项目数据">
-    <FeedbackSummary quality={quality} days={days} onOpenSamples={onOpenSamples} />
-    <QualityDetails title="发现反馈与处置明细" data={data} days={days} repositoryId={repositoryId} />
+    <Kpis dashboard={dashboard} failedHref={failureHref(undefined, true)} onOpen={openFailure} />
     {failureCount > 0 && <Link className="dashboard-panel dashboard-failure-link" to={failureHref()} onClick={openFailure} preventScrollReset>
       <strong>{failureCount.toLocaleString()} 个评审任务失败</strong><span>查看异常任务 ›</span>
     </Link>}
+    <FeedbackSummary quality={quality} days={days} onOpenSamples={onOpenSamples} />
+    <QualityDetails title="反馈趋势" data={data} days={days} repositoryId={repositoryId} hideSummary />
     <section className="overview-analytics" aria-labelledby={runtimeTitle}>
       <h2 id={runtimeTitle} className="dashboard-section-title">评审运行情况</h2>
-      <Kpis dashboard={dashboard} failedHref={failureHref(undefined, true)} onOpen={openFailure} />
       <Panel title="评审趋势"><DashboardTrend trend={dashboard.trend} days={days} /></Panel>
       <div className="dashboard-pair">
         <Panel title="文件评审覆盖"><Coverage dashboard={dashboard} /></Panel>

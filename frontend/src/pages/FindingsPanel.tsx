@@ -43,15 +43,15 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
   const filtersLocked = pending;
 
   return <section className="section findings-section">
-    <div className="section-head"><h2>评审发现</h2><span>{visible.length} / {comments.length} 条</span></div>
-    {comments.length > 0 && <>
-      <div className="filter-bar finding-filters">
-        <div><Select disabled={filtersLocked} aria-label="发现的严重级别" value={severity} onChange={setSeverity} options={[{ value: "all", label: "全部级别" }, ...[...new Set(comments.map((comment) => comment.severity ?? "none"))].map((value) => ({ value, label: value === "none" ? "未分级" : formatSeverity(value) }))]} /></div>
-        <div><Select disabled={filtersLocked} aria-label="发现的文件" value={file} onChange={setFile} options={[{ value: "all", label: "全部文件" }, ...files.map((value) => ({ value, label: value }))]} /></div>
-        <div><Select disabled={filtersLocked} aria-label="发现的反馈" value={verdict} onChange={setVerdict} options={[{ value: "all", label: "全部反馈" }, { value: "unmarked", label: "未评价" }, ...findingFeedbackOptions.map(({ value, label }) => ({ value, label }))]} /></div>
-        <div><Select virtual={false} disabled={filtersLocked} aria-label="发现的处理状态" value={issueState} onChange={setIssueState} options={[{ value: "all", label: "全部发现" }, { value: "open", label: "待处理" }, { value: "handled", label: "已处理" }]} /></div>
-      </div>
-    </>}
+    <div className="findings-head">
+      <div className="findings-title"><h2>评审发现</h2><span>{visible.length} / {comments.length} 条</span></div>
+      {comments.length > 0 && <div className="finding-filters">
+        <div><Select size="small" disabled={filtersLocked} aria-label="发现的严重级别" value={severity} onChange={setSeverity} options={[{ value: "all", label: "全部级别" }, ...[...new Set(comments.map((comment) => comment.severity ?? "none"))].map((value) => ({ value, label: value === "none" ? "未分级" : formatSeverity(value) }))]} /></div>
+        <div><Select size="small" disabled={filtersLocked} aria-label="发现的文件" value={file} onChange={setFile} options={[{ value: "all", label: "全部文件" }, ...files.map((value) => ({ value, label: value }))]} /></div>
+        <div><Select size="small" disabled={filtersLocked} aria-label="发现的反馈" value={verdict} onChange={setVerdict} options={[{ value: "all", label: "全部反馈" }, { value: "unmarked", label: "未评价" }, ...findingFeedbackOptions.map(({ value, label }) => ({ value, label }))]} /></div>
+        <div><Select size="small" virtual={false} disabled={filtersLocked} aria-label="发现的处理状态" value={issueState} onChange={setIssueState} options={[{ value: "all", label: "全部处理状态" }, { value: "open", label: "待处理" }, { value: "handled", label: "已处理" }]} /></div>
+      </div>}
+    </div>
     {visible.length ? <div className="findings">{visible.map(({ comment, index }) => {
       const handled = isFindingHandled(feedback[index]);
       return <article className="finding finding-card" aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={findingIds?.[index] ?? `${comment.path}-${index}`}>

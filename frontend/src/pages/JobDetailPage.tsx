@@ -1,6 +1,6 @@
 /** @description 展示单次 OCR 评审的覆盖、发现和可重跑状态。 */
 
-import { Button } from "antd";
+import { Button, Divider, Tag } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, ExternalLink, RotateCcw, Send } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -9,13 +9,13 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { setFindingFeedback } from "../api/reviewConclusions";
 import { apiRequest } from "../api/client";
 import { downloadTaskReport } from "../api/tasks";
-import type { ReviewJobDetail } from "../api/types";
+import type { Repository, ReviewJobDetail } from "../api/types";
 import { ListExcerpt } from "../ui/ListControls";
 import { ListTable } from "../ui/ListTable";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
 import { Status } from "../ui/Status";
-import { formatTime } from "../ui/format";
+import { formatSeverity, formatTime, shortSha } from "../ui/format";
 
 import { AttemptReports } from "./AttemptReports";
 import { EffectiveReview } from "./EffectiveReview";
@@ -23,7 +23,7 @@ import { FindingsPanel } from "./FindingsPanel";
 import { GitLabGatePanel } from "./GitLabGatePanel";
 import { GitLabPublications } from "./GitLabPublications";
 import { JobDiagnosticSections } from "./JobDiagnosticSections";
-import { AttemptTimeline } from "./JobExecution";
+import { AttemptTimeline, secondsText } from "./JobExecution";
 import { JobFiles } from "./JobFiles";
 import { JobNavigation } from "./JobNavigation";
 import { TaskStop } from "./TaskControls";
@@ -58,6 +58,7 @@ function JobDetail({ token, canEdit }: {
   const download = useMutation({ mutationFn: () => downloadTaskReport(token, Number(id)) });
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ["job", id], queryFn: ({ signal }) => apiRequest<ReviewJobDetail>(token, `/api/jobs/${id}`, { signal }), refetchInterval: (current) => (["queued", "running"].includes(current.state.data?.status ?? "") || current.state.data?.active_recovery_id) ? 5000 : 30000, enabled: Boolean(id) });
+  const repositories = useQuery({ queryKey: ["repositories"], queryFn: ({ signal }) => apiRequest<Repository[]>(token, "/api/repositories", { signal }), staleTime: 60000 });
   useEffect(() => {
     const key = location.hash === "#job-execution" ? "execution" : location.hash === "#job-cost" ? "cost" : null;
     if (!key) return;
@@ -85,34 +86,114 @@ function JobDetail({ token, canEdit }: {
     });
   }
   const excluded = job?.result?.preview?.files.filter((file) => !file.will_review) ?? [];
+  const repoName = job?.repository_name
+    ?? repositories.data?.find((item) => item.id === job?.repository_id)?.name
+    ?? (job?.commit_url || job?.mr_url)?.match(/\/([^/]+)\/-\//)?.[1]
+    ?? "";
+  const sourceLabel = job?.source === "premerge" ? "合并前 MR" : job?.source === "push" ? "目标分支 Push" : "合并后 MR";
+  const isMrJob = Boolean(job && job.source !== "push" && job.mr_iid > 0);
+  const mrLifecycle = isMrJob ? (job?.mr_state === "merged" ? "MR 已合并" : job?.mr_state === "opened" ? "MR 未合并" : "MR 状态未核实") : "";
+  const effectiveFindings = job?.effective_document?.findings ?? comments;
+  const severityRank: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
+  const topSeverity = effectiveFindings.reduce<string | null>((best, item) => {
+    const sev = item.severity ?? null;
+    if (!sev) return best;
+    return !best || (severityRank[sev] ?? 0) > (severityRank[best] ?? 0) ? sev : best;
+  }, job?.highest_severity ?? null);
+  const topSeverityColor: Record<string, string> = { critical: "red", high: "red", medium: "orange", low: "blue" };
+  const showTriggerHistory = Boolean(job && (job.superseded || (job.event_links?.length ?? 0) > 1));
+  const singleEvent = job?.event_links?.length === 1 ? job.event_links[0] : null;
+  const shortCorrelation = job?.correlation_id && job.correlation_id.length > 18
+    ? `${job.correlation_id.slice(0, 10)}…${job.correlation_id.slice(-5)}`
+    : job?.correlation_id;
+
   return <div className="page job-detail-page">
     <JobNavigation token={token} id={Number(id)} back={back} />
-    <PageHeader title={`任务 #${id ?? ""}`} subtitle={job ? `${job.mr_iid < 0 ? "默认分支 Push" : `MR !${job.mr_iid}`} · ${job.commit_sha}` : "逐提交评审详情"} actions={
-      job && <><button className="icon-button" title="下载脱敏报告" aria-label="下载脱敏报告" disabled={download.isPending} onClick={() => download.mutate()}><Download size={16} /></button>{canEdit && ["complete", "partial", "failed", "skipped"].includes(job.status) && <><button className="button button-secondary" type="button" disabled={resend.isPending || !["failed", "sent"].includes(job.delivery?.status ?? "")} onClick={() => resend.mutate()}><Send size={16} />重发通知</button><button className="button button-secondary" type="button" disabled={retry.isPending || Boolean(job.active_recovery_id)} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用，不会修改代码。仅通知失败请使用重发通知。`)) retry.mutate(); }}><RotateCcw size={16} />重新评审</button></>}{canEdit && <TaskDelete token={token} target={job} back={back} disabled={Boolean(job.active_recovery_id) || retry.isPending || resend.isPending || feedback.isPending} />}</>
-    } />
+    <PageHeader
+      title={`任务 #${id ?? ""}${repoName ? ` · ${repoName}` : ""}`}
+      subtitle={job ? <span className="job-header-meta">
+        <span>{sourceLabel}{isMrJob ? ` !${job.mr_iid}` : ""}</span>
+        {mrLifecycle && <><span>·</span><span>{mrLifecycle}</span></>}
+        {job.target_branch && <><span>·</span><span className="mono">{job.target_branch}</span></>}
+        <span>·</span>
+        <code className="job-sha-chip" title={job.commit_sha}>{shortSha(job.commit_sha)}</code>
+        {singleEvent && <><span>·</span><span>事件 #{singleEvent.id}</span></>}
+        {job.mr_url && <><span>·</span><a className="job-ext-link" href={job.mr_url} target="_blank" rel="noreferrer">查看 MR <ExternalLink size={13} /></a></>}
+        {job.commit_url && <><span>·</span><a className="job-ext-link" href={job.commit_url} target="_blank" rel="noreferrer">查看提交 <ExternalLink size={13} /></a></>}
+      </span> : "逐提交评审详情"}
+      actions={job && <div className="job-header-actions">
+        <Button icon={<Download size={15} />} title="下载脱敏报告" aria-label="下载脱敏报告" loading={download.isPending} onClick={() => download.mutate()}>下载报告</Button>
+        {canEdit && ["complete", "partial", "failed", "skipped"].includes(job.status) && <>
+          <Button icon={<Send size={15} />} disabled={resend.isPending || !["failed", "sent"].includes(job.delivery?.status ?? "")} onClick={() => resend.mutate()}>重发通知</Button>
+          <Button icon={<RotateCcw size={15} />} disabled={retry.isPending || Boolean(job.active_recovery_id)} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用，不会修改代码。仅通知失败请使用重发通知。`)) retry.mutate(); }}>重新评审</Button>
+        </>}
+        {canEdit && <><Divider type="vertical" /><TaskDelete token={token} target={job} back={back} disabled={Boolean(job.active_recovery_id) || retry.isPending || resend.isPending || feedback.isPending} /></>}
+      </div>}
+    />
     <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     {(retry.error || resend.error || feedback.error) && <p className="form-error" role="alert">{(retry.error || resend.error || feedback.error)?.message}</p>}
     {feedback.error && <p role="alert">反馈未保存，操作版本与输入已保留，请刷新核对后重新选择。<span>保留目标 j{id}:a{feedback.variables?.sourceAttempt}:c{feedback.variables?.index} · 版本 {feedback.variables?.sourceAttempt}/0 · 反馈 {feedback.variables?.verdict ?? "撤销"}。</span><Button onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></p>}
     {job && <>
-      <section className="section"><h2>版本与触发记录</h2><p>{job.source === "premerge" ? "合并前 MR" : job.source === "push" ? "目标分支 Push" : "合并后 MR"} · {job.mr_state === "merged" ? "MR 已合并" : job.mr_state === "opened" ? "MR 未合并" : "生命周期未核实"}{job.superseded ? " · 此版本已失效，保留历史" : ""}</p><ol>{job.event_links?.map((event) => <li key={event.id}>{formatTime(event.created_at)} · {event.source === "premerge" ? "合并前触发" : event.source === "push" ? "目标分支 Push" : "MR 合并事件"} · {event.relation === "reused" ? "已关联原任务，未重复评审" : "创建本任务"} · 事件 #{event.id}</li>)}</ol></section>
-      <section className="detail-summary job-summary-card">
-        <div><span>评审状态</span><Status value={job.effective_status ?? job.status} /></div>
-        <div><span>提交人</span><strong>{job.commit_author?.trim() || "未记录"}</strong></div>
-        <div><span>尝试次数</span><strong>{job.attempts}</strong></div>
-        <div><span>创建时间</span><strong>{formatTime(job.created_at)}</strong></div>
-        <div><span>完成时间</span><strong>{formatTime(job.finished_at)}</strong></div>
+      {showTriggerHistory && <section className="section job-trigger-history">
+        <div className="section-head"><h2>版本与触发记录</h2>{job.superseded && <Tag color="orange">此版本已失效，保留历史</Tag>}</div>
+        <ol>{job.event_links?.map((event) => <li key={event.id}>{formatTime(event.created_at)} · {event.source === "premerge" ? "合并前触发" : event.source === "push" ? "目标分支 Push" : "MR 合并事件"} · {event.relation === "reused" ? "已关联原任务，未重复评审" : "创建本任务"} · 事件 #{event.id}</li>)}</ol>
+      </section>}
+      <section className="detail-summary job-summary-card job-summary-compact" aria-label="任务执行摘要">
+        <div>
+          <span>评审状态</span>
+          <div className="job-summary-val">
+            <Status value={job.effective_status ?? job.status} />
+            {(Boolean(job.scope_analysis?.excluded_count) || Boolean(excluded.length)) && <small className="job-summary-sub">有排除</small>}
+          </div>
+        </div>
+        <div>
+          <span>评审发现</span>
+          <div className="job-summary-val">
+            <strong>{effectiveFindings.length} 条</strong>
+            {effectiveFindings.length > 0 && topSeverity && <Tag color={topSeverityColor[topSeverity] ?? "default"}>最高{formatSeverity(topSeverity)}</Tag>}
+          </div>
+        </div>
+        <div>
+          <span>提交人</span>
+          <div className="job-summary-val"><strong>{job.commit_author?.trim() || "未记录"}</strong></div>
+        </div>
+        <div>
+          <span>执行耗时</span>
+          <div className="job-summary-val">
+            <strong>{secondsText(job.timing?.cumulative_execution_seconds)}</strong>
+            {job.attempts > 1 ? <Tag color="orange">重试 {job.attempts} 次</Tag> : <small className="job-summary-sub">· {job.attempts} 次</small>}
+          </div>
+        </div>
+        <div>
+          <span>飞书通知</span>
+          <div className="job-summary-val">
+            <a href="#job-notifications" className="job-summary-link"><Status value={job.delivery?.status ?? "未创建"} /></a>
+          </div>
+        </div>
+        <div>
+          <span>完成时间</span>
+          <div className="job-summary-val" title={`创建 ${formatTime(job.created_at)} · 完成 ${formatTime(job.finished_at)}`}>
+            <strong>{formatTime(job.finished_at ?? job.created_at)}</strong>
+          </div>
+        </div>
       </section>
-      {job.correlation_id && <p className="job-correlation-id">关联编号：<code>{job.correlation_id}</code> · 可用于诊断包检索</p>}
-      <div className="job-action-row">
+      {(canEdit && (["queued", "running", "cancelled"].includes(job.status)) || job.failure_stage) && <div className="job-action-row">
         <div className="job-state-actions">
           {canEdit && <TaskStop token={token} id={job.id} status={job.status} stopping={Boolean(job.cancel_requested)} />}
-          {canEdit && job.status === "cancelled" && <button className="button button-secondary" onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用，不会修改代码。仅通知失败请使用重发通知。`)) retry.mutate(); }} disabled={retry.isPending || Boolean(job.active_recovery_id)}><RotateCcw size={16} />重新评审</button>}
+          {canEdit && job.status === "cancelled" && <Button icon={<RotateCcw size={15} />} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用，不会修改代码。仅通知失败请使用重发通知。`)) retry.mutate(); }} disabled={retry.isPending || Boolean(job.active_recovery_id)}>重新评审</Button>}
           {job.failure_stage && <p className="detail-line">{job.status === "running" ? "当前阶段" : "失败阶段"}：{({ configuration: "配置校验", git: "Git 拉取与提交准备", ocr_configuration: "OCR 模型配置", preflight: "固定范围预检", preview: "范围预览", review: "模型评审", validation: "结果校验" } as Record<string, string>)[job.failure_stage] ?? job.failure_stage}</p>}
         </div>
-        {(job.mr_url || job.commit_url) && <div className="detail-links">{job.mr_url && <a href={job.mr_url} target="_blank" rel="noreferrer">查看 MR <ExternalLink size={14} /></a>}{job.commit_url && <a href={job.commit_url} target="_blank" rel="noreferrer">查看提交 <ExternalLink size={14} /></a>}</div>}
-      </div>
+      </div>}
       <nav className="job-detail-jump" aria-label="任务详情分区">
-        <a href="#job-result">结论与发现</a><a href="#job-agent-comparison">双评审对比</a><a href="#job-execution" onClick={() => openDiagnostic("execution", "job-execution")}>执行与恢复</a><a href="#job-cost" onClick={() => openDiagnostic("cost", "job-cost")}>覆盖与费用</a><a href="#job-history" onClick={() => { const detail = document.getElementById("job-history"); if (detail instanceof HTMLDetailsElement) detail.open = true; }}>文件与历史</a><a href="#job-notifications">通知与尝试</a>
+        <div className="job-detail-jump-links">
+          <a href="#job-result">结论与发现（{effectiveFindings.length}）</a>
+          <a href="#job-agent-comparison">双评审对比</a>
+          <a href="#job-execution" onClick={() => openDiagnostic("execution", "job-execution")}>执行与恢复</a>
+          <a href="#job-cost" onClick={() => openDiagnostic("cost", "job-cost")}>覆盖与费用</a>
+          <a href="#job-history" onClick={() => { const detail = document.getElementById("job-history"); if (detail instanceof HTMLDetailsElement) detail.open = true; }}>文件与历史</a>
+          <a href="#job-notifications">通知与尝试</a>
+        </div>
+        {job.correlation_id && <span className="job-correlation-inline" title={`关联编号（用于诊断包检索）：${job.correlation_id}`}>诊断 ID <code>{shortCorrelation}</code></span>}
       </nav>
       {download.error && <p className="form-error" role="alert">{download.error.message}</p>}
       {job.error && <div className="detail-error" role="alert">{job.error}<p>{["configuration", "ocr_configuration"].includes(job.failure_stage ?? "") ? <Link to="/settings?tab=model">检查模型配置 →</Link> : <Link to="/repositories">打开项目配置，查看接入诊断 →</Link>}</p></div>}

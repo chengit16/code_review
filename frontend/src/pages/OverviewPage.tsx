@@ -92,6 +92,7 @@ export function OverviewPage({ token, canEdit = false }: {
   } />
     {canEdit && repositories.isSuccess && repositories.data.length === 0 && <p className="coverage-note">先接入第一个项目，再查看评审与反馈。<Link to="/onboarding">开始项目接入</Link></p>}
     <p className="overview-manual-result" role="status">{message}</p>
+    <RuntimeSummary data={data} workerStatus={<span><span className="overview-scope-badge">全平台实时</span> Worker {health.isLoading ? "正在检测" : <Status value={confirmedWorker || "unknown"} />}</span>} />
     {health.isError ? <div className="overview-notice" role="alert">暂时无法确认 Worker 当前状态；{health.data ? <>上次检测：{health.data.worker === "running" ? "运行中" : "未运行"}。<ReadStatus label="健康" updatedAt={health.dataUpdatedAt} fetching={health.isFetching} /></> : "尚无成功检测记录。"}<Button onClick={() => void health.refetch()}>重新检测</Button></div> : confirmedWorker === "stopped" && <div className="overview-notice">Worker 未运行，队列可能等待处理。{canEdit ? <Link to="/operations?tab=runtime">查看运行监控</Link> : "请联系管理员核对启动指引。"}不要反复重新评审。</div>}
     {overview.isError && data && <p role="alert">运行数据刷新失败，当前显示上次成功读取的数据。<ReadStatus label="运行数据" updatedAt={overview.dataUpdatedAt} fetching={overview.isFetching} /><Button onClick={() => void overview.refetch()}>重新读取</Button></p>}
     <QueryState loading={overview.isLoading} error={!data ? overview.error : null} onRetry={() => void overview.refetch()} />
@@ -100,7 +101,6 @@ export function OverviewPage({ token, canEdit = false }: {
     {metrics.isError && metrics.data && <p role="alert">项目统计刷新失败，当前显示上次成功读取的数据。<ReadStatus label="项目统计" updatedAt={metrics.dataUpdatedAt} fetching={metrics.isFetching} /><Button onClick={() => void metrics.refetch()}>重新读取统计</Button></p>}
     {metrics.data ? <ReviewEffectivenessSection data={metrics.data} days={days} repositoryId={repositoryId} onOpenSamples={handleOpenSamples} token={token} />
       : <Link className="overview-tasks-link" to={repositoryId ? `/jobs?repository_id=${encodeURIComponent(repositoryId)}` : "/jobs"}>查看评审任务</Link>}
-    <RuntimeSummary data={data} workerStatus={<span>全平台 Worker {health.isLoading ? "正在检测" : <Status value={confirmedWorker || "unknown"} />}</span>} />
     <QualitySamples token={token} days={days} repositoryId={repositoryId} repositories={repositories.data} categories={metrics.data?.quality?.categories} />
   </div>;
 }

@@ -1,4 +1,6 @@
 /** @description 展示服务端累计耗时、范围分析和逐次执行；不读取工件或推断缺失时间。 */
+import { Tag } from "antd";
+
 import type { ReviewJob, ReviewJobDetail } from "../api/types";
 import { Status } from "../ui/Status";
 import { formatCost, formatDuration, formatSeverity, formatTime } from "../ui/format";
@@ -34,7 +36,14 @@ export function JobTimeFacts({ job, compact = false }: {
   const timing = job.timing;
   if (!compact) return <div className="execution-facts"><span>初审累计执行 {secondsText(timing?.cumulative_execution_seconds)}{timing && !timing.execution_complete ? "（历史不完整）" : ""}</span><small>首次排队 {secondsText(timing?.first_queue_seconds)}</small><small>总历时 {secondsText(timing?.total_elapsed_seconds)} · 初审 {job.attempts} 次 / 补审执行 {job.recovery_execution_count ?? 0} 次</small></div>;
   if (job.status === "queued" && job.attempts === 0) return <div className="execution-facts"><span>已排队 {secondsText(timing?.first_queue_seconds)}</span><small>尚未执行</small></div>;
-  return <div className="execution-facts"><span>初审执行 {secondsText(timing?.cumulative_execution_seconds)}{timing && !timing.execution_complete ? "（历史不完整）" : ""}</span><small>初审 {job.attempts} 次 · 补审 {job.recovery_execution_count ?? 0} 次</small></div>;
+  const recoveryCount = job.recovery_execution_count ?? 0;
+  return <div className="execution-facts">
+    <span>{secondsText(timing?.cumulative_execution_seconds)}{timing && !timing.execution_complete ? "（不完整）" : ""}</span>
+    {job.attempts > 1 || recoveryCount > 0 ? <div className="execution-retry-tags">
+      {job.attempts > 1 && <Tag color="orange">重试 {job.attempts} 次</Tag>}
+      {recoveryCount > 0 && <Tag color="blue">补审 {recoveryCount} 次</Tag>}
+    </div> : <small>{job.attempts} 次</small>}
+  </div>;
 }
 
 /** 列表累计费用明确标记未知部分，旧服务端响应保留单次费用兼容。 */

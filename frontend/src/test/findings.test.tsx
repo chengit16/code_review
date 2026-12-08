@@ -44,7 +44,7 @@ describe("发现价值反馈", () => {
     expect(screen.getAllByRole("article")).toHaveLength(3);
     for (const index of [1, 2, 3]) expect(screen.getByRole("article", { name: `发现 ${index}` })).toBeVisible();
     await userEvent.click(screen.getByRole("combobox", { name: "发现的处理状态" }));
-    await userEvent.click(screen.getByRole("option", { name: "全部发现" }));
+    await userEvent.click(screen.getByRole("option", { name: "全部处理状态" }));
     expect(screen.getAllByRole("article")).toHaveLength(5);
   });
 

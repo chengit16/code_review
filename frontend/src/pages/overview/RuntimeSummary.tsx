@@ -16,8 +16,11 @@ export function RuntimeSummary({ data, workerStatus }: {
   ].filter((row) => row.count > 0) : [];
   return <section className="overview-runtime" aria-label="全平台运行摘要">
     <div className="overview-runtime-head">{workerStatus}</div>
-    {data && <div className="overview-runtime-links"><Link to="/jobs?view=active" aria-label={data.activity ? `查看活动任务 ${data.activity.total} 个，排队 ${data.activity.queued}，运行中 ${data.activity.running}` : undefined}>{data.activity ? <>排队 <strong>{data.activity.queued}</strong><span aria-hidden="true">·</span>运行中 <strong>{data.activity.running}</strong></> : "活动任务汇总暂不可用"}</Link>
-      {rows.map((row) => <Link key={row.path} to={row.path} aria-label={`查看${row.label} ${row.count}`}>{row.label} <strong>{row.count}</strong></Link>)}
+    {data && <div className="overview-runtime-links">
+      <Link className="overview-runtime-activity" to="/jobs?view=active" aria-label={data.activity ? `查看活动任务 ${data.activity.total} 个，排队 ${data.activity.queued}，运行中 ${data.activity.running}` : undefined}>{data.activity ? <>排队 <strong>{data.activity.queued}</strong><span aria-hidden="true">·</span>运行中 <strong>{data.activity.running}</strong></> : "活动任务汇总暂不可用"}</Link>
+      {rows.length > 0 && <div className="overview-runtime-alerts">
+        {rows.map((row) => <Link className="overview-alert-chip" key={row.path} to={row.path} aria-label={`查看${row.label} ${row.count}`}>{row.label} <strong>{row.count}</strong> ›</Link>)}
+      </div>}
     </div>}
   </section>;
 }

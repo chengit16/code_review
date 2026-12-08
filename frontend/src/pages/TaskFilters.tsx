@@ -20,7 +20,6 @@ export function TaskFilters({ token, params, repositories, disabled = false, rep
 }) {
   const [source, setSource] = useState(params.get("source") || "all");
   const [repository, setRepository] = useState(params.get("repository_id") || "all");
-  const [feedbackState, setFeedbackState] = useState(params.get("feedback_state") || "all");
   const [author, setAuthor] = useState({
     name: params.get("author") ?? "", keyword: params.get("commit_author") ?? "",
   });
@@ -33,10 +32,9 @@ export function TaskFilters({ token, params, repositories, disabled = false, rep
     if (disabled) return;
     // 旧链接的 MR、SHA、分支及通知条件继续生效并显示为可移除标签，不因精简控件丢失范围。
     const next = new URLSearchParams(params);
-    for (const key of ["page", "source", "repository_id", "feedback_state", "author", "commit_author"]) next.delete(key);
+    for (const key of ["page", "source", "repository_id", "author", "commit_author"]) next.delete(key);
     if (source !== "all") next.set("source", source);
     if (repository !== "all") next.set("repository_id", repository);
-    if (feedbackState !== "all") next.set("feedback_state", feedbackState);
     if (author.name) next.set("author", author.name);
     else if (author.keyword) next.set("commit_author", author.keyword);
     // 单日期查询包含本地整天；未操作日期时保留旧范围，避免刷新旧链接改变查询语义。
@@ -56,7 +54,6 @@ export function TaskFilters({ token, params, repositories, disabled = false, rep
     <div className="jobs-filter-main">
       <Select aria-label="评审来源" value={source} onChange={setSource} disabled={disabled} options={[{ value: "all", label: "全部来源" }, { value: "premerge", label: "合并前 MR" }, { value: "mr", label: "合并后 MR" }, { value: "push", label: "目标分支 Push" }]} />
       <Select aria-label="项目" virtual={false} value={repository} onChange={setRepository} disabled={disabled || !repositoriesKnown} options={[{ value: "all", label: "全部项目" }, ...repositories.map((r) => ({ value: String(r.id), label: r.name })), ...(!repositories.some((r) => String(r.id) === repository) && repository !== "all" ? [{ value: repository, label: `项目 #${repository}` }] : [])]} />
-      <Select aria-label="发现反馈" virtual={false} value={feedbackState} onChange={setFeedbackState} disabled={disabled} options={[{ value: "all", label: "全部发现反馈" }, { value: "pending", label: "有待反馈发现" }, { value: "handled", label: "发现全部已处理" }]} />
       <CommitAuthorSelect token={token} scope="tasks" repository={repository === "all" ? "" : repository} value={author.name} legacyKeyword={author.keyword} disabled={disabled} onChange={(name) => setAuthor({ name, keyword: "" })} />
       <DatePicker className="jobs-created-date" aria-label="创建日期" value={date ? dayjs(date) : null} placeholder="创建日期" format="YYYY-MM-DD" disabled={disabled} onChange={(value) => { setDate(value?.format("YYYY-MM-DD") ?? ""); setDateChanged(true); }} onBlur={(event) => { if (date && !(event.target as HTMLInputElement).value.trim()) { setDate(""); setDateChanged(true); } }} />
       <div className="jobs-filter-actions"><Button type="primary" htmlType="submit" icon={<Search size={16} />} disabled={disabled}>查询</Button><Button aria-label="清空筛选" title="清空筛选" icon={<X size={16} />} disabled={disabled} onClick={() => { const next = new URLSearchParams(); if (params.has("page_size")) next.set("page_size", params.get("page_size") ?? "25"); setAuthor({ name: "", keyword: "" }); onApply(next); }} /></div>
