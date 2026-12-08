@@ -27,8 +27,8 @@
 .agent-kpi-card { height: 100%; }
 .agent-scheme-name-tag { max-width: 100%; white-space: normal; }
 .agent-run-error { color: var(--color-danger); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-.agent-skill-toolbar-right { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.agent-skill-search { width: min(280px, 100%); }
+.agent-skill-toolbar-right { display: flex; align-items: center; flex-wrap: nowrap; gap: 10px; flex: 0 1 auto; }
+.agent-skill-search { width: 260px; flex: 0 1 260px; }
 .agent-skill-title-row { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .agent-skill-title-row .ant-tag { margin: 0; font-weight: 400; }
 .agent-skill-collapse .ant-collapse-header { padding: 4px 0 !important; }
@@ -205,5 +205,7 @@
   .agent-mcp-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .agent-skill-toolbar-right { flex-wrap: wrap; width: 100%; }
+  .agent-skill-search { flex: 1 1 200px; width: auto; }
   .agent-scheme-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
