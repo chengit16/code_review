@@ -121,13 +121,14 @@ def _seed_completed_dual_run(
         result_json = json.dumps(
             {
                 "status": agent_status,
-                "reason": agent_reason,
+                "reason": agent_reason or "covered",
                 "findings": [
                     {
                         "title": item["title"],
                         "trigger": item.get("trigger", item["title"]),
                         "impact": item.get("impact", "可能导致运行时故障"),
                         "evidence": {
+                            "hunk_id": 1,
                             "path": item["path"],
                             "side": "head",
                             "line": item.get("line", 10),
@@ -138,7 +139,7 @@ def _seed_completed_dual_run(
                     for item in agent_findings
                 ],
                 "coverage": coverage
-                or [{"hunk_id": 1, "delivered_end": 20, "reviewed_end": 20}],
+                or [{"hunk_id": 1, "delivered_end": 20, "reviewed_end": 20, "total": 20}],
                 "steps": [],
             },
             ensure_ascii=False,
@@ -285,6 +286,48 @@ def test_m2_judge_alignment_four_way_attribution_and_observation_pool(
         agent_findings=[],
     )
 
+    # 4. 含双评审页人工裁定（agent_comparison_curations）的双路任务，验证人工裁定采集链路。
+    _, _, _, curated_review_id, _ = _seed_completed_dual_run(
+        store,
+        project_id=201,
+        mr_iid=14,
+        ocr_comments=[
+            {
+                "path": "svc/order.py",
+                "start_line": 18,
+                "content": "并发扣款缺少乐观锁校验",
+                "category": "concurrency",
+            },
+        ],
+        agent_findings=[
+            {"path": "svc/order.py", "line": 18, "title": "并发扣款缺少版本校验"},
+        ],
+    )
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO agent_comparison_curations(agent_review_id, version, document, actor)
+               VALUES (?,1,?,'admin')""",
+            (
+                curated_review_id,
+                json.dumps(
+                    {
+                        "evaluations": [],
+                        "matches": [
+                            {
+                                "id": "match:ocr:0",
+                                "label": "并发扣款缺少乐观锁",
+                                "ocr_ids": ["ocr:0"],
+                                "agent_ids": ["agent:0"],
+                            }
+                        ],
+                        "missed": [],
+                    },
+                    ensure_ascii=False,
+                ),
+            ),
+        )
+
     def fake_judge[T: BaseModel](
         _system: str, user_payload: str, schema: type[T]
     ) -> tuple[T, LlmUsage]:
@@ -325,7 +368,8 @@ def test_m2_judge_alignment_four_way_attribution_and_observation_pool(
         return schema.model_validate(out.model_dump()), usage
 
     summary = ingest_evolution_samples(store, settings, judge_caller=fake_judge)
-    assert summary["matched_positive"] == 1
+    assert summary["processed_curations"] == 1
+    assert summary["matched_positive"] == 2
     assert summary["missed_positive"] == 3
     assert summary["negative_guard"] == 1
     assert summary["clean_silent"] == 1
@@ -353,9 +397,9 @@ def test_m2_judge_alignment_four_way_attribution_and_observation_pool(
     dash_resp = client.get("/api/agent/evolution/dashboard?days=30", headers=ADMIN)
     assert dash_resp.status_code == 200
     dash = dash_resp.json()
-    assert dash["matched_positive"] == 1
+    assert dash["matched_positive"] == 2
     assert dash["missed_positive"] == 3
-    assert dash["semantic_recall_rate"] == 0.25
+    assert dash["semantic_recall_rate"] == 0.4
     assert dash["pending_observation_count"] == 1
     assert dash["undigested_missing_skill"] == 1
     assert dash["attribution"]["truncated_budget"] == 1

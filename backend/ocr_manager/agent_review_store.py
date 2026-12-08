@@ -127,20 +127,13 @@ def enqueue_auto_shadow(
     store: Store,
     settings: Settings,
     job_id: int,
-    attempt_number: int,
+    attempt_number: int | None = None,
     ocr_snapshot: str | None = None,
 ) -> int | None:
     """在提交范围预检冻结后立即入队影子 Agent，实现与阿里 OCR 物理并发。"""
 
-    request_key = f"auto-shadow:j{job_id}:a{attempt_number}"
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
-        existing = db.execute(
-            "SELECT id FROM agent_reviews WHERE job_id=? AND request_key=?",
-            (job_id, request_key),
-        ).fetchone()
-        if existing is not None:
-            return int(existing["id"])
         job = db.execute(
             """SELECT j.*, r.enabled FROM review_jobs j
                JOIN repositories r ON r.id=j.repository_id WHERE j.id=?""",
@@ -152,9 +145,20 @@ def enqueue_auto_shadow(
             or job["superseded"]
             or job["cancel_requested"]
             or job["status"] not in (TERMINAL_OCR | {"running"})
-            or int(job["attempts"]) != attempt_number
         ):
             return None
+        actual_attempt = int(job["attempts"])
+        if actual_attempt < 1 or (
+            attempt_number is not None and actual_attempt != attempt_number
+        ):
+            return None
+        request_key = f"auto-shadow:j{job_id}:a{actual_attempt}"
+        existing = db.execute(
+            "SELECT id FROM agent_reviews WHERE job_id=? AND request_key=?",
+            (job_id, request_key),
+        ).fetchone()
+        if existing is not None:
+            return int(existing["id"])
         resolved = resolve_shadow_agent_config(
             db, store, settings, int(job["repository_id"]), require_auto_enabled=True
         )
@@ -190,7 +194,7 @@ def enqueue_auto_shadow(
                     job["config_hash"],
                     _context_digest(job),
                     snapshot,
-                    attempt_number,
+                    actual_attempt,
                     frozen_ocr,
                 ),
             )
@@ -219,7 +223,7 @@ def enqueue_auto_shadow(
                 job["config_hash"],
                 _context_digest(job),
                 snapshot,
-                attempt_number,
+                actual_attempt,
                 frozen_ocr,
             ),
         )

@@ -475,9 +475,14 @@ def review_job(store: Store, settings: Settings, job: dict[str, Any]) -> None:
         try:
             from ocr_manager.agent_review_store import enqueue_auto_shadow
 
-            enqueue_auto_shadow(store, settings, int(job["id"]), int(job["attempts"]))
-        except Exception:
-            LOGGER.warning("任务 %s 自动入队影子 Agent 失败，继续执行正式 OCR", job["id"])
+            enqueue_auto_shadow(store, settings, int(job["id"]))
+        except Exception as error:
+            LOGGER.warning(
+                "任务 %s 自动入队影子 Agent 失败，继续执行正式 OCR：%s",
+                job["id"],
+                type(error).__name__,
+                exc_info=True,
+            )
 
         def record_stage(stage: str) -> None:
             set_job_stage(store, job["id"], stage)
