@@ -57,13 +57,13 @@ export function EventCenterPage({ token, canEdit }: {
   const fullReview = useMutation({ mutationFn: (id: number) => apiRequest(token, `/api/events/${id}/full-review`, { method: "POST" }), onSuccess: () => { void client.invalidateQueries({ queryKey: ["event-search"] }); } });
   const items = events.data?.items ?? [];
   const columns: TableColumnsType<MergeEvent> = [
-    { title: "项目 / MR", key: "source", width: 190, render: (_: unknown, item) => <>{item.repository_name ?? `项目 #${item.repository_id}`}<small className="table-sub">{item.mr_iid > 0 ? `MR !${item.mr_iid}` : "默认分支 Push"} · 事件 #{item.id}</small></> },
-    { title: "提交范围", key: "sha", width: 170, render: (_: unknown, item) => <span className="mono">{item.mr_iid < 0 ? `${item.squash_sha?.slice(0, 8) ?? "?"}…${item.merge_sha?.slice(0, 8) ?? "?"}` : item.merge_sha?.slice(0, 12) ?? "待 Worker 核验"}</span> },
-    { title: "状态", key: "status", width: 140, render: (_: unknown, item) => <><Status value={item.status} /><small className="table-sub">尝试 {item.attempts} 次</small></> },
-    { title: "关联任务", key: "job", width: 180, render: (_: unknown, item) => item.latest_job_id ? <><span>{item.job_count ?? "—"} 个任务</span><small className="list-secondary"><Link to={`/jobs/${item.latest_job_id}`}>最新任务 #{item.latest_job_id}</Link></small></> : `${item.job_count ?? 0} 个任务` },
-    { title: "接收时间", dataIndex: "created_at", key: "created_at", width: 170, render: (value: string) => <ListTime value={value} /> },
-    { title: "诊断", dataIndex: "error", key: "error", render: (value: string | null) => <ListExcerpt text={value} /> },
-    { title: "操作", key: "action", width: 180, render: (_: unknown, item) => canEdit && item.status === "needs_attention" ? <><Button type="text" aria-label={`重试事件 ${item.id}`} disabled={retry.isPending} onClick={() => { modal.confirm({ title: `重试事件 #${item.id}`, content: "Worker 会重新向 GitLab 核对 MR 和提交范围；排队成功不代表评审完成。", onOk: () => retry.mutateAsync(item.id) }); }}>重试</Button><Button danger type="text" disabled={fullReview.isPending} onClick={() => modal.confirm({ title: `完整重审事件 #${item.id}？`, content: "会按完整事件范围重新评审，可能重复覆盖部分已审代码并产生模型费用。请先核对提交范围。", onOk: () => fullReview.mutateAsync(item.id) })}>完整重审</Button></> : null },
+    { title: "项目 / MR", key: "source", width: 170, render: (_: unknown, item) => <>{item.repository_name ?? `项目 #${item.repository_id}`}<small className="table-sub">{item.mr_iid > 0 ? `MR !${item.mr_iid}` : "默认分支 Push"} · 事件 #{item.id}</small></> },
+    { title: "提交范围", key: "sha", width: 120, render: (_: unknown, item) => <span className="mono">{item.mr_iid < 0 ? `${item.squash_sha?.slice(0, 8) ?? "?"}…${item.merge_sha?.slice(0, 8) ?? "?"}` : item.merge_sha?.slice(0, 12) ?? "待 Worker 核验"}</span> },
+    { title: "状态", key: "status", width: 118, render: (_: unknown, item) => <><Status value={item.status} /><small className="table-sub">尝试 {item.attempts} 次</small></> },
+    { title: "关联任务", key: "job", width: 132, render: (_: unknown, item) => item.latest_job_id ? <><span>{item.job_count ?? "—"} 个任务</span><small className="list-secondary"><Link to={`/jobs/${item.latest_job_id}`}>最新任务 #{item.latest_job_id}</Link></small></> : `${item.job_count ?? 0} 个任务` },
+    { title: "接收时间", dataIndex: "created_at", key: "created_at", width: 148, render: (value: string) => <ListTime value={value} /> },
+    { title: "诊断", dataIndex: "error", key: "error", width: 260, render: (value: string | null) => <ListExcerpt text={value} /> },
+    { title: "操作", key: "action", width: 130, render: (_: unknown, item) => canEdit && item.status === "needs_attention" ? <><Button type="text" aria-label={`重试事件 ${item.id}`} disabled={retry.isPending} onClick={() => { modal.confirm({ title: `重试事件 #${item.id}`, content: "Worker 会重新向 GitLab 核对 MR 和提交范围；排队成功不代表评审完成。", onOk: () => retry.mutateAsync(item.id) }); }}>重试</Button><Button danger type="text" disabled={fullReview.isPending} onClick={() => modal.confirm({ title: `完整重审事件 #${item.id}？`, content: "会按完整事件范围重新评审，可能重复覆盖部分已审代码并产生模型费用。请先核对提交范围。", onOk: () => fullReview.mutateAsync(item.id) })}>完整重审</Button></> : null },
   ];
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
