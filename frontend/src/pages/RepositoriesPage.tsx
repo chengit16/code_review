@@ -1,9 +1,9 @@
 /** @description 同页维护 GitLab 项目、Webhook 与评审开关；飞书和模型配置独立。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Checkbox, Collapse, Drawer, Input, Select, Switch, Tag } from "antd";
+import { Button, Card, Checkbox, Collapse, Divider, Drawer, Input, Select, Switch, Tag, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
-import { Check, Copy, Plus, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy, HelpCircle, Plus, RotateCcw, X } from "lucide-react";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
@@ -72,6 +72,7 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   const editDirty = Boolean(editing) && (editContent(editForm) !== editBaseline || reviewStatus.dirty || premergeStatus.dirty || publicationStatus.dirty || agentStatus.dirty);
   const [feedback, setFeedback] = useState("");
   const [callbackCopied, setCallbackCopied] = useState(false);
+  const [callbackGuideOpen, setCallbackGuideOpen] = useState(false);
   const [copyError, setCopyError] = useState("");
   const [tokenRevision, setTokenRevision] = useState(0);
   const callbackUrl = query.data?.[0]?.webhook_url;
@@ -126,8 +127,11 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
     },
   });
   const toggle = useMutation({
-    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => apiRequest<Repository>(token, `/api/repositories/${id}`, { method: "POST", body: JSON.stringify({ enabled }) }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["repositories"] }),
+    mutationFn: ({ id, enabled }: { id: number; name: string; enabled: boolean }) => apiRequest<Repository>(token, `/api/repositories/${id}`, { method: "POST", body: JSON.stringify({ enabled }) }),
+    onSuccess: (_result, { name, enabled }) => {
+      setFeedback(enabled ? `已启用 ${name} 的 Webhook 接收` : `已暂停 ${name} 的 Webhook 接收`);
+      void queryClient.invalidateQueries({ queryKey: ["repositories"] });
+    },
   });
   const remove = useMutation({
     mutationFn: (id: number) => apiRequest<{ status: string }>(token, `/api/repositories/${id}`, { method: "DELETE" }),
@@ -237,12 +241,33 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   const list = useLocalList(scoped, (item) => `${item.name} ${item.path_with_namespace} ${item.project_id}`, (item) => item.enabled ? "enabled" : "disabled", "repo_");
   const [info, setInfo] = useState<Repository | null>(null);
   const repositoryColumns: TableColumnsType<Repository> = [
-    { title: "仓库", dataIndex: "name", key: "name", width: 210, render: (name: string, repo) => <div className="repository-name-cell"><strong>{name}</strong><small className="table-sub">{repo.path_with_namespace || repo.gitlab_url} · ID {repo.project_id}</small></div> },
-    { title: "目标分支", key: "target_branch", width: 180, render: (_: unknown, repo) => <div className="repository-branch-tags">{(repo.target_branches ?? [repo.target_branch]).map((branch) => <Tag key={branch} className="mono">{branch}</Tag>)}</div> },
-    { title: "接入状态", key: "readiness", width: 135, render: (_: unknown, repo) => { const result = !readiness.error ? readiness.data?.find((item) => item.repository_id === repo.id) : undefined; const label = readiness.isSuccess && !readiness.error ? result ? ({ ready: "已验证", needs_check: "待重新测试", paused: "已暂停" } as Record<string, string>)[result.status] : "接入状态未知" : "接入状态待确认"; return <Tag variant="filled" color={result?.status === "ready" ? "green" : "default"}>{label}</Tag>; } },
-    { title: "飞书配置", key: "feishu", width: 170, render: (_: unknown, repo) => repo.feishu_target_id == null ? "未配置" : !targets.isSuccess ? "飞书配置待确认" : targets.data.find((target) => target.id === repo.feishu_target_id)?.name ?? "关联通道不存在，请核对" },
-    { title: "接收", dataIndex: "enabled", key: "enabled", width: 86, render: (enabled: number, repo) => <Switch checked={Boolean(enabled)} disabled={toggle.isPending} onChange={(checked) => toggle.mutate({ id: repo.id, enabled: checked })} aria-label={`${repo.name} 接收 webhook`} /> },
-    { title: "操作", key: "actions", width: 240, render: (_: unknown, repo) => <div className="row-actions"><Button type="link" onClick={() => setInfo(repo)}>接入信息</Button><Button type="text" title="编辑仓库设置" aria-label={`编辑 ${repo.name}`} onClick={() => beginEdit(repo)}>编辑</Button><Button danger type="text" title="删除项目配置" aria-label={`删除 ${repo.name}`} onClick={() => deleteRepository(repo)} disabled={remove.isPending}>删除</Button></div> },
+    { title: "仓库", dataIndex: "name", key: "name", width: 240, render: (name: string, repo) => <div className="repository-name-cell"><strong>{name}</strong><small className="table-sub">{repo.path_with_namespace || repo.gitlab_url} · ID {repo.project_id}</small></div> },
+    { title: "目标分支", key: "target_branch", width: 100, render: (_: unknown, repo) => <div className="repository-branch-tags">{(repo.target_branches ?? [repo.target_branch]).map((branch) => <Tag key={branch} className="mono">{branch}</Tag>)}</div> },
+    { title: "评审触发", key: "triggers", width: 155, render: (_: unknown, repo) => {
+      const premerge = Boolean(repo.premerge_enabled);
+      const push = Boolean(repo.enable_default_branch_pushes);
+      return <div className="repository-trigger-tags">
+        {premerge && <Tag color="blue">合并前 MR</Tag>}
+        {push && <Tag>Push</Tag>}
+        {!premerge && !push && <Tag>未启用</Tag>}
+      </div>;
+    } },
+    { title: "接入状态", key: "readiness", width: 96, render: (_: unknown, repo) => { const result = !readiness.error ? readiness.data?.find((item) => item.repository_id === repo.id) : undefined; const label = readiness.isSuccess && !readiness.error ? result ? ({ ready: "已验证", needs_check: "待重新测试", paused: "已暂停" } as Record<string, string>)[result.status] : "接入状态未知" : "接入状态待确认"; return <Tag variant="filled" color={result?.status === "ready" ? "green" : "default"}>{label}</Tag>; } },
+    { title: "飞书配置", key: "feishu", width: 120, render: (_: unknown, repo) => repo.feishu_target_id == null ? "未配置" : !targets.isSuccess ? "飞书配置待确认" : targets.data.find((target) => target.id === repo.feishu_target_id)?.name ?? "关联通道不存在，请核对" },
+    {
+      title: <span className="repository-switch-th">Webhook 接收 <Tooltip title="关闭后将暂停接收该仓库的全部 MR 与 Push Webhook 事件"><HelpCircle size={14} className="repository-hint-icon" aria-label="Webhook 接收说明" /></Tooltip></span>,
+      dataIndex: "enabled", key: "enabled", width: 120,
+      render: (enabled: number, repo) => <Switch checked={Boolean(enabled)} disabled={toggle.isPending} onChange={(checked) => toggle.mutate({ id: repo.id, name: repo.name, enabled: checked })} aria-label={`${repo.name} 接收 webhook`} />,
+    },
+    {
+      title: "操作", key: "actions", width: 190,
+      render: (_: unknown, repo) => <div className="row-actions repository-row-actions">
+        <Button type="link" size="small" title="编辑仓库设置" aria-label={`编辑 ${repo.name}`} onClick={() => beginEdit(repo)}>编辑</Button>
+        <Button type="text" size="small" onClick={() => setInfo(repo)}>接入信息</Button>
+        <Divider type="vertical" />
+        <Button danger type="text" size="small" title="删除项目配置" aria-label={`删除 ${repo.name}`} onClick={() => deleteRepository(repo)} disabled={remove.isPending}>删除</Button>
+      </div>,
+    },
   ];
 
   return <div className="page"><UnsavedChangesGuard preserveSearchKeys={["section"]} dirty={editDirty || (open && JSON.stringify(form) !== JSON.stringify(initial))} /><PageHeader title="项目配置" actions={
@@ -251,16 +276,32 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
     <ReadFeedback name="接入状态" loading={readiness.isPending} error={readiness.error} onRetry={() => void readiness.refetch()} />
     <ReadFeedback name="飞书配置" loading={targets.isPending} error={targets.error} onRetry={() => void targets.refetch()} />{!query.isLoading && !query.error && <>
     {query.data?.some((repo) => getReadiness(repo.id) === "needs_check") && <p className="coverage-note">有项目尚未验证当前连接配置。<RouteButton to="/onboarding">继续接入清单</RouteButton></p>}
-    {callbackUrl && <section className="repository-callback-panel" aria-label="GitLab Webhook 接入地址"><div className="repository-callback-heading"><div><h2>GitLab 回调地址</h2></div></div><div className="repository-callback-control"><Input aria-label="GitLab 回调地址" className="mono" value={callbackUrl} readOnly onFocus={(event) => event.target.select()} /><Button icon={callbackCopied ? <Check size={16} /> : <Copy size={16} />} onClick={() => void copyCallback(callbackUrl)}>{callbackCopied ? "已复制" : "复制地址"}</Button></div>{copyError && <p className="form-error" role="alert">{copyError}</p>}<p className="form-note">在 GitLab → Settings → Webhooks 配置；勾选 Merge request events 接收合并前评审，勾选 Push events 接收目标分支变更。</p></section>}
+    {callbackUrl && <section className="repository-callback-panel repository-callback-compact" aria-label="GitLab Webhook 接入地址">
+      <div className="repository-callback-row">
+        <span className="repository-callback-label">GitLab 回调地址</span>
+        <code className="repository-callback-url mono" title={callbackUrl}>{callbackUrl}</code>
+        <div className="repository-callback-actions">
+          <Button size="small" icon={callbackCopied ? <Check size={14} /> : <Copy size={14} />} onClick={() => void copyCallback(callbackUrl)}>{callbackCopied ? "已复制" : "复制地址"}</Button>
+          <Button type="text" size="small" icon={callbackGuideOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />} aria-expanded={callbackGuideOpen} onClick={() => setCallbackGuideOpen((openState) => !openState)}>{callbackGuideOpen ? "收起指引" : "配置指引"}</Button>
+        </div>
+      </div>
+      {copyError && <p className="form-error" role="alert">{copyError}</p>}
+      {callbackGuideOpen && <p className="repository-callback-guide">在 GitLab → Settings → Webhooks 填入上方地址；勾选 Merge request events 接收合并前评审，勾选 Push events 接收目标分支变更。</p>}
+    </section>}
 
-    <Card className="repository-table-card" size="small" title={<h2 className="repository-table-heading">已接入仓库</h2>} extra={query.data ? `${query.data.length} 个` : "数量待确认"}>
-<div className="list-toolbar"><ListSearch key={list.q} label="搜索项目" value={list.q} onSearch={(value) => list.update("q", value)} />
-  <ListSelect label="接入验证" value={readinessFilter} onValueChange={(value) => list.update("readiness", value)} options={[{ value: "all", label: "全部接入状态" }, { value: "ready", label: "已验证" }, { value: "needs_check", label: "待重新测试" }, { value: "paused", label: "已暂停" }, { value: "unknown", label: "待确认 / 未知" }]} />
-  <ListSelect label="关联飞书" value={targetFilter} onValueChange={(value) => list.update("target", value)} options={[{ value: "all", label: "全部关联" }, { value: "none", label: "未配置" }, ...(targets.data ?? []).map((item) => ({ value: String(item.id), label: item.name }))]} />
-</div><ListStatusNav value={list.status} labels={{ all: "全部", enabled: "接收已启用", disabled: "接收已暂停" }} counts={list.counts} onChange={(value) => list.update("status", value)} />      <Table rowKey="id" columns={repositoryColumns} dataSource={list.filtered ?? []} loading={query.isFetching} locale={{ emptyText: query.error ? "无法读取项目配置" : "尚未接入仓库" }} scroll={{ x: 1180 }} pagination={list.pagination} />
+    <Card className="repository-table-card" size="small" aria-label="已接入仓库">
+      <div className="repository-unified-toolbar">
+        <ListStatusNav value={list.status} labels={{ all: "全部", enabled: "接收已启用", disabled: "接收已暂停" }} counts={list.counts} onChange={(value) => list.update("status", value)} />
+        <div className="list-toolbar repository-toolbar-filters">
+          <ListSearch key={list.q} label="搜索项目" placeholder="搜索仓库名、路径或 ID" value={list.q} onSearch={(value) => list.update("q", value)} />
+          <ListSelect label="接入验证" value={readinessFilter} onValueChange={(value) => list.update("readiness", value)} options={[{ value: "all", label: "全部接入状态" }, { value: "ready", label: "已验证" }, { value: "needs_check", label: "待重新测试" }, { value: "paused", label: "已暂停" }, { value: "unknown", label: "待确认 / 未知" }]} />
+          <ListSelect label="飞书通道" value={targetFilter} onValueChange={(value) => list.update("target", value)} options={[{ value: "all", label: "全部飞书通道" }, { value: "none", label: "未配置" }, ...(targets.data ?? []).map((item) => ({ value: String(item.id), label: item.name }))]} />
+        </div>
+      </div>
+      {feedback && <p className="form-success repository-inline-feedback" role="status">{feedback}</p>}
+      {(toggle.error || remove.error) && <p className="form-error repository-inline-feedback" role="alert">{(toggle.error || remove.error)?.message}</p>}
+      <Table rowKey="id" columns={repositoryColumns} dataSource={list.filtered ?? []} loading={query.isFetching} locale={{ emptyText: query.error ? "无法读取项目配置" : "尚未接入仓库" }} scroll={{ x: 980 }} pagination={list.pagination} />
     </Card></>}
-      {feedback && <p className="form-success" role="status">{feedback}</p>}
-      {(toggle.error || remove.error) && <p className="form-error" role="alert">{(toggle.error || remove.error)?.message}</p>}
   <Drawer open={info !== null} title={info ? `${info.name} · 接入信息` : "接入信息"} onClose={() => setInfo(null)} destroyOnHidden>
     {info && <><WebhookTokenCell key={`${info.id}-${tokenRevision}`} token={token} repositoryId={info.id} repositoryName={info.name} /><p>最近 Token 验证：{formatTime(info.last_webhook_at)}</p></>}
   </Drawer>

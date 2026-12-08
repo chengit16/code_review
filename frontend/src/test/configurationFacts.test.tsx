@@ -91,6 +91,25 @@ it("仓库辅助查询失败不显示待重新测试或未配置，独立重试�
   expect(writes).toEqual([]);
 });
 
+it("项目配置列表展示评审触发标签、按需展开指引并反馈 Webhook 接收切换", async () => {
+  const responses: Record<string, object | Error> = {
+    "/api/repositories": [
+      { id: 1, name: "甲仓库", path_with_namespace: "team/a", project_id: 11, target_branch: "main", target_branches: ["main"], webhook_url: "http://example.test/api/webhooks/gitlab", premerge_enabled: 1, enable_default_branch_pushes: 1, enabled: 1, feishu_target_id: null },
+      { id: 2, name: "乙仓库", path_with_namespace: "team/b", project_id: 12, target_branch: "main", target_branches: ["main"], webhook_url: "http://example.test/api/webhooks/gitlab", premerge_enabled: 0, enable_default_branch_pushes: 1, enabled: 1, feishu_target_id: null },
+    ],
+    "/api/notification-targets": [],
+    "/api/repository-readiness": [{ repository_id: 1, status: "ready" }, { repository_id: 2, status: "ready" }],
+  };
+  mount(<RepositoriesPage token="" />, responses);
+  expect(await screen.findByText("合并前 MR")).toBeVisible();
+  expect(screen.getAllByText("Push")).toHaveLength(2);
+  expect(screen.queryByText(/Merge request events/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "配置指引" }));
+  expect(screen.getByText(/Merge request events/)).toBeVisible();
+  await userEvent.click(screen.getByRole("switch", { name: "甲仓库 接收 webhook" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("已暂停 甲仓库 的 Webhook 接收");
+});
+
 it("通知页关联仓库失败不显示尚未关联，恢复后才展示真实空关联", async () => {
   const responses: Record<string, object | Error> = {
     "/api/repositories": new Error("合成仓库读取失败"),

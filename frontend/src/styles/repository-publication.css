@@ -38,17 +38,28 @@
   .publication-save-row > .ant-btn { width: 100%; }
 }
 
-/* 回调是复制信息，诊断是执行记录；分开呈现，避免把地址挤入仓库列表工具栏。 */
-.repository-callback-panel { display: grid; gap: 12px; margin: 20px 0; padding: 18px 20px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); }
-.repository-callback-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.repository-callback-heading h2 { margin: 0; font-size: 14px; font-weight: 600; }
-.repository-callback-heading p { margin: 4px 0 0; color: var(--color-muted); font-size: 12px; line-height: 1.6; }
-.repository-callback-control { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
-.repository-callback-control .ant-input { min-width: 0; flex: 1; font-size: 12px; background: var(--color-surface-subtle); }
-.repository-callback-control .ant-btn { flex: none; }
+/* 回调地址收敛为紧凑单行信息条，首次配置指引按需展开。 */
+.repository-callback-panel { display: grid; gap: 10px; margin: 16px 0; padding: 10px 16px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); }
+.repository-callback-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.repository-callback-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
+.repository-callback-url { padding: 4px 10px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface-subtle); font-size: 12px; color: var(--color-text); user-select: all; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-callback-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.repository-callback-guide { margin: 0; padding-top: 8px; border-top: 1px dashed var(--color-border); color: var(--color-muted); font-size: 12px; line-height: 1.6; }
 .repository-callback-panel > p { margin: 0; }
-.repository-branch-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
-.repository-branch-tags .ant-tag { margin: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+/* 单层工具栏：左侧状态分段、右侧搜索与明确命名的筛选，消除上下双层堆叠。 */
+.repository-unified-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.repository-unified-toolbar .list-status-nav { margin-bottom: 0; }
+.repository-toolbar-filters { margin-bottom: 0; gap: 8px; }
+.repository-inline-feedback { margin: 0 0 10px; }
+
+.repository-branch-tags, .repository-trigger-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.repository-branch-tags .ant-tag, .repository-trigger-tags .ant-tag { margin: 0; max-width: 100%; white-space: nowrap; }
+.repository-switch-th { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.repository-hint-icon { color: var(--color-muted); cursor: help; flex: none; }
+.repository-row-actions { gap: 2px; flex-wrap: nowrap; }
+.repository-row-actions .ant-btn { padding-inline: 6px; }
+.repository-row-actions .ant-divider-vertical { margin-inline: 4px; }
 .repository-diagnosis { display: grid; gap: 20px; }
 .repository-diagnosis > .diagnosis-checklist { margin: 0; }
 .diagnosis-tests h3 { margin: 0; font-size: 14px; }
@@ -63,10 +74,9 @@
 .repository-diagnosis .diagnosis-events { margin-top: 0; }
 .repository-editor-body { scrollbar-gutter: stable; scroll-padding-top: 20px; overflow-anchor: none; }
 @media (max-width: 600px) {
-  .repository-callback-panel { padding: 16px; }
-  .repository-callback-control { flex-wrap: wrap; }
-  .repository-callback-control .ant-input { flex-basis: 100%; }
-  .repository-callback-control .ant-btn { width: 100%; }
+  .repository-callback-panel { padding: 12px; }
+  .repository-callback-actions { margin-left: 0; width: 100%; }
+  .repository-unified-toolbar { align-items: stretch; }
   .diagnosis-tests > .section-head { align-items: flex-start; flex-direction: column; gap: 4px; }
   .diagnosis-test-list .connection-check-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
