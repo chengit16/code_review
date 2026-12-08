@@ -559,13 +559,16 @@ def test_worker_preflight_auto_enqueues_shadow_on_same_attempt(
     monkeypatch.setattr(worker, "run_review", fake_ocr)
     job = store.get_job(job_id)
     assert job is not None
-    # 临时准备 checkout 目录以匹配 FakeGit。
+    # 模拟单机 next_job() 与多 Worker 调度器传入自增前 attempts=0（库中已自增为 1）的真实调用形态。
+    pre_increment_job = {**replace_job_dict(job), "attempts": max(0, int(job["attempts"]) - 1)}
     (settings.data_dir / "runs" / str(job_id) / "worktree").mkdir(parents=True, exist_ok=True)
-    worker.review_job(store, settings, replace_job_dict(job))
+    worker.review_job(store, settings, pre_increment_job)
     assert ocr_finished.is_set(), f"job={store.get_job(job_id)}"
     assert len(seen_shadow_during_ocr) == 1
     linked = queue.load_run(store, seen_shadow_during_ocr[0])
-    assert linked is not None and linked["source_attempt_id"] is not None
+    assert linked is not None
+    assert linked["source_attempt_number"] == 1
+    assert linked["source_attempt_id"] is not None
 
 
 def replace_job_dict(job: dict[str, Any]) -> dict[str, Any]:

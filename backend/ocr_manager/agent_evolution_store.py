@@ -440,9 +440,9 @@ def ingest_evolution_samples(
         curation_rows = list(
             db.execute(
                 """SELECT DISTINCT ON (c.agent_review_id)
-                       c.agent_review_id, c.version, c.document, c.actor, c.created_at,
+                       a.id AS id, c.agent_review_id, c.version, c.document, c.actor, c.created_at,
                        a.job_id, a.source_attempt_id, a.source_attempt_number,
-                       a.base_sha, a.head_sha, a.result_json, a.progress_json,
+                       a.base_sha, a.head_sha, a.model_snapshot, a.result_json, a.progress_json,
                        a.input_manifest_json, a.reason, cap.snapshot AS capability_snapshot,
                        j.repository_id, j.mr_iid, j.target_branch,
                        COALESCE(
