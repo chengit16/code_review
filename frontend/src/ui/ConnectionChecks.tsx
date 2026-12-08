@@ -5,7 +5,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button } from "antd";
+import { App, Button, Tag } from "antd";
 import { Activity } from "lucide-react";
 
 import { apiRequest } from "../api/client";
@@ -27,6 +27,11 @@ const cardLabels: Record<CheckKind, string> = {
   gitlab: "GitLab API",
   model: "评审模型",
   feishu: "飞书通知",
+};
+
+const cardRiskLabels: Partial<Record<CheckKind, string>> = {
+  model: "可能计费",
+  feishu: "发真实消息",
 };
 
 interface ConnectionChecksProps {
@@ -112,11 +117,13 @@ export function ConnectionChecks({ token, kinds, repositoryId, modelProfileId, n
       const latest = findLatestCheck(query.data, { kind, repositoryId, modelProfileId, notificationTargetId });
       const busy = latest?.status === "queued" || latest?.status === "running";
       if (variant === "cards") {
+        const riskLabel = cardRiskLabels[kind];
         return <div className="connection-check-card" key={kind}>
           <div className="connection-check-card-info" aria-live="polite">
             <div className="connection-check-card-top">
               <span className="connection-check-card-name">{cardLabels[kind]}</span>
               {latest ? <Status value={latest.status} /> : <span className="connection-check-muted">尚未测试</span>}
+              {riskLabel && <Tag color="orange" className="connection-check-risk-tag">{riskLabel}</Tag>}
             </div>
             {latest && <span className="connection-check-card-time">{latest.config_current ? "当前配置" : "历史配置，需重测"} · {formatTime(latest.finished_at ?? latest.created_at)}</span>}
             {latest?.error && <span className="connection-check-error">{latest.error}</span>}

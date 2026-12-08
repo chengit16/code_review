@@ -1,12 +1,24 @@
 /* 发布审查分区仅维护局部布局，控件状态与交互由 Ant Design 提供。 */
 .repository-publication-setting { min-width: 0; }
-.publication-sections-stack { display: grid; gap: var(--space-4); }
+.publication-sections-stack { display: grid; gap: 14px; }
+.publication-card { margin-top: 0; padding: 16px 20px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); }
+.publication-card-head { justify-content: space-between; margin-bottom: 10px; }
+.publication-card-head .ant-tag { margin: 0; }
+.publication-card-head-left { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.publication-row-divider { padding-top: 12px; border-top: 1px solid var(--color-border); }
+.publication-severity-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+.publication-severity-row > div { min-width: 0; }
+.publication-severity-row .ant-checkbox-group { flex: none; gap: 14px; }
+.publication-guide-box-plain .ant-collapse-header { padding: 9px 14px !important; }
+.publication-guide-box-plain .ant-collapse-header-text { flex: 1 1 auto; min-width: 0; }
+.publication-guide-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
 .gitlab-gate-panel { display: grid; gap: var(--space-3); }
 .gitlab-gate-description { margin: 0; color: var(--color-ink); font-size: 13px; line-height: 1.65; }
 .gitlab-gate-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; color: var(--color-muted); font-size: 12px; }
 .gitlab-gate-modal-note { margin: 0 0 12px; color: var(--color-muted); font-size: 13px; line-height: 1.6; }
-.publication-section-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.publication-section-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .publication-section-heading h3 { margin: 0; font-size: 15px; }
+.publication-optional-tag { margin: 0; }
 .publication-section-description { margin: var(--space-2) 0 var(--space-4); color: var(--color-muted); font-size: 13px; line-height: 1.65; }
 .publication-fields { display: grid; gap: var(--space-4); }
 .publication-toggle-row { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
@@ -14,18 +26,32 @@
 .publication-toggle-row label, .publication-field-label, .publication-document-field > label { color: var(--color-ink); font-size: 14px; font-weight: 600; line-height: 1.6; }
 .publication-toggle-row p, .publication-field-help { margin: var(--space-1) 0 0; color: var(--color-muted); font-size: 12px; line-height: 1.7; }
 .publication-toggle-row > .ant-switch { flex: none; margin-top: var(--space-1); }
-.publication-context { display: grid; gap: var(--space-2); padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+.publication-context { display: grid; gap: 12px; padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+.publication-context.is-flat { padding-top: 12px; border-top: 0; }
 .publication-field-label > span { margin-left: var(--space-1); color: var(--color-muted); font-size: 12px; font-weight: 400; }
 .publication-context > .publication-field-help { margin-top: 0; }
-.publication-document-field { display: grid; min-width: 0; gap: var(--space-2); margin-top: var(--space-2); }
+.publication-document-field { display: grid; min-width: 0; gap: 6px; margin-top: 0; }
 .publication-document-field > textarea::placeholder { color: var(--color-muted); }
 .publication-document-field > .publication-field-help { margin: 0; }
 .publication-validation { margin: 0; color: var(--color-danger); font-size: 13px; }
-.publication-save-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--color-border); }
+.publication-save-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding-top: 14px; border-top: 1px solid var(--color-border); }
 .publication-save-row > .ant-btn { flex: none; }
 .publication-save-status { margin: 0; color: var(--color-muted); font-size: 12px; line-height: 1.7; }
 .publication-save-status.is-dirty { color: var(--color-warning); }
-.publication-trigger-help { margin-top: var(--space-4); }
+.publication-trigger-help { margin-top: 14px; }
+.publication-guide-box { position: relative; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-subtle); overflow: hidden; }
+.publication-guide-box .ant-collapse-header { align-items: center !important; padding: 9px 110px 9px 14px !important; font-size: 13px; font-weight: 600; }
+.publication-guide-box .ant-collapse-content-box { padding: 8px 16px 14px !important; border-top: 1px solid var(--color-border); background: var(--color-surface); }
+.publication-diagnosis-shortcut { position: absolute; top: 6px; right: 10px; z-index: 1; padding-inline: 4px; font-size: 12.5px; }
+.repository-limits-form { display: flex; flex-direction: column; gap: 12px; }
+.repository-limits-fieldset { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.repository-limits-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.repository-limits-grid .select-field { display: flex; flex-direction: column; gap: 6px; }
+.repository-limits-grid .select-field > span { color: var(--color-ink); font-size: 13px; font-weight: 600; }
+.repository-field-rule { font-size: 12px; color: var(--color-muted); white-space: nowrap; }
+.repository-field-rule.is-warn { color: #b45309; }
+.repository-limits-check-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 10px 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface-subtle); }
+.repository-limits-check-row .ant-checkbox-wrapper { margin: 0; font-weight: 400; }
 .publication-setup-help { color: var(--color-muted); font-size: 13px; line-height: 1.75; overflow-wrap: anywhere; }
 .publication-setup-help ol { margin: 0; padding-left: 20px; }
 .publication-setup-help li + li { margin-top: var(--space-2); }
@@ -60,18 +86,35 @@
 .repository-row-actions { gap: 2px; flex-wrap: nowrap; }
 .repository-row-actions .ant-btn { padding-inline: 6px; }
 .repository-row-actions .ant-divider-vertical { margin-inline: 4px; }
-.repository-diagnosis { display: grid; gap: 20px; }
-.repository-diagnosis > .diagnosis-checklist { margin: 0; }
-.diagnosis-tests h3 { margin: 0; font-size: 14px; }
-.diagnosis-test-list { margin-top: 10px; padding: 0 16px; border: 1px solid var(--color-border); border-radius: 8px; }
-.diagnosis-test-list .connection-checks { margin: 0; padding: 0; }
-.diagnosis-test-list .connection-check-row { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 16px; padding: 12px 0; min-height: 64px; border-bottom: 1px solid var(--color-border); }
-.diagnosis-test-list > .connection-checks:last-child .connection-check-row:last-child { border-bottom: 0; }
-.diagnosis-test-list .connection-check-row .ant-btn { justify-self: start; }
-.diagnosis-test-list .connection-check-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; min-width: 0; font-size: 12px; }
-.diagnosis-test-list .connection-check-result > span:nth-child(2) { color: var(--color-muted); }
-.diagnosis-test-unavailable { margin: 0; padding: 14px 0; color: var(--color-muted); font-size: 12px; }
-.repository-diagnosis .diagnosis-events { margin-top: 0; }
+.repository-diagnosis { display: grid; gap: 14px; }
+.diagnosis-overview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.diagnosis-overview-card { display: flex; flex-direction: column; gap: 6px; padding: 11px 14px; border: 1px solid var(--color-border); border-radius: 9px; background: var(--color-surface); min-width: 0; }
+.diagnosis-overview-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.diagnosis-overview-top a { font-size: 12px; font-weight: 500; white-space: nowrap; }
+.diagnosis-overview-label { font-size: 12px; font-weight: 500; color: var(--color-muted); }
+.diagnosis-overview-value { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: 13.5px; color: var(--color-ink); }
+.diagnosis-overview-sub { font-size: 12px; color: var(--color-muted); }
+.diagnosis-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface); }
+.diagnosis-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.diagnosis-card-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--color-ink); }
+.diagnosis-card-head a { font-size: 12.5px; font-weight: 500; }
+.diagnosis-card-title-group { display: flex; align-items: center; gap: 8px; }
+.diagnosis-card-title-group .ant-tag { margin: 0; }
+.diagnosis-warn-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border: 1px solid #ffe58f; border-radius: 6px; background: #fffbe6; color: #ad6800; font-size: 12px; }
+.diagnosis-checks-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.diagnosis-checks-grid > .connection-checks-cards { display: contents; }
+.connection-check-card.is-unavailable { background: var(--color-surface-subtle); }
+.connection-check-risk-tag { margin: 0; font-size: 11px; line-height: 18px; padding-inline: 5px; }
+.diagnosis-event-list { display: flex; flex-direction: column; border: 1px solid var(--color-border); border-radius: 8px; overflow: hidden; }
+.diagnosis-event-row { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: var(--color-surface); }
+.diagnosis-event-row + .diagnosis-event-row { border-top: 1px solid var(--color-border); }
+.diagnosis-event-row.is-warn { background: #fffaf0; }
+.diagnosis-event-main { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.diagnosis-event-left { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 13px; color: var(--color-ink); min-width: 0; }
+.diagnosis-event-left .ant-tag { margin: 0; }
+.diagnosis-event-right { display: flex; align-items: center; gap: 12px; flex: none; font-size: 12.5px; }
+.diagnosis-event-time { font-size: 12px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.diagnosis-event-note { margin: 0; font-size: 12px; line-height: 1.5; color: #ad4e00; }
 .repository-editor-body { scrollbar-gutter: stable; scroll-padding-top: 20px; overflow-anchor: none; flex: 1 1 auto; }
 .repository-create-modal { display: flex; flex-direction: column; overflow: hidden; }
 .repository-modal-title-group { display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -137,7 +180,7 @@
   .repository-callback-actions { margin-left: 0; width: 100%; }
   .repository-unified-toolbar { align-items: stretch; }
   .repository-basic-body { padding: 14px 16px 16px; }
-  .repository-scope-grid, .connection-checks-cards { grid-template-columns: minmax(0, 1fr); }
+  .repository-scope-grid, .connection-checks-cards, .repository-limits-grid, .diagnosis-overview-grid, .diagnosis-checks-grid { grid-template-columns: minmax(0, 1fr); }
   .repository-sticky-footer { padding: 12px 16px; }
   .diagnosis-tests > .section-head { align-items: flex-start; flex-direction: column; gap: 4px; }
   .diagnosis-test-list .connection-check-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }

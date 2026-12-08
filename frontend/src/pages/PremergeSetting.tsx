@@ -1,6 +1,6 @@
 /** @description 项目级合并前配置；读取成功后才允许编辑，草稿不被后台刷新覆盖，服务端复核权限。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Checkbox, Collapse, Input, Switch } from "antd";
+import { Alert, Button, Checkbox, Collapse, Input, Switch, Tag } from "antd";
 import { useId } from "react";
 
 import { apiRequest } from "../api/client";
@@ -50,7 +50,10 @@ export function PremergeSetting({ token, repositoryId, targetBranch, onOpenDiagn
   }
 
   return <section className="section repository-publication-setting">
-    <div className="publication-section-heading"><h3>{contextOnly ? "合并前审查背景" : "合并前审查"}</h3></div>
+    <div className="publication-section-heading">
+      <h3>{contextOnly ? "合并前审查背景" : "合并前审查"}</h3>
+      {contextOnly && <Tag className="publication-optional-tag">可选</Tag>}
+    </div>
     <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     {value && <>
       <fieldset className="configuration-fields publication-fields" disabled={save.isPending}>
@@ -58,24 +61,30 @@ export function PremergeSetting({ token, repositoryId, targetBranch, onOpenDiagn
           <div><label htmlFor={`${fieldId}-enabled`}>审查未合并 MR 的完整差异</label><p id={`${fieldId}-enabled-help`}>新建、重新打开或更新 MR 时触发；相同提交与背景的重复事件不会重复审查。</p></div>
           <Switch id={`${fieldId}-enabled`} aria-label="审查未合并 MR 的完整差异" aria-describedby={`${fieldId}-enabled-help`} checked={value.enabled} disabled={save.isPending} onChange={(enabled) => changeValue({ ...value, enabled })} />
         </div>}
-        <div className="publication-context">
-          <div className="publication-field-label">审查背景 <span>可选</span></div>
+        <div className={`publication-context${contextOnly ? " is-flat" : ""}`}>
+          {!contextOnly && <div className="publication-field-label">审查背景 <span>可选</span></div>}
           <Checkbox checked={value.include_description} disabled={save.isPending} onChange={(event) => changeValue({ ...value, include_description: event.target.checked })}>包含 GitLab MR 描述</Checkbox>
           <div className="publication-document-field">
-            <label htmlFor={`${fieldId}-paths`}>仓库业务文档路径</label>
-            <Input.TextArea id={`${fieldId}-paths`} aria-label="仓库业务文档路径" aria-describedby={`${fieldId}-paths-help${pathsError ? ` ${fieldId}-paths-error` : ""}`} aria-invalid={Boolean(pathsError)} status={pathsError ? "error" : undefined} rows={3} value={value.context_paths.join("\n")} disabled={save.isPending} onChange={(event) => changeValue({ ...value, context_paths: event.target.value.split("\n") })} placeholder="例如：docs/review-context.md" />
-            <p id={`${fieldId}-paths-help`} className="publication-field-help">每行一份，最多 3 份 .md 或 .txt 文件，取自 MR 头提交。</p>
+            <div className="repository-field-head">
+              <label htmlFor={`${fieldId}-paths`}>仓库业务文档路径</label>
+              <span id={`${fieldId}-paths-help`} className="repository-field-rule">最多 3 份 .md / .txt，取自 MR 头提交</span>
+            </div>
+            <Input.TextArea id={`${fieldId}-paths`} aria-label="仓库业务文档路径" aria-describedby={`${fieldId}-paths-help${pathsError ? ` ${fieldId}-paths-error` : ""}`} aria-invalid={Boolean(pathsError)} status={pathsError ? "error" : undefined} rows={3} value={value.context_paths.join("\n")} disabled={save.isPending} onChange={(event) => changeValue({ ...value, context_paths: event.target.value.split("\n") })} placeholder="每行一份，例如：docs/review-context.md" />
             {pathsError && <p id={`${fieldId}-paths-error`} className="publication-validation" role="alert">{pathsError}</p>}
           </div>
         </div>
         <div className="publication-save-row">
-          <span className={`publication-save-status${draft.dirty ? " is-dirty" : ""}`} role="status">{save.isPending ? "正在保存合并前配置…" : draft.dirty ? "有未保存的更改，保存后生效" : save.isSuccess ? "合并前配置已保存" : "当前配置已保存"}</span>
+          <span className={`repository-footer-status${draft.dirty ? " is-dirty" : save.isSuccess ? " is-saved" : ""}`} role="status">
+            <span className="repository-status-dot" aria-hidden="true" />
+            <span>{save.isPending ? "正在保存合并前配置…" : draft.dirty ? "有未保存的更改，保存后生效" : save.isSuccess ? "合并前配置已保存" : "当前配置已保存"}</span>
+          </span>
           <Button type="primary" loading={save.isPending} disabled={!draft.dirty || Boolean(pathsError) || save.isPending} onClick={() => save.mutate({ ...value, context_paths: paths })}>保存合并前配置</Button>
         </div>
       </fieldset>
       {save.error && <Alert type="error" showIcon title={`保存失败：${save.error.message}`} description="草稿已保留，请重试保存。" />}
     </>}
-    <div className="publication-trigger-help">
+    <div className="publication-trigger-help publication-guide-box">
+      {onOpenDiagnosis && <Button className="publication-diagnosis-shortcut" type="link" size="small" onClick={onOpenDiagnosis}>查看接入诊断</Button>}
       <Collapse ghost size="small" items={[{ key: "setup", label: "自动触发需要哪些配置？", children: <div className="publication-setup-help">
         <p>开启并保存后，新建或更新 MR 自动进入审查队列，按项目配置通知飞书与同步 MR 门禁；合入相同版本时自动复用结果。</p>
         <ol>
@@ -84,7 +93,6 @@ export function PremergeSetting({ token, repositoryId, targetBranch, onOpenDiagn
           <li>在接入诊断中验证 Git 与 GitLab API 权限，并确认评审模型可用。</li>
         </ol>
         <p>未收到过事件的已有 MR 不会自动补扫，需后续更新触发。</p>
-        {onOpenDiagnosis && <Button type="link" size="small" onClick={onOpenDiagnosis}>查看接入诊断</Button>}
       </div> }]} />
     </div>
   </section>;
