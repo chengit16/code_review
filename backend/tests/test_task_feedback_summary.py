@@ -108,3 +108,27 @@ def test_promoted_feedback_uses_main_identities_and_hides_old_attempt(
             "available": False, "total": None, "helpful": 0, "false_positive": 0,
             "ignored": 0, "unmarked": 0,
         }
+
+
+def test_superseded_job_retains_feedback_summary_in_task_list(
+    client: TestClient, settings: Settings,
+) -> None:
+    """历史版本任务（superseded=1）在任务列表和详情仍展示真实反馈统计。"""
+
+    store, _ = populate(client, settings, 1)
+    _seed(store, 1, [{"path": "a.py", "content": f"合成发现 {i}"} for i in range(3)])
+    with store.connection() as db:
+        db.execute("UPDATE review_jobs SET superseded=1 WHERE id=1")
+        for index, verdict in enumerate(["helpful", "helpful", "false_positive"]):
+            db.execute(
+                "INSERT INTO review_feedback(job_id,comment_index,verdict) VALUES(1,?,?)",
+                (index, verdict),
+            )
+    headers = {"X-Admin-Token": settings.admin_token}
+    listing = client.get("/api/task-search", headers=headers).json()["items"][0]
+    detail = client.get("/api/jobs/1", headers=headers).json()
+    expected = {
+        "available": True, "total": 3, "helpful": 2, "false_positive": 1,
+        "ignored": 0, "unmarked": 0,
+    }
+    assert listing["feedback_summary"] == detail["feedback_summary"] == expected
