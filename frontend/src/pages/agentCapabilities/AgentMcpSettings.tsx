@@ -96,24 +96,28 @@ export function AgentMcpSettings({ token, services, repositories, onDiscovered }
       <span>{services.length} 个已登记服务</span>
       <Button type="primary" disabled={open} onClick={() => setOpen(true)}>登记 MCP 服务</Button>
     </div>
-    {open && <Card size="small" title="登记 MCP 服务">
+    {open && <Card size="small" title="登记 MCP 服务" className="agent-mcp-register-card">
       <Form form={form} layout="vertical" initialValues={{ token: "", timeout_seconds: 8 }}
         disabled={action.isPending} onFinish={(input) => action.mutate(async () => {
           await registerMcp(token, input);
           form.resetFields();
           setOpen(false);
         })}>
-        <Form.Item label="服务名称" name="name" rules={[{ required: true, message: "请填写名称" }]}><Input maxLength={100} /></Form.Item>
+        <div className="agent-mcp-form-grid">
+          <Form.Item label="服务名称" name="name" rules={[{ required: true, message: "请填写名称" }]}><Input placeholder="例如：内部接口文档 MCP" maxLength={100} /></Form.Item>
+          <Form.Item label="超时秒数（1–15 秒）" name="timeout_seconds" rules={[{ required: true, message: "请填写超时" }]}>
+            <InputNumber min={1} max={15} precision={0} style={{ width: "100%" }} />
+          </Form.Item>
+        </div>
         <Form.Item label="MCP 地址" name="endpoint" rules={[{ required: true, message: "请填写 HTTPS 地址" }]}
           extra="使用公开 HTTPS Streamable HTTP 端点，查询只发送方案指定的关键词。">
           <Input placeholder="https://docs.example.com/mcp" maxLength={500} />
         </Form.Item>
-        <Form.Item label="访问令牌（可选）" name="token"><Input.Password autoComplete="new-password" maxLength={2048} /></Form.Item>
-        <Form.Item label="超时秒数" name="timeout_seconds" rules={[{ required: true, message: "请填写超时" }]}>
-          <InputNumber min={1} max={15} precision={0} />
-        </Form.Item>
-        <Space wrap><Button type="primary" htmlType="submit" loading={action.isPending}>保存服务</Button>
-          <Button onClick={() => { form.resetFields(); setOpen(false); }}>取消</Button></Space>
+        <Form.Item label="访问令牌（可选）" name="token"><Input.Password autoComplete="new-password" placeholder="服务无需鉴权时留空" maxLength={2048} /></Form.Item>
+        <div className="agent-mcp-form-actions">
+          <Button onClick={() => { form.resetFields(); setOpen(false); }}>取消</Button>
+          <Button type="primary" htmlType="submit" loading={action.isPending}>保存服务</Button>
+        </div>
       </Form>
     </Card>}
     {services.map((service) => <ServiceCard key={service.id} token={token} service={service}

@@ -62,16 +62,31 @@ export function JobExecution({ job }: { /** 已鉴权的完整任务事实。 */
     <p className="execution-reason">{resultText(job)}</p>
     <dl className="execution-grid">{[["初审累计执行", secondsText(time?.cumulative_execution_seconds)], ["本次 / 最后执行", secondsText(time?.latest_execution_seconds)], ["首次排队", secondsText(time?.first_queue_seconds)], ["重试退避", secondsText(time?.retry_backoff_seconds)], ["重试就绪后等待", secondsText(time?.retry_ready_wait_seconds)], ["总历时", secondsText(time?.total_elapsed_seconds)]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <p className="coverage-note">{time?.execution_complete ? "这里的耗时仅含初审各次尝试，不含补审、排队与退避；补审起止见独立历史。" : "部分初审历史时间缺失，仅包含已知初审尝试，不含补审。"}</p>
-    {scope && <div className="scope-analysis"><h3>固定范围预检</h3><p>原始变更 {scope.original_count ?? "未知"} 个文件 · 已分析 {scope.checked_count} 个 · 确认仅换行 {scope.newline_only_count} 个 · 策略排除 {scope.excluded_count} 个</p><p>OCR 候选 {scope.ocr_candidate_count ?? job.result?.preview?.reviewable_count ?? "未知"} 个 · OCR 规则排除 {scope.ocr_excluded_count ?? job.result?.preview?.excluded_count ?? "未知"} 个</p><p>{scope.filter_reason}。{scope.status !== "complete" && "预检受限或不可用，未确认文件仍保持纳入。"}</p>{(scope.newline_only_paths ?? []).length > 0 && <details><summary>查看仅换行文件（实际策略排除 {scope.excluded_count} 个）</summary><ul>{scope.newline_only_paths?.map((path) => <li key={path} className="mono file-path">{path}</li>)}</ul></details>}</div>}
-    {usage && <div><h3>累计用量与费用</h3><p>已知 Token：{usage.known_tokens?.total_tokens.toLocaleString("zh-CN") ?? "未知"} · 已知用量 {usage.known_usage_attempts}/{usage.total_attempts} 次</p><JobCostFacts job={job} />{!usage.usage_complete && <p className="attention-note">存在未知用量；超时没有最终结果不等于没有费用。</p>}</div>}
+    {(scope || usage) && <div className="execution-subgrid">
+      {scope && <div className="execution-subcard scope-analysis"><h3>固定范围预检</h3><p>原始变更 {scope.original_count ?? "未知"} 个文件 · 已分析 {scope.checked_count} 个 · 确认仅换行 {scope.newline_only_count} 个 · 策略排除 {scope.excluded_count} 个</p><p>OCR 候选 {scope.ocr_candidate_count ?? job.result?.preview?.reviewable_count ?? "未知"} 个 · OCR 规则排除 {scope.ocr_excluded_count ?? job.result?.preview?.excluded_count ?? "未知"} 个</p><p className="execution-subcard-muted">{scope.filter_reason}。{scope.status !== "complete" && "预检受限或不可用，未确认文件仍保持纳入。"}</p>{(scope.newline_only_paths ?? []).length > 0 && <details><summary>查看仅换行文件（实际策略排除 {scope.excluded_count} 个）</summary><ul>{scope.newline_only_paths?.map((path) => <li key={path} className="mono file-path">{path}</li>)}</ul></details>}</div>}
+      {usage && <div className="execution-subcard execution-usage-box"><h3>累计用量与费用</h3><p>已知 Token：{usage.known_tokens?.total_tokens.toLocaleString("zh-CN") ?? "未知"} · 已知用量 {usage.known_usage_attempts}/{usage.total_attempts} 次</p><div className="execution-cost-line"><JobCostFacts job={job} /></div>{!usage.usage_complete && <p className="attention-note">存在未知用量；超时没有最终结果不等于没有费用。</p>}</div>}
+    </div>}
   </section>;
 }
 
 /** 逐次起止、重试决定及阶段来自持久化事实；保留历史成功后取消的独立记录。 */
 export function AttemptTimeline({ job }: { /** 含尝试和阶段记录的只读详情。 */ job: ReviewJobDetail }) {
-  return <details className="advanced-panel"><summary>执行记录 · {job.attempt_history.length} 次</summary><section className="section attempt-history-card"><h2>逐次执行</h2>{job.attempt_history.map((attempt) => {
-    // 恢复时间不是进程实际结束时间，不能把停机间隔显示成精确执行耗时。
-    const interrupted = ["interrupted", "interrupted_cancelled"].includes(attempt.reason_code ?? "") || Boolean(attempt.error?.startsWith("Worker 中断"));
-    return <article className="attempt-evidence" key={attempt.id}><h3>第 {attempt.attempt_number} 次 <Status value={attempt.status} /></h3><p>开始 {formatTime(attempt.started_at ?? null)} · {interrupted ? "恢复记录时间" : "结束"} {formatTime(attempt.finished_at)}</p><p>执行 {attempt.started_at && !interrupted ? formatDuration(attempt.started_at, attempt.finished_at) : "未知"} · 就绪 {formatTime(attempt.scheduled_at ?? null)}</p><p>{attempt.retry_ready_at ? `已安排重试，最早 ${formatTime(attempt.retry_ready_at)}` : "未安排自动重试，或旧记录未保存调度证据"}</p><p>{attempt.error ?? "无错误摘要"}</p>{job.stage_timings?.filter((stage) => stage.attempt_number === attempt.attempt_number).map((stage) => <p key={`${stage.stage}-${stage.started_at}`}>{stage.stage}：{formatTime(stage.started_at)} → {formatTime(stage.finished_at)} · {interrupted ? "中断恢复，实际阶段耗时未知" : formatDuration(stage.started_at, stage.finished_at)}</p>)}</article>;
-  })}{!job.attempt_history.length && <p>暂无已结束尝试</p>}</section></details>;
+  return <section className="section attempt-history-card">
+    <div className="section-head"><h2>逐次执行</h2><span>{job.attempt_history.length} 次记录</span></div>
+    {job.attempt_history.map((attempt) => {
+      // 恢复时间不是进程实际结束时间，不能把停机间隔显示成精确执行耗时。
+      const interrupted = ["interrupted", "interrupted_cancelled"].includes(attempt.reason_code ?? "") || Boolean(attempt.error?.startsWith("Worker 中断"));
+      const stages = job.stage_timings?.filter((stage) => stage.attempt_number === attempt.attempt_number) ?? [];
+      return <article className="attempt-evidence" key={attempt.id}>
+        <div className="attempt-evidence-head"><h3>第 {attempt.attempt_number} 次 <Status value={attempt.status} /></h3><span className="attempt-evidence-duration">执行 {attempt.started_at && !interrupted ? formatDuration(attempt.started_at, attempt.finished_at) : "未知"} · 就绪 {formatTime(attempt.scheduled_at ?? null)}</span></div>
+        <div className="attempt-evidence-meta">
+          <p>开始 {formatTime(attempt.started_at ?? null)} · {interrupted ? "恢复记录时间" : "结束"} {formatTime(attempt.finished_at)}</p>
+          <p>{attempt.retry_ready_at ? `已安排重试，最早 ${formatTime(attempt.retry_ready_at)}` : "未安排自动重试，或旧记录未保存调度证据"}</p>
+          <p className={attempt.error ? "form-error" : "attempt-evidence-muted"}>{attempt.error ?? "无错误摘要"}</p>
+        </div>
+        {stages.length > 0 && <div className="attempt-stage-list">{stages.map((stage) => <p key={`${stage.stage}-${stage.started_at}`}>{stage.stage}：{formatTime(stage.started_at)} → {formatTime(stage.finished_at)} · {interrupted ? "中断恢复，实际阶段耗时未知" : formatDuration(stage.started_at, stage.finished_at)}</p>)}</div>}
+      </article>;
+    })}
+    {!job.attempt_history.length && <p className="empty-inline">暂无已结束尝试</p>}
+  </section>;
 }

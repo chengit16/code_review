@@ -73,10 +73,20 @@
 .detail-entry-row:focus-visible { outline: 2px solid var(--color-accent, #1677ff); outline-offset: -2px; }
 .list-detail-title { max-width: 100%; padding-inline: 0; text-align: left; justify-content: flex-start; }
 .list-detail-title > span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-/* 发现筛选沿用列表密度，长摘要和批量版本在窄屏自然折行。 */
-.finding-list-filters { margin-bottom: 12px; align-items: end; }
+/* 发现列表：顶部状态分段 + 精简查询行，摘要深色两行配单行弱化路径。 */
+.finding-list-topbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.finding-list-summary-meta { display: inline-flex; align-items: center; gap: 12px; font-size: 13px; color: var(--color-muted); }
+.finding-list-summary-meta small { font-size: 12px; color: var(--color-muted); }
+.finding-list-filters { margin-bottom: 12px; align-items: center; }
 .summary-filters > .ant-input { width: 180px; }
 @media (max-width: 600px) { .summary-filters > .ant-input { flex: 1 1 100%; } }
-.finding-list-filters .ant-select { min-width: 140px; }
-.finding-list-batch { padding: 12px 0; }
-.compact-list-table .list-cell-content .finding-list-summary.ant-btn { display: block; width: 100%; max-width: 100%; min-width: 0; height: auto; white-space: normal; text-align: left; padding-inline: 0; overflow-wrap: anywhere; }
+.finding-list-filters .ant-select { min-width: 120px; }
+.finding-list-batch { padding: 10px 12px; margin-bottom: 10px; border: 1px solid #bae0ff; border-radius: 8px; background: #f0f7ff; }
+.finding-cell-content { display: grid; gap: 3px; min-width: 0; }
+.compact-list-table .list-cell-content .finding-list-summary.ant-btn { display: block; width: 100%; max-width: 100%; min-width: 0; height: auto; padding: 0; border: 0; color: var(--color-ink); font-weight: 500; font-size: 13.5px; line-height: 1.45; white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.compact-list-table .list-cell-content .finding-list-summary.ant-btn:hover { color: var(--color-accent); }
+.finding-file-path { margin: 0; color: var(--color-muted); font-size: 12px; line-height: 1.4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding-job-cell { display: grid; gap: 2px; min-width: 0; }
+.finding-repo-name { color: var(--color-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding-pending-state { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--color-muted); white-space: nowrap; }
+.finding-pending-state i { width: 6px; height: 6px; border-radius: 50%; background: #fa8c16; display: inline-block; }

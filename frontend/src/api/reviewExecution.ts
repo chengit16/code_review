@@ -59,6 +59,17 @@ export interface PerformanceGroup {
   retry_count: number;
   unknown_usage_count: number;
   known_tokens: number;
+  known_costs?: Array<{ currency: "CNY" | "USD"; total: string }>;
+}
+
+/** 多 Worker 租约模式下的节点心跳快照。 */
+export interface WorkerNodeSnapshot {
+  worker_id: string;
+  host_label: string;
+  pid: number;
+  status: string;
+  alive: boolean;
+  heartbeat_age_seconds: number;
 }
 
 /** 执行槽来自受保护的监控接口，不含凭据或代码，过期心跳不授予抢占权。 */
@@ -69,6 +80,9 @@ export interface SchedulerSnapshot {
   config_version?: number;
   running_model_tasks?: number;
   draining?: boolean;
+  recovery_policy?: string;
+  active_worker_count?: number;
+  worker_nodes?: WorkerNodeSnapshot[];
   slots: Array<{ slot_id?: string; slot_index?: number; lane: string; owner: string; generation: number; task_kind: string | null;
     task_id: number | null; repository_id: number | null; state: string;
     heartbeat_at: string; heartbeat_age_seconds: number }>;

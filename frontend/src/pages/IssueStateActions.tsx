@@ -60,8 +60,8 @@ export function IssueStateActions({ index, issueId, issueStatus, canSubmit, onDi
       okText={confirmation ? confirmLabels[confirmation.status] : "确认"} cancelText="取消" confirmLoading={saving}
       okButtonProps={{ disabled, "aria-label": confirmation ? confirmLabels[confirmation.status] : "确认" }} cancelButtonProps={{ disabled: saving }} closable={!saving} mask={{ closable: !saving }} keyboard={!saving}
       onCancel={() => { if (!saving) { setConfirmation(null); onConfirmationChange?.(false); } }} onOk={() => void submit()}>
-      <p>跟进问题 #{confirmation?.target.id} · {confirmation?.status === "ignored" ? "本次决定不处理，不代表发现有误。" : confirmation?.status === "false_positive" ? "人工确认发现不成立，不会计入已忽略或已修复。" : confirmation?.status === "fixed" ? "人工确认代码已经修复，不代表系统已验证修复。" : "重新打开此问题，后续继续跟进。"}</p>
-      <p>关联此问题的其他任务将同步显示新状态。此操作保留历史评价和处理记录，不会修改代码。</p>
+      <p>跟进问题 #{confirmation?.target.id} · {confirmation?.status === "ignored" ? "标记为暂不处理。" : confirmation?.status === "false_positive" ? "标记为误报。" : confirmation?.status === "fixed" ? "标记为已修复。" : "重新打开此问题继续跟进。"}</p>
+      <p>关联此问题的其他任务将同步更新状态。</p>
       <label className="finding-note-field">处理说明（选填）<Input.TextArea aria-label="处理说明（选填）" value={note} maxLength={500} rows={3} disabled={saving} onChange={(event) => setNote(event.target.value)} /></label>
       {error && <Alert type="error" showIcon title={error} role="alert" />}
     </Modal>

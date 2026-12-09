@@ -31,11 +31,10 @@ export function ReviewFindingDrawer({ token, findingId, canEdit, onClose }: {
   const finding = query.data;
   return <Drawer open title="评审发现详情" size={800} onClose={feedback.isPending ? undefined : onClose} closable={!feedback.isPending} mask={{ closable: !feedback.isPending }}>
     <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
-    {feedback.error && <div role="alert"><p>{feedback.error.message}；操作目标和版本已保留，未自动重试。请刷新核对后重新选择反馈。</p><p>{findingId} · 来源 {feedback.variables?.source_attempt} / 版本 {feedback.variables?.revision} · 选择 {feedback.variables?.verdict ?? "撤销"}</p><Button onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></div>}
+    {feedback.error && <div role="alert"><p>{feedback.error.message}，请刷新后重试。</p><Button size="small" onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></div>}
     {finding && <><p><Link to={`/jobs/${finding.job_id}#job-result`}>任务 #{finding.job_id}</Link> · {finding.repository_name} · 提交人 {finding.commit_author?.trim() || "未记录"}</p>
       <p><Tag>{formatSeverity(finding.severity)}</Tag><Tag color={finding.handling === "handled" ? "green" : "orange"}>{finding.handling === "handled" ? "已处理" : "待处理"}</Tag></p>
       <p className="mono file-path">{finding.path}{finding.start_line ? `:${finding.start_line}` : ""}</p>
-      <p>来源尝试 {finding.source_attempt} · 版本 {finding.revision} · <code>{finding.finding_id}</code></p>
       <FindingDescription content={finding.content} />
       {canEdit && <FindingActions index={0} marked={finding.feedback === "unmarked" ? undefined : finding.feedback} canSubmit={!feedback.isPending && !feedback.error && !query.isFetching && !query.error} onFeedback={(_, verdict) => feedback.mutate({ ...finding, verdict })} />}
       {finding.issue_id && <p><Link to={`/issues?issue=${finding.issue_id}&status=all`}>查看原问题 #{finding.issue_id} 的修复记录与跨任务历史</Link></p>}

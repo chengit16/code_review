@@ -48,6 +48,6 @@ export function TaskSelectionBar({ token, ids, disabled, onClear, onAccepted, on
     okText="确认重审" cancelText="取消" confirmLoading={retry.isPending} okButtonProps={{ disabled: retry.isPending, "aria-label": "确认重审" }} cancelButtonProps={{ disabled: retry.isPending }}
     closable={!retry.isPending} keyboard={!retry.isPending} mask={{ closable: !retry.isPending }}>
     <p>仅重新评审当前页已冻结的 {frozen?.length ?? 0} 个任务：</p><p className="jobs-frozen-ids">{frozen?.map((id) => `#${id}`).join("、")}</p>
-    <Alert type="warning" showIcon title="可能再次产生模型费用" description="将按当前配置重新排队，不会自动修改代码。取消不会提交；确认后逐项检查，结果可能部分接受。" />
+    <Alert type="warning" showIcon title="可能再次产生模型费用" description="将按当前配置重新排队并逐项校验任务状态，部分不可重审的任务会保持原勾选。" />
   </Modal></>;
 }

@@ -50,6 +50,14 @@ export function formatCost(
   })}`;
 }
 
+/** 展示多币种估算费用集合；不同币种保持分列，不直接相加。 */
+export function formatCostList(
+  costs: Array<{ currency: "CNY" | "USD"; total: string }> | null | undefined,
+): string {
+  if (!costs?.length) return "—";
+  return costs.map((item) => formatCost(item)).join(" + ");
+}
+
 const severityLabels: Record<string, string> = {
   critical: "严重",
   high: "高危",

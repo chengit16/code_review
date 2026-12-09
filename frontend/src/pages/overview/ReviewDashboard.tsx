@@ -1,6 +1,6 @@
 /** @description 图表版项目总览，使用已持久化的统计及只读明细入口。 */
 import { useQuery } from "@tanstack/react-query";
-import { Collapse, Drawer, Popover } from "antd";
+import { Collapse, Drawer, Popover, Segmented } from "antd";
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, MouseEventHandler, ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -158,6 +158,13 @@ export function ReviewDashboard({ data, dashboard, quality, days, repositoryId, 
   const pagination = { current: page, pageSize: 10, total: details.data?.total, showSizeChanger: false,
     onChange: (value: number) => { const next = new URLSearchParams(params); next.set("failure_page", String(value)); setParams(next, { preventScrollReset: true }); } };
   const failureCount = dashboard.failures.reduce((sum, item) => sum + item.count, 0);
+  const view = params.get("panel") === "efficiency" ? "efficiency" : "quality";
+  function selectView(value: string) {
+    const next = new URLSearchParams(params);
+    if (value === "quality") next.delete("panel");
+    else next.set("panel", value);
+    setParams(next, { replace: true, preventScrollReset: true });
+  }
 
   function failureHref(key?: string, publication = false) {
     const next = new URLSearchParams(params);
@@ -183,9 +190,24 @@ export function ReviewDashboard({ data, dashboard, quality, days, repositoryId, 
     {failureCount > 0 && <Link className="dashboard-panel dashboard-failure-link" to={failureHref()} onClick={openFailure} preventScrollReset>
       <strong>{failureCount.toLocaleString()} 个评审任务失败</strong><span>查看异常任务 ›</span>
     </Link>}
-    <FeedbackSummary quality={quality} days={days} onOpenSamples={onOpenSamples} />
-    <QualityDetails title="反馈趋势" data={data} days={days} repositoryId={repositoryId} hideSummary />
-    <section className="overview-analytics" aria-labelledby={runtimeTitle}>
+    <div className="dashboard-view-bar">
+      <Segmented
+        aria-label="总览分析维度"
+        value={view}
+        onChange={(value) => selectView(String(value))}
+        options={[
+          { label: "质量与反馈", value: "quality" },
+          { label: "效率与覆盖", value: "efficiency" },
+        ]}
+      />
+    </div>
+    {view === "quality" ? <>
+      <FeedbackSummary quality={quality} days={days} onOpenSamples={onOpenSamples} />
+      <QualityDetails title="反馈趋势" data={data} days={days} repositoryId={repositoryId} hideSummary />
+      <Collapse items={[
+        { key: "diagnostics", label: "问题诊断", children: <DiagnosisDetails kind="severity" data={data} repositoryId={repositoryId} /> },
+      ]} />
+    </> : <section className="overview-analytics" aria-labelledby={runtimeTitle}>
       <h2 id={runtimeTitle} className="dashboard-section-title">评审运行情况</h2>
       <Panel title="评审趋势"><DashboardTrend trend={dashboard.trend} days={days} /></Panel>
       <div className="dashboard-pair">
@@ -195,10 +217,7 @@ export function ReviewDashboard({ data, dashboard, quality, days, repositoryId, 
       {failureCount > 0 && <Panel title="评审失败原因">
         <Pie items={dashboard.failures.map((item) => ({ ...item, href: failureHref(item.key) }))} empty="所选范围暂无失败评审" onOpen={openFailure} />
       </Panel>}
-    </section>
-    <Collapse items={[
-      { key: "diagnostics", label: "问题诊断", children: <DiagnosisDetails kind="severity" data={data} repositoryId={repositoryId} /> },
-    ]} />
+    </section>}
     <Drawer open={failureOpen} onClose={closeFailure} destroyOnHidden size={680} focusable={{ focusTriggerAfterClose: false }}
       title={isPublication ? "评论发布失败" : dashboard.failures.find((item) => item.key === reason)?.label ?? "失败评审任务"}>
       <QueryState loading={details.isLoading} error={details.error} onRetry={() => void details.refetch()} />

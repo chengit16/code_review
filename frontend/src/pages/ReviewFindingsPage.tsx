@@ -1,6 +1,7 @@
 /** @description 当前有效发现主列表；URL 保存服务端筛选，选择冻结版本，批量写入继承服务端授权。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Input, Select, Space, Tag } from "antd";
+import { App, Button, Input, Segmented, Select, Space, Tag } from "antd";
+import { RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -13,12 +14,20 @@ import { ListTime } from "../ui/ListControls";
 import { ListTable } from "../ui/ListTable";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
+import { RouteButton } from "../ui/RouteButton";
 import { formatSeverity } from "../ui/format";
 
 import { findingFeedbackOptions } from "./FindingActions";
 import type { FindingFeedbackChoice } from "./FindingActions";
 import { ReviewFindingDrawer } from "./ReviewFindingDrawer";
 import { feedbackCacheKeys } from "./findingFeedbackCache";
+
+const severityColors: Record<string, string> = { critical: "red", high: "red", medium: "orange", low: "blue" };
+const feedbackColors: Record<string, string> = { helpful: "green", false_positive: "red", ignored: "default" };
+
+function cleanExcerpt(text: string): string {
+  return text.replace(/^\s*问题描述[：:]\s*/, "").trim();
+}
 
 /** 详情导航保留勾选；条件改变则重新挂载，避免把上一范围的选择混入新列表。 */
 export function ReviewFindingsPage({ token, canEdit }: {
@@ -84,37 +93,45 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
         finally { setConfirming(false); }
       }, onCancel: () => setConfirming(false), afterClose: () => setConfirming(false) });
   }
-  return <div className="page"><PageHeader title="评审发现" actions={<Space><Link to="/issues?status=all">历史问题与修复记录</Link><Button disabled={locked} onClick={() => void findings.refetch()}>刷新发现</Button></Space>} />
+  return <div className="page"><PageHeader title="评审发现" actions={<div className="row-actions"><RouteButton to="/issues?status=all">历史问题与修复记录</RouteButton><Button aria-label="刷新发现" icon={<RefreshCw size={16} />} disabled={locked} loading={findings.isFetching} onClick={() => void findings.refetch()}>刷新</Button></div>} />
     <section className="list-surface">
+      <div className="finding-list-topbar">
+        <Segmented aria-label="发现处理状态" disabled={locked} value={query.get("handling") ?? "pending"} onChange={(value) => applyFilters({ handling: String(value) })} options={[{ value: "pending", label: "待处理" }, { value: "handled", label: "已处理" }, { value: "all", label: "全部发现" }]} />
+        <div className="finding-list-summary-meta">
+          <span role="status">{findings.data ? `共 ${findings.data.total} 条发现` : "正在读取发现"}</span>
+          {canEdit && <small>勾选左侧可批量反馈</small>}
+        </div>
+      </div>
       <Space wrap className="finding-list-filters">
-        <div><Select virtual={false} aria-label="发现处理状态" disabled={locked} value={query.get("handling")} onChange={(value) => applyFilters({ handling: value })} options={[{ value: "all", label: "全部发现" }, { value: "pending", label: "待处理" }, { value: "handled", label: "已处理" }]} /></div>
-        <div><Select virtual={false} aria-label="发现价值反馈" disabled={locked} value={params.get("feedback") ?? "all"} onChange={(value) => applyFilters({ feedback: value === "all" ? "" : value })} options={[{ value: "all", label: "全部反馈" }, { value: "unmarked", label: "未评价" }, ...findingFeedbackOptions.map(({ value, label }) => ({ value, label }))]} /></div>
         <div><Select virtual={false} aria-label="发现项目" disabled={locked} value={params.get("repository_id") ?? "all"} onChange={(value) => applyFilters({ repository_id: value === "all" ? "" : value })} options={[{ value: "all", label: "全部项目" }, ...(repositories.data ?? []).map((item) => ({ value: String(item.id), label: item.name }))]} /></div>
         <div><Select virtual={false} aria-label="发现级别" disabled={locked} value={params.get("severity") ?? "all"} onChange={(value) => applyFilters({ severity: value === "all" ? "" : value })} options={[{ value: "all", label: "全部级别" }, ...["critical", "high", "medium", "low", "unclassified"].map((value) => ({ value, label: formatSeverity(value) }))]} /></div>
         <CommitAuthorSelect token={token} scope="findings" repository={params.get("repository_id") ?? ""} value={params.get("author") ?? ""} legacyKeyword={params.get("commit_author") ?? ""} disabled={locked} onChange={(author) => applyFilters({ author, commit_author: "" })} />
+        <div><Select virtual={false} aria-label="发现价值反馈" disabled={locked} value={params.get("feedback") ?? "all"} onChange={(value) => applyFilters({ feedback: value === "all" ? "" : value })} options={[{ value: "all", label: "全部反馈" }, { value: "unmarked", label: "未评价" }, ...findingFeedbackOptions.map(({ value, label }) => ({ value, label }))]} /></div>
         <form onSubmit={(event) => { event.preventDefault(); applyFilters({ q: keyword.trim() }); }}>
           <Space>
             <Input aria-label="搜索发现" placeholder="搜索描述或文件" value={keyword} maxLength={200} disabled={locked} onChange={(event) => setKeyword(event.target.value)} />
-            <Button htmlType="submit" disabled={locked}>搜索</Button>
+            <Button type="primary" htmlType="submit" disabled={locked}>搜索</Button>
           </Space>
         </form>
-        <Button disabled={locked} onClick={() => { setKeyword(""); setParams({ handling: "pending" }); }}>重置筛选</Button>
+        <Button aria-label="重置筛选" title="重置筛选" icon={<X size={15} />} disabled={locked} onClick={() => { setKeyword(""); setParams({ handling: "pending" }); }} />
       </Space>
       {(params.has("since") || params.get("category") || params.get("issue_id")) && <p className="list-secondary">{params.has("since") ? `时间范围：${params.get("since")} 至 ${params.get("until")}` : "全部时间"}{params.get("category") && ` · 类别 ${params.get("category")}`}{params.get("issue_id") && ` · 关联问题 #${params.get("issue_id")}`}</p>}
       <QueryState loading={findings.isLoading} error={findings.error || repositories.error} onRetry={() => void findings.refetch()} />
       {targets.length > 0 && <div className="finding-list-batch"><Space wrap><strong>已选 {targets.length} 条</strong><Select aria-label="批量价值反馈" disabled={locked || needsReview} value={verdict} onChange={setVerdict} options={findingFeedbackOptions.map(({ value, label }) => ({ value, label }))} /><Button type="primary" disabled={locked || needsReview || findings.isFetching || Boolean(findings.error)} onClick={submit}>批量反馈</Button><Button disabled={locked} onClick={() => { setTargets([]); setNeedsReview(false); batch.reset(); }}>清除选择</Button></Space></div>}
       {(batch.error || needsReview) && <div role="alert"><p>{batch.error?.message ?? "部分发现未写入，失败项与原版本已保留。"}请核对失败目标，刷新并重新勾选后提交。</p><ul>{targets.map((item) => <li key={item.finding_id}>{item.finding_id} · 版本 {item.source_attempt}/{item.revision}</li>)}</ul><Button disabled={locked} onClick={async () => { await findings.refetch(); setTargets([]); setNeedsReview(false); batch.reset(); }}>刷新并重新选择</Button></div>}
       {batch.data && <p role="status">批量反馈成功 {batch.data.updated} 条，失败 {batch.data.results.length - batch.data.updated} 条。</p>}
-      <p role="status">{findings.data ? `共 ${findings.data.total} 条发现` : "正在读取发现"}</p>
-      <ListTable rowKey="finding_id" dataSource={findings.data?.items ?? []} loading={findings.isFetching} onOpenRow={(item) => selectDetail(item.finding_id)} rowLabel={(item) => `查看发现 ${item.finding_id}`} scroll={{ x: 1100 }} locale={{ emptyText: "当前条件没有评审发现" }} rowSelection={canEdit ? { selectedRowKeys: targets.map((item) => item.finding_id), preserveSelectedRowKeys: true, getCheckboxProps: () => ({ disabled: locked || needsReview || findings.isFetching || Boolean(findings.error) }), onChange: (_, rows) => setTargets((current) => rows.map((item) => current.find((target) => target.finding_id === item.finding_id) ?? { ...item })) } : undefined}
+      <ListTable rowKey="finding_id" dataSource={findings.data?.items ?? []} loading={findings.isFetching} onOpenRow={(item) => selectDetail(item.finding_id)} rowLabel={(item) => `查看发现 ${item.finding_id}`} scroll={{ x: 960 }} locale={{ emptyText: "当前条件没有评审发现" }} rowSelection={canEdit ? { selectedRowKeys: targets.map((item) => item.finding_id), preserveSelectedRowKeys: true, getCheckboxProps: () => ({ disabled: locked || needsReview || findings.isFetching || Boolean(findings.error) }), onChange: (_, rows) => setTargets((current) => rows.map((item) => current.find((target) => target.finding_id === item.finding_id) ?? { ...item })) } : undefined}
         pagination={{ current: page, pageSize, total: findings.data?.total, showSizeChanger: true, pageSizeOptions: [10, 25, 50, 100], disabled: locked, onChange: (value, size) => { const next = new URLSearchParams(params); next.delete("finding"); next.set("page", String(size !== pageSize ? 1 : value)); next.set("page_size", String(size)); setParams(next); } }} columns={[
-          { title: "发现 / 文件", key: "finding", render: (_, item) => <><Button type="link" className="finding-list-summary finding-summary-clamped" title="打开完整发现" onClick={() => selectDetail(item.finding_id)}>{item.excerpt}</Button><p className="mono file-path">{item.path}</p></> },
-          { title: "任务 / 项目", key: "job", width: 150, render: (_, item) => <><Link to={`/jobs/${item.job_id}#job-result`}>任务 #{item.job_id}</Link><p>{item.repository_name}</p></> },
-          { title: "提交人", dataIndex: "commit_author", width: 120, render: (value: string | null) => value?.trim() || "未记录" },
-          { title: "严重级别", dataIndex: "severity", width: 90, render: (value: string) => formatSeverity(value) },
-          { title: "处理状态", key: "handling", width: 100, render: (_, item) => <Tag color={item.handling === "handled" ? "green" : "orange"}>{item.handling === "handled" ? "已处理" : "待处理"}</Tag> },
-          { title: "价值反馈", key: "feedback", width: 100, render: (_, item) => findingFeedbackOptions.find((option) => option.value === item.feedback)?.label ?? "未评价" },
-          { title: "发现时间", dataIndex: "generated_at", width: 160, render: (value: string) => <ListTime value={value} /> },
+          { title: "发现 / 文件", key: "finding", render: (_, item) => <div className="finding-cell-content"><Button type="link" className="finding-list-summary finding-summary-clamped" title="打开完整发现" onClick={() => selectDetail(item.finding_id)}>{cleanExcerpt(item.excerpt)}</Button><p className="mono finding-file-path" title={item.path}>{item.path}</p></div> },
+          { title: "任务 / 项目", key: "job", width: 144, render: (_, item) => <div className="finding-job-cell"><Link to={`/jobs/${item.job_id}#job-result`}>任务 #{item.job_id}</Link><span className="finding-repo-name" title={item.repository_name}>{item.repository_name}</span></div> },
+          { title: "提交人", dataIndex: "commit_author", width: 98, render: (value: string | null) => value?.trim() || "未记录" },
+          { title: "严重级别", dataIndex: "severity", width: 84, render: (value: string) => <Tag color={severityColors[value]}>{formatSeverity(value)}</Tag> },
+          { title: "反馈状态", key: "feedback", width: 108, render: (_, item) => {
+            const option = findingFeedbackOptions.find((entry) => entry.value === item.feedback);
+            if (option) return <Tag color={feedbackColors[option.value]}>{option.label}</Tag>;
+            return item.handling === "handled" ? <Tag color="green">已处理</Tag> : <span className="finding-pending-state"><i aria-hidden="true" />待反馈</span>;
+          } },
+          { title: "发现时间", dataIndex: "generated_at", width: 120, render: (value: string) => <ListTime value={value} /> },
         ]} />
     </section>
     {params.get("finding") && <ReviewFindingDrawer key={params.get("finding")} token={token} findingId={params.get("finding") ?? ""} canEdit={canEdit} onClose={() => selectDetail(null)} />}

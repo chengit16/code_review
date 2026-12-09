@@ -69,9 +69,14 @@ it("保存遇到代理 502 时保留全部草稿，不自动重复创建模型",
 
 it("自动读取模型目录后允许选择模型标识再保存", async () => {
   const writes: Record<string, unknown>[] = [];
+  let activated = false;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
     if (String(url).includes("model-catalog")) {
       return new Response(JSON.stringify({ models: ["catalog-model-a", "catalog-model-b"] }));
+    }
+    if (String(url).includes("/activate") && options?.method === "POST") {
+      activated = true;
+      return new Response(JSON.stringify({ id: 1, enabled: 1 }));
     }
     if (String(url).includes("model-profiles") && options?.method === "POST") {
       const body = JSON.parse(String(options.body));
@@ -92,7 +97,8 @@ it("自动读取模型目录后允许选择模型标识再保存", async () => {
   fireEvent.mouseDown(screen.getByLabelText("模型标识"));
   fireEvent.click(await screen.findByText("catalog-model-b"));
   await user.click(screen.getByRole("button", { name: "保存模型" }));
-  expect(await screen.findByText("模型已保存；请测试此配置，再按需设为全局默认")).toBeVisible();
+  expect(await screen.findByText("模型已保存并自动设为全局默认")).toBeVisible();
+  expect(activated).toBe(true);
   expect(writes[0]).toMatchObject({ model: "catalog-model-b", api_key: "synthetic-key" });
 });
 

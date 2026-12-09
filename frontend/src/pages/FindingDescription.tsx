@@ -1,4 +1,6 @@
 /** @description 发现正文安全 Markdown 与旧编号兼容；不执行 HTML、不加载远程图片或改写持久化事实。 */
+import { Button } from "antd";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { isValidElement } from "react";
 import type { ReactNode } from "react";
 import Markdown from "react-markdown";
@@ -59,9 +61,44 @@ export function FindingSections({ sections, numbered = true, heading: Heading = 
   })}</div>;
 }
 
+const PRIMARY_SECTION_LABELS = new Set<string | null>([null, "问题描述", "修复建议"]);
+
+function splitCompactSections(sections: FindingContentSection[]) {
+  const hasLead = sections.some((section) => section.label === null || section.label === "问题描述");
+  if (!hasLead) return { primary: sections, secondary: [] as FindingContentSection[] };
+  const primary = sections.filter((section) => PRIMARY_SECTION_LABELS.has(section.label));
+  const secondary = sections.filter((section) => !PRIMARY_SECTION_LABELS.has(section.label));
+  return { primary, secondary };
+}
+
+/** 判断发现正文是否包含可在紧凑视图中按需展开的触发条件、代码依据或实际后果等段落。 */
+export function hasExpandableFindingSections(content: string): boolean {
+  return splitCompactSections(presentFindingContent(content)).secondary.length > 0;
+}
+
 /** 旧正文归问题描述，明确建议归修复建议；安全呈现格式且不写回模型原文。 */
-export function FindingDescription({ content }: {
+export function FindingDescription({ content, compact = false, onToggleExpand, expandDisabled = false }: {
   /** 原始 OCR 描述；HTML 仍作为文本，图片不发起请求，链接只允许安全协议。 */ content: string;
+  /** 紧凑模式下优先展示问题描述与修复建议，其余依据按需展开。 */ compact?: boolean;
+  /** 切换单条发现的详细依据展开状态；未传入时保持全量展示。 */ onToggleExpand?: () => void;
+  /** 保存反馈期间禁用展开切换，避免与提交状态冲突。 */ expandDisabled?: boolean;
 }) {
-  return <FindingSections sections={presentFindingContent(content)} />;
+  const sections = presentFindingContent(content);
+  const { primary, secondary } = splitCompactSections(sections);
+  const canToggle = Boolean(onToggleExpand && secondary.length > 0);
+  if (!canToggle) return <FindingSections sections={sections} />;
+  const visibleSections = compact ? primary : sections;
+  const secondaryNames = secondary.map((item) => item.label).filter((label): label is string => Boolean(label));
+  const toggleLabel = compact
+    ? `展开${secondaryNames.slice(0, 2).join("与")}${secondaryNames.length > 2 ? `等 ${secondaryNames.length} 项依据` : ""}`
+    : "收起详细依据";
+  return <div className="finding-description-wrap">
+    <FindingSections sections={visibleSections} numbered={!compact} />
+    <div className="finding-expand-row">
+      <Button type="link" size="small" className="finding-expand-btn" disabled={expandDisabled}
+        aria-expanded={!compact}
+        icon={compact ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+        onClick={onToggleExpand}>{toggleLabel}</Button>
+    </div>
+  </div>;
 }

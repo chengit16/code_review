@@ -7,13 +7,14 @@ import type { FormEvent } from "react";
 import type { ReviewRuleDocument } from "../api/types";
 
 /** 规则正文作为主要工作区，路径过滤在桌面并排显示；不发起预览或远端调用。 */
-export function ReviewRuleEditor({ value, includeText, excludeText, scopeName, configured, busy, saving, error, feedback,
+export function ReviewRuleEditor({ value, includeText, excludeText, scopeName, configured, dirty, busy, saving, error, feedback,
   onChange, onIncludeChange, onExcludeChange, onSubmit, onDelete }: {
   /** 当前范围的规则草稿，不含服务端配置标识。 */ value: ReviewRuleDocument;
   /** 每行一条的纳入模式草稿。 */ includeText: string;
   /** 每行一条的排除模式草稿。 */ excludeText: string;
   /** 保存栏显示的当前范围名称。 */ scopeName: string;
   /** 已存在配置时才允许删除；不代表当前草稿已保存。 */ configured: boolean;
+  /** 是否存在未保存的本地更改。 */ dirty: boolean;
   /** 保存、删除或恢复期间冻结所有编辑控件。 */ busy: boolean;
   /** 保存请求进行中，控制主按钮反馈。 */ saving: boolean;
   /** 本地校验或服务端写入错误，失败保留草稿。 */ error?: string;
@@ -47,7 +48,7 @@ export function ReviewRuleEditor({ value, includeText, excludeText, scopeName, c
             <Button type="text" danger icon={<Trash2 size={16} />} aria-label={`删除规则 ${index + 1}`} title="删除规则" disabled={busy} onClick={() => onChange({ ...value, rules: value.rules.filter((_, position) => position !== index) })} />
           </div></header>
           <div className="rules-entry-path"><label htmlFor={`${fieldId}-path-${index}`}>文件路径模式</label><Input id={`${fieldId}-path-${index}`} value={entry.path} disabled={busy} onChange={(event) => update(index, { path: event.target.value })} placeholder="例如 src/**/*.go" /></div>
-          <div className="rules-entry-body"><label htmlFor={`${fieldId}-body-${index}`}>审核内容</label><Input.TextArea id={`${fieldId}-body-${index}`} autoSize={{ minRows: 7, maxRows: 18 }} value={entry.rule} disabled={busy} onChange={(event) => update(index, { rule: event.target.value })} placeholder="说明要检查的内容、判断依据和输出要求。" /></div>
+          <div className="rules-entry-body"><label htmlFor={`${fieldId}-body-${index}`}>评审内容</label><Input.TextArea id={`${fieldId}-body-${index}`} autoSize={{ minRows: 7, maxRows: 18 }} value={entry.rule} disabled={busy} onChange={(event) => update(index, { rule: event.target.value })} placeholder="说明要检查的内容、判断依据和输出要求。" /></div>
           <Checkbox checked={entry.merge_system_rule} disabled={busy} onChange={(event) => update(index, { merge_system_rule: event.target.checked })}>同时保留 OCR 内置语言规则</Checkbox>
         </article>)}</div>
       </section>
@@ -59,8 +60,14 @@ export function ReviewRuleEditor({ value, includeText, excludeText, scopeName, c
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     {feedback && <p className="form-success" role="status">{feedback}</p>}
-    <footer className="rules-save-bar"><div><strong>{scopeName}</strong><span>{value.rules.length} 条规则 · 保存后用于后续评审</span></div>
-      <div className="rules-save-actions"><Button type="text" danger icon={<Trash2 size={16} />} disabled={!configured || busy} onClick={onDelete}>删除配置</Button><Button type="primary" htmlType="submit" icon={<Save size={16} />} loading={saving} disabled={busy}>保存规则</Button></div>
+    <footer className="rules-save-bar">
+      <div className="rules-save-meta">
+        <strong>{scopeName}</strong>
+        <span className={`rules-save-state${dirty ? " is-dirty" : ""}`} role="status">
+          {saving ? "正在保存规则…" : dirty ? `${value.rules.length} 条规则 · 有未保存的更改` : `${value.rules.length} 条规则 · 当前配置已保存`}
+        </span>
+      </div>
+      <div className="rules-save-actions"><Button type="text" danger icon={<Trash2 size={16} />} disabled={!configured || busy} onClick={onDelete}>删除配置</Button><Button type="primary" htmlType="submit" icon={<Save size={16} />} loading={saving} disabled={busy || !dirty}>保存规则</Button></div>
     </footer>
   </form>;
 }

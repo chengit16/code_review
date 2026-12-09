@@ -845,7 +845,7 @@ def run_evolution_cycle(
             store,
             run_id,
             status="failed",
-            reason=str(error)[:400],
+            reason=f"{type(error).__name__}: {error}"[:400],
             token_usage=total_usage.to_dict(),
         )
         return get_evolution_run(store, run_id)

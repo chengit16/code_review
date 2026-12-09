@@ -11,6 +11,7 @@ import { useState } from "react";
 import { apiRequest } from "../api/client";
 import type { GitLabGateState, ReviewJobDetail, SeverityLevel } from "../api/types";
 import { formatTime } from "../ui/format";
+import "../styles/repository-publication.css";
 
 const DECISION_META: Record<GitLabGateState["decision"], { label: string; color: string }> = {
   pending: { label: "排队锁定中", color: "processing" },
@@ -113,27 +114,27 @@ export function GitLabGatePanel({ token, job, canEdit }: GitLabGatePanelProps) {
   const actionError = override.error || revoke.error || resync.error;
 
   return (
-    <section className="section gitlab-gate-panel" aria-label="MR 合并门禁">
-      <div className="section-head">
+    <section className="section gitlab-gate-panel" data-decision={gate.decision} aria-label="MR 合并门禁">
+      <div className="section-head gitlab-gate-head">
         <Space size="small" wrap>
           <h2>MR 合并门禁</h2>
           <Tag color={decisionMeta.color}>{decisionMeta.label}</Tag>
-          <Tag>{shortSha}</Tag>
+          <Tag className="mono">{shortSha}</Tag>
           {gate.pipeline_id != null && <Tag>Pipeline #{gate.pipeline_id}</Tag>}
         </Space>
         <Space size="small" wrap>
           {canResync && (
-            <Button disabled={resync.isPending} loading={resync.isPending} onClick={() => resync.mutate()}>
+            <Button size="small" disabled={resync.isPending} loading={resync.isPending} onClick={() => resync.mutate()}>
               重新同步状态
             </Button>
           )}
           {canRevoke && (
-            <Button disabled={revoke.isPending} onClick={() => setRevokeOpen(true)}>
+            <Button size="small" disabled={revoke.isPending} onClick={() => setRevokeOpen(true)}>
               撤销放行
             </Button>
           )}
           {canOverride && (
-            <Button type="primary" danger onClick={() => setOverrideOpen(true)}>
+            <Button size="small" type="primary" danger onClick={() => setOverrideOpen(true)}>
               强制放行当前提交
             </Button>
           )}
@@ -143,17 +144,20 @@ export function GitLabGatePanel({ token, job, canEdit }: GitLabGatePanelProps) {
       <p className="gitlab-gate-description">{gate.desired_description}</p>
 
       <div className="gitlab-gate-meta">
-        <span>
-          阻断级别：{gate.block_severities.map((level) => SEVERITY_LABELS[level]).join(" / ")}
+        <span className="gitlab-gate-meta-item">
+          <span className="gitlab-gate-meta-label">阻断级别</span>
+          <strong>{gate.block_severities.map((level) => SEVERITY_LABELS[level]).join(" / ")}</strong>
         </span>
-        <span>
-          Commit Status：<Tag color={syncMeta.color}>{syncMeta.label}</Tag>
-          {gate.synced_at ? ` ${formatTime(gate.synced_at)}` : ""}
+        <span className="gitlab-gate-meta-item">
+          <span className="gitlab-gate-meta-label">Commit Status</span>
+          <Tag color={syncMeta.color}>{syncMeta.label}</Tag>
+          {gate.synced_at && <span className="gitlab-gate-meta-time">{formatTime(gate.synced_at)}</span>}
         </span>
         {gate.summary_enabled && (
-          <span>
-            MR 汇总评论：<Tag color={summaryMeta.color}>{summaryMeta.label}</Tag>
-            {gate.summary_synced_at ? ` ${formatTime(gate.summary_synced_at)}` : ""}
+          <span className="gitlab-gate-meta-item">
+            <span className="gitlab-gate-meta-label">MR 汇总评论</span>
+            <Tag color={summaryMeta.color}>{summaryMeta.label}</Tag>
+            {gate.summary_synced_at && <span className="gitlab-gate-meta-time">{formatTime(gate.summary_synced_at)}</span>}
           </span>
         )}
       </div>

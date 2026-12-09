@@ -20,9 +20,7 @@ const analysis: FailureAnalysis = {
 describe("分层失败诊断", () => {
   it("旧结果不猜测原因，也不出现恢复按钮", () => {
     render(<ReviewFailureAnalysis analysis={null} />);
-    expect(screen.getByText(/历史结果未保存分层诊断/)).toBeVisible();
-    expect(screen.getByText(/需要受控历史诊断导入/)).toBeVisible();
-    expect(screen.getByText(/无需再次调用模型/)).toHaveTextContent(/管理员可预览后执行批量导入/);
+    expect(screen.getByText(/该历史任务未记录分层失败诊断/)).toBeVisible();
     expect(screen.queryByText(/HTTP 504/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
@@ -38,7 +36,7 @@ describe("分层失败诊断", () => {
 
   it("历史导入的诊断明确标记证据来源，不冒充重新评审", () => {
     render(<ReviewFailureAnalysis analysis={analysis} importedAt="2026-11-07 02:00:00" />);
-    expect(screen.getByText(/历史诊断导入于/)).toHaveTextContent(/没有重跑模型或修改初审结果/);
+    expect(screen.getByText(/历史诊断导入于/)).toHaveTextContent(/未重跑模型/);
     expect(screen.getByText(analysis.summary)).toBeVisible();
   });
 

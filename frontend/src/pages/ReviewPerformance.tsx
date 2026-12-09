@@ -1,16 +1,31 @@
 /** @description 七天固定分组表格与本地筛选；不合成总体分位数，不将缺失用量当零费用。 */
-import { Collapse, Select } from "antd";
+import { Button, Card, Collapse, Select, Space } from "antd";
 import type { TableColumnsType } from "antd";
+import { RotateCcw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
 import type { PerformanceGroup } from "../api/reviewExecution";
 import { ListTable as Table } from "../ui/ListTable";
 import { Status } from "../ui/Status";
+import { formatCostList } from "../ui/format";
 
 import { secondsText } from "./JobExecution";
 
 function quantiles(p50: number | null, p95: number | null, samples: number) {
   return <>{samples ? `${secondsText(p50)} / ${secondsText(p95)}` : "无有效样本"}<small className="operations-table-note">{samples} 个样本</small></>;
+}
+
+function summarizeCosts(groups: PerformanceGroup[]): Array<{ currency: "CNY" | "USD"; total: string }> {
+  const totals = new Map<"CNY" | "USD", number>();
+  for (const group of groups) {
+    for (const item of group.known_costs ?? []) {
+      const value = Number(item.total);
+      if (Number.isFinite(value)) {
+        totals.set(item.currency, (totals.get(item.currency) ?? 0) + value);
+      }
+    }
+  }
+  return [...totals.entries()].map(([currency, total]) => ({ currency, total: total.toFixed(4) }));
 }
 
 function repositoryLabel(id: number, names: Map<number, string>) {
@@ -30,6 +45,16 @@ export function ReviewPerformance({ groups = [], repositories = [] }: {
     { title: "任务", dataIndex: "count" },
     { title: "成功执行 P50 / P95", render: (_, group) => quantiles(group.execution_p50_seconds, group.execution_p95_seconds, group.execution_samples) },
     { title: "首次排队 P50 / P95", render: (_, group) => quantiles(group.queue_p50_seconds, group.queue_p95_seconds, group.queue_samples) },
+    {
+      title: "Token / 估算费用",
+      render: (_, group) => {
+        const costText = group.known_costs?.length ? formatCostList(group.known_costs) : "";
+        return <>
+          <span>{group.known_tokens > 0 ? `${group.known_tokens.toLocaleString("zh-CN")} Token` : "—"}</span>
+          <small className="operations-table-note">{costText || (group.unknown_usage_count > 0 ? `含 ${group.unknown_usage_count} 条未计价` : "未配置单价")}</small>
+        </>;
+      },
+    },
   ];
   const [params, setParams] = useSearchParams();
   const repository = params.get("performance_repository") ?? undefined;
@@ -43,21 +68,46 @@ export function ReviewPerformance({ groups = [], repositories = [] }: {
     next.delete("performance_page"); setParams(next);
   };
   const filtered = groups.filter((group) => (!repository || String(group.repository_id) === repository) && (!status || group.status === status) && (!size || group.size_bucket === size));
+  const hasFilters = Boolean(repository || status || size);
+  const totalTasks = filtered.reduce((sum, item) => sum + item.count, 0);
+  const totalTokens = filtered.reduce((sum, item) => sum + item.known_tokens, 0);
+  const totalCosts = summarizeCosts(filtered);
+  function resetFilters() {
+    const next = new URLSearchParams(params);
+    next.delete("performance_repository");
+    next.delete("performance_status");
+    next.delete("performance_size");
+    next.delete("performance_page");
+    setParams(next);
+  }
   return <section className="operations-performance">
-    <h2>近 7 天评审耗时与输入规模</h2>
-    <div className="operations-performance-filters">
-      <Select aria-label="性能项目筛选" placeholder="全部项目" allowClear value={repository} options={[...new Set(groups.map((group) => group.repository_id))].sort((a, b) => a - b).map((id) => ({ value: String(id), label: repositoryLabel(id, names) }))} onChange={(value) => setFilter("performance_repository", value)} />
-      <Select aria-label="性能状态筛选" placeholder="全部结论" allowClear value={status} options={[...new Set(groups.map((group) => group.status))].map((value) => ({ value, label: <Status value={value} /> }))} onChange={(value) => setFilter("performance_status", value)} />
-      <Select aria-label="性能规模筛选" placeholder="全部规模" allowClear value={size} options={[...new Set(groups.map((group) => group.size_bucket))].map((value) => ({ value, label: value === "unknown" ? "规模未知" : `${value} 文件` }))} onChange={(value) => setFilter("performance_size", value)} />
-    </div>
-    <Table<PerformanceGroup> rowKey={(group) => `${group.repository_id}-${group.status}-${group.size_bucket}`} columns={columns} dataSource={filtered} size="small" scroll={{ x: 800 }}
-      locale={{ emptyText: groups.length ? "没有符合筛选的分组" : "近七天暂无分组样本" }}
-      pagination={{ current: Math.min(page, Math.max(1, Math.ceil(filtered.length / 10))), pageSize: 10, showSizeChanger: false, onChange: setPage, showTotal: (total) => `${total} 个分组` }}
-      expandable={{ expandedRowRender: (group) => <div className="operations-performance-detail">
-        <span>超时 {group.timeout_count} / {group.count}（{(group.timeout_rate * 100).toFixed(1)}%）</span>
-        <span>整批重试 {group.retry_count} 次</span><span>已知 Token 下限 {group.known_tokens.toLocaleString("zh-CN")}</span>
-        {group.unknown_usage_count > 0 && <span>未记录用量 {group.unknown_usage_count} 个</span>}
-      </div> }} />
-    <Collapse items={[{ key: "method", label: "统计口径", children: <p>执行分位数仅统计完整记录的初审成功任务（不含补审、跳过）；原始规模按 Git 变更文件数分组；已知 Token 仅为已记录任务下限。</p> }]} />
+    <Card title="近 7 天评审耗时与输入规模" className="operations-performance-card" extra={
+      <Space size={10}>
+        <span className="operations-caption">{hasFilters ? `筛选命中 ${filtered.length} / ${groups.length} 个分组` : `共 ${groups.length} 个分组`}</span>
+        {hasFilters && <Button size="small" icon={<RotateCcw size={13} />} onClick={resetFilters}>重置筛选</Button>}
+      </Space>
+    }>
+      <div className="operations-performance-filters">
+        <Select aria-label="性能项目筛选" placeholder="全部项目" allowClear value={repository} options={[...new Set(groups.map((group) => group.repository_id))].sort((a, b) => a - b).map((id) => ({ value: String(id), label: repositoryLabel(id, names) }))} onChange={(value) => setFilter("performance_repository", value)} />
+        <Select aria-label="性能状态筛选" placeholder="全部结论" allowClear value={status} options={[...new Set(groups.map((group) => group.status))].map((value) => ({ value, label: <Status value={value} /> }))} onChange={(value) => setFilter("performance_status", value)} />
+        <Select aria-label="性能规模筛选" placeholder="全部规模" allowClear value={size} options={[...new Set(groups.map((group) => group.size_bucket))].map((value) => ({ value, label: value === "unknown" ? "规模未知" : `${value} 文件` }))} onChange={(value) => setFilter("performance_size", value)} />
+      </div>
+      {filtered.length > 0 && <div className="operations-cost-ribbon" aria-label="当前筛选用量与费用汇总">
+        <span>任务合计 <strong>{totalTasks}</strong> 次</span>
+        <span>已知 Token <strong>{totalTokens.toLocaleString("zh-CN")}</strong></span>
+        <span>估算费用 <strong>{totalCosts.length ? formatCostList(totalCosts) : "未配置单价"}</strong></span>
+      </div>}
+      <Table<PerformanceGroup> rowKey={(group) => `${group.repository_id}-${group.status}-${group.size_bucket}`} columns={columns} dataSource={filtered} size="small" scroll={{ x: 920 }}
+        locale={{ emptyText: groups.length ? "没有符合筛选的分组" : "近七天暂无分组样本" }}
+        pagination={{ current: Math.min(page, Math.max(1, Math.ceil(filtered.length / 10))), pageSize: 10, showSizeChanger: false, onChange: setPage, showTotal: (total) => `${total} 个分组` }}
+        expandable={{ expandedRowRender: (group) => <div className="operations-performance-detail">
+          <span>超时 {group.timeout_count} / {group.count}（{(group.timeout_rate * 100).toFixed(1)}%）</span>
+          <span>整批重试 {group.retry_count} 次</span><span>已知 Token 下限 {group.known_tokens.toLocaleString("zh-CN")}</span>
+          {group.unknown_usage_count > 0 && <span>未记录用量 {group.unknown_usage_count} 个</span>}
+        </div> }} />
+      <div className="operations-card-footnote">
+        <Collapse ghost size="small" items={[{ key: "method", label: "统计口径", children: <p className="operations-caption">执行分位数仅统计完整记录的初审成功任务（不含补审、跳过）；原始规模按 Git 变更文件数分组；已知 Token 仅为已记录任务下限。</p> }]} />
+      </div>
+    </Card>
   </section>;
 }

@@ -5,7 +5,7 @@
  * 不修改飞书通知，不自动修改远端 GitLab 项目的合并检查开关。
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Checkbox, Select, Switch, Tag } from "antd";
+import { Alert, Button, Checkbox, Collapse, Select, Switch, Tag } from "antd";
 import { useId, useState } from "react";
 
 import { apiRequest } from "../api/client";
@@ -29,7 +29,7 @@ const SEVERITY_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
 const INLINE_MIN_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
   { label: "仅严重（critical）", value: "critical" },
   { label: "高危及以上（high+）", value: "high" },
-  { label: "中危及以上（medium+，推荐）", value: "medium" },
+  { label: "中危及以上（推荐）", value: "medium" },
   { label: "全部级别（含低危）", value: "low" },
 ];
 
@@ -187,10 +187,11 @@ export function GitLabPublicationSetting({
 
   return (
     <div className="publication-sections-stack">
-      <section className="section repository-publication-setting">
-        <div className="publication-section-heading">
-          <h3>GitLab 行内评论</h3>
-          <Tag>自动保存</Tag>
+      <section className="section repository-publication-setting publication-card">
+        <div className="publication-section-heading publication-card-head">
+          <div className="publication-card-head-left">
+            <h3>GitLab 行内评论</h3>
+          </div>
         </div>
         <p className="publication-section-description">
           将可定位的新增行发现发布到 MR，需项目令牌具备创建 discussion 的权限。
@@ -223,7 +224,7 @@ export function GitLabPublicationSetting({
               }
             />
           </div>
-          <div className="publication-toggle-row">
+          <div className="publication-toggle-row publication-row-divider">
             <div>
               <label htmlFor={minSevId}>行内评论最低级别</label>
               <p>低于此级别的发现不发至代码行，仅保留在报告与 MR 汇总评论中。</p>
@@ -234,7 +235,7 @@ export function GitLabPublicationSetting({
               value={query.data?.minimum_severity ?? "medium"}
               options={INLINE_MIN_OPTIONS}
               disabled={save.isPending || !query.data}
-              style={{ width: 230 }}
+              style={{ width: 248 }}
               onChange={(minimum_severity) =>
                 save.mutate({ enabled: query.data?.enabled ?? false, minimum_severity })
               }
@@ -261,12 +262,14 @@ export function GitLabPublicationSetting({
         )}
       </section>
 
-      <section className="section repository-publication-setting">
-        <div className="publication-section-heading">
-          <h3>MR 合并门禁</h3>
-          <Tag color={serverGate.enabled ? "blue" : "default"}>
-            {serverGate.enabled ? "已开启" : "未开启"}
-          </Tag>
+      <section className="section repository-publication-setting publication-card">
+        <div className="publication-section-heading publication-card-head">
+          <div className="publication-card-head-left">
+            <h3>MR 合并门禁</h3>
+            <Tag color={serverGate.enabled ? "blue" : "default"}>
+              {serverGate.enabled ? "已开启" : "未开启"}
+            </Tag>
+          </div>
         </div>
         <p className="publication-section-description">
           通过 Commit Status（<code>open-code-review/gate</code>）绑定 MR 流水线；命中阻断级别、部分完成或评审失败时阻断合并，需修复重审或由管理员填写原因放行。
@@ -294,8 +297,16 @@ export function GitLabPublicationSetting({
             />
           </div>
 
-          <div className="publication-context">
-            <span className="publication-field-label">阻断合并的严重级别</span>
+          <div className="publication-severity-row publication-row-divider">
+            <div>
+              <span className="publication-field-label">阻断合并的严重级别</span>
+              <p className="publication-field-help">至少选择 1 个级别</p>
+              {gateInvalid && (
+                <p className="publication-validation" role="alert">
+                  请至少选择一个阻断级别
+                </p>
+              )}
+            </div>
             <Checkbox.Group
               aria-label="阻断合并的严重级别"
               options={SEVERITY_OPTIONS}
@@ -309,14 +320,9 @@ export function GitLabPublicationSetting({
                 })
               }
             />
-            {gateInvalid && (
-              <p className="publication-validation" role="alert">
-                请至少选择一个阻断级别
-              </p>
-            )}
           </div>
 
-          <div className="publication-toggle-row">
+          <div className="publication-toggle-row publication-row-divider">
             <div>
               <label htmlFor={summaryId}>原地更新 MR 汇总评论</label>
               <p id={`${summaryId}-help`}>
@@ -334,15 +340,21 @@ export function GitLabPublicationSetting({
           </div>
 
           <div className="publication-save-row">
-            <p className={`publication-save-status${gateDirty ? " is-dirty" : ""}`} role="status">
-              {saveGate.isPending
-                ? "正在保存门禁配置…"
-                : gateDirty
-                  ? "有未保存的门禁更改，保存后对后续任务生效"
-                  : gateSavedNotice
-                    ? "门禁配置已保存"
-                    : ""}
-            </p>
+            <span
+              className={`repository-footer-status${gateDirty ? " is-dirty" : gateSavedNotice ? " is-saved" : ""}`}
+              role="status"
+            >
+              <span className="repository-status-dot" aria-hidden="true" />
+              <span>
+                {saveGate.isPending
+                  ? "正在保存门禁配置…"
+                  : gateDirty
+                    ? "有未保存的门禁更改，保存后对后续任务生效"
+                    : gateSavedNotice
+                      ? "门禁配置已保存"
+                      : "当前门禁配置已保存"}
+              </span>
+            </span>
             <Button
               type="primary"
               disabled={!gateDirty || gateInvalid || saveGate.isPending}
@@ -356,42 +368,65 @@ export function GitLabPublicationSetting({
         {saveGate.error && (
           <Alert type="error" showIcon title={`门禁配置保存失败：${saveGate.error.message}`} />
         )}
-        <details className="publication-trigger-help">
-          <summary>GitLab 侧如何生效强阻断？</summary>
-          <div className="publication-setup-help">
-            <ol>
-              <li>
-                确认项目访问令牌具备 <code>api</code> scope 且角色为 <strong>Developer 及以上</strong>，并在「接入诊断」重新验证 GitLab API。
-              </li>
-              <li>
-                先在本页开启门禁作为观察模式，确认 MR 流水线中正常挂载 <code>open-code-review/gate</code> 状态。
-              </li>
-              <li>
-                进入 GitLab 项目的 <strong>Settings → Merge requests → Merge checks</strong>，勾选 <strong>Pipelines must succeed</strong> 即可强制阻断不合规 MR 合并。
-              </li>
-            </ol>
-          </div>
-        </details>
+        <div className="publication-trigger-help publication-guide-box publication-guide-box-plain">
+          <Collapse
+            ghost
+            size="small"
+            items={[
+              {
+                key: "gate-setup",
+                label: (
+                  <div className="publication-guide-head">
+                    <span>GitLab 侧如何生效强阻断？</span>
+                    <span className="repository-form-card-meta">
+                      3 步完成 Pipelines must succeed 配置
+                    </span>
+                  </div>
+                ),
+                children: (
+                  <div className="publication-setup-help">
+                    <ol>
+                      <li>
+                        确认项目访问令牌具备 <code>api</code> scope 且角色为{" "}
+                        <strong>Developer 及以上</strong>，并在「接入诊断」重新验证 GitLab API。
+                      </li>
+                      <li>
+                        先在本页开启门禁作为观察模式，确认 MR 流水线中正常挂载{" "}
+                        <code>open-code-review/gate</code> 状态。
+                      </li>
+                      <li>
+                        进入 GitLab 项目的{" "}
+                        <strong>Settings → Merge requests → Merge checks</strong>，勾选{" "}
+                        <strong>Pipelines must succeed</strong> 即可强制阻断不合规 MR 合并。
+                      </li>
+                    </ol>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </div>
       </section>
 
-      <section className="section repository-publication-setting">
-        <div className="publication-section-heading">
-          <h3>飞书通知摘要级别</h3>
-          <Tag>自动保存</Tag>
+      <section className="section repository-publication-setting publication-card">
+        <div className="publication-section-heading publication-card-head">
+          <div className="publication-card-head-left">
+            <h3>飞书通知摘要</h3>
+          </div>
         </div>
         <div className="publication-fields">
           <div className="publication-toggle-row">
             <div>
-              <label htmlFor={feishuSevId}>飞书重点发现最低级别</label>
+              <label htmlFor={feishuSevId}>重点发现最低级别</label>
               <p>控制飞书通知卡片重点摘录的最低严重级别。</p>
             </div>
             <Select<SeverityLevel>
               id={feishuSevId}
-              aria-label="飞书重点发现最低级别"
+              aria-label="重点发现最低级别"
               value={feishuSeverity}
               options={FEISHU_MIN_OPTIONS}
               disabled={saveFeishuSeverity.isPending || !Array.isArray(feedbackSummary.data)}
-              style={{ width: 230 }}
+              style={{ width: 248 }}
               onChange={(minimum_severity) => saveFeishuSeverity.mutate(minimum_severity)}
             />
           </div>

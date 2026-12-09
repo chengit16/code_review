@@ -97,11 +97,19 @@ function ShadowEditor({
       ? Math.min(100, Math.round((value.today_shadow_tokens / value.daily_shadow_token_limit) * 100))
       : null;
 
+  const statusText = save.isPending
+    ? "正在保存全局影子配置…"
+    : draft.dirty
+      ? "有未保存的更改，保存后生效"
+      : save.isSuccess
+        ? "全局影子配置已保存"
+        : "当前配置已保存";
+
   return (
     <div className="agent-settings-stack">
-      <Row gutter={[12, 12]}>
+      <Row gutter={[12, 12]} align="stretch">
         <Col xs={24} sm={8}>
-          <Card size="small">
+          <Card size="small" className="agent-kpi-card">
             <Statistic
               title="全量影子状态"
               value={value.auto_shadow_enabled ? "已开启" : "未开启"}
@@ -118,7 +126,7 @@ function ShadowEditor({
           </Card>
         </Col>
         <Col xs={24} sm={8}>
-          <Card size="small">
+          <Card size="small" className="agent-kpi-card">
             <Statistic
               title="今日影子 Token 用量"
               value={value.today_shadow_tokens}
@@ -133,7 +141,7 @@ function ShadowEditor({
           </Card>
         </Col>
         <Col xs={24} sm={8}>
-          <Card size="small">
+          <Card size="small" className="agent-kpi-card">
             <Statistic
               title="每日定时进化（北京时间）"
               value={value.evolution_schedule_time}
@@ -148,26 +156,46 @@ function ShadowEditor({
       </Row>
 
       <Form layout="vertical" disabled={save.isPending} onFinish={() => save.mutate()}>
-        <div className="agent-shadow-grid">
-          <Card size="small" title="全量并发双跑与模型分工">
-            <Form.Item label="开启全量仓库自动影子双跑" htmlFor="shadow-auto-enabled">
+        {!input.auto_shadow_enabled ? (
+          <Card size="small" title="全量仓库自动影子双跑">
+            <div className="agent-settings-list-heading">
+              <span>当前未开启全量影子双跑，开启后可配置独立并发、模型分工、日预算熔断与每日定时进化。</span>
               <Switch
                 id="shadow-auto-enabled"
+                aria-label="开启全量仓库自动影子双跑"
                 checked={input.auto_shadow_enabled}
                 onChange={(checked) => draft.setValue({ ...input, auto_shadow_enabled: checked })}
               />
-            </Form.Item>
-            <Form.Item label="影子独立并发上限" htmlFor="shadow-concurrency">
-              <InputNumber
-                id="shadow-concurrency"
-                min={1}
-                max={10}
-                value={input.shadow_concurrency}
-                onChange={(v) =>
-                  draft.setValue({ ...input, shadow_concurrency: Number(v ?? 2) })
-                }
-              />
-            </Form.Item>
+            </div>
+          </Card>
+        ) : (
+        <div className="agent-shadow-grid">
+          <Card size="small" title="全量并发双跑与模型分工">
+            <Row gutter={12}>
+              <Col span={12}>
+                <Form.Item label="开启全量仓库自动影子双跑" htmlFor="shadow-auto-enabled">
+                  <Switch
+                    id="shadow-auto-enabled"
+                    checked={input.auto_shadow_enabled}
+                    onChange={(checked) => draft.setValue({ ...input, auto_shadow_enabled: checked })}
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item label="影子独立并发上限（1–10）" htmlFor="shadow-concurrency">
+                  <InputNumber
+                    id="shadow-concurrency"
+                    min={1}
+                    max={10}
+                    style={{ width: "100%" }}
+                    value={input.shadow_concurrency}
+                    onChange={(v) =>
+                      draft.setValue({ ...input, shadow_concurrency: Number(v ?? 2) })
+                    }
+                  />
+                </Form.Item>
+              </Col>
+            </Row>
             <Form.Item label="全局默认影子模型" htmlFor="shadow-default-model">
               <Select
                 id="shadow-default-model"
@@ -203,12 +231,13 @@ function ShadowEditor({
           <Card size="small" title="预算熔断与每日自动进化">
             <Row gutter={12}>
               <Col span={12}>
-                <Form.Item label="影子日 Token 熔断上限" htmlFor="shadow-daily-limit">
+                <Form.Item label="影子日 Token 熔断上限（0 为不限）" htmlFor="shadow-daily-limit">
                   <InputNumber
                     id="shadow-daily-limit"
                     min={0}
                     max={1_000_000_000}
                     step={50_000}
+                    style={{ width: "100%" }}
                     value={input.daily_shadow_token_limit}
                     onChange={(v) =>
                       draft.setValue({ ...input, daily_shadow_token_limit: Number(v ?? 0) })
@@ -217,12 +246,13 @@ function ShadowEditor({
                 </Form.Item>
               </Col>
               <Col span={12}>
-                <Form.Item label="进化日 Token 上限" htmlFor="shadow-evo-limit">
+                <Form.Item label="进化日 Token 上限（0 为不限）" htmlFor="shadow-evo-limit">
                   <InputNumber
                     id="shadow-evo-limit"
                     min={0}
                     max={1_000_000_000}
                     step={50_000}
+                    style={{ width: "100%" }}
                     value={input.daily_evolution_token_limit}
                     onChange={(v) =>
                       draft.setValue({ ...input, daily_evolution_token_limit: Number(v ?? 0) })
@@ -231,7 +261,7 @@ function ShadowEditor({
                 </Form.Item>
               </Col>
             </Row>
-            <Form.Item label="每日定时进化时刻（HH:MM）" htmlFor="shadow-schedule-time">
+            <Form.Item label="每日定时进化时刻（北京时间 HH:MM）" htmlFor="shadow-schedule-time">
               <Input
                 id="shadow-schedule-time"
                 value={input.evolution_schedule_time}
@@ -242,29 +272,34 @@ function ShadowEditor({
                 }
               />
             </Form.Item>
-            <Space size="large" wrap>
-              <Form.Item label="门禁通过自动发布" htmlFor="shadow-auto-publish">
-                <Switch
-                  id="shadow-auto-publish"
-                  checked={input.auto_publish_enabled}
-                  onChange={(checked) =>
-                    draft.setValue({ ...input, auto_publish_enabled: checked })
-                  }
-                />
-              </Form.Item>
-              <Form.Item label="线上异常自动回滚" htmlFor="shadow-auto-rollback">
-                <Switch
-                  id="shadow-auto-rollback"
-                  checked={input.auto_rollback_enabled}
-                  onChange={(checked) =>
-                    draft.setValue({ ...input, auto_rollback_enabled: checked })
-                  }
-                />
-              </Form.Item>
-            </Space>
+            <Row gutter={12}>
+              <Col span={12}>
+                <Form.Item label="门禁通过自动发布" htmlFor="shadow-auto-publish">
+                  <Switch
+                    id="shadow-auto-publish"
+                    checked={input.auto_publish_enabled}
+                    onChange={(checked) =>
+                      draft.setValue({ ...input, auto_publish_enabled: checked })
+                    }
+                  />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item label="线上异常自动回滚" htmlFor="shadow-auto-rollback">
+                  <Switch
+                    id="shadow-auto-rollback"
+                    checked={input.auto_rollback_enabled}
+                    onChange={(checked) =>
+                      draft.setValue({ ...input, auto_rollback_enabled: checked })
+                    }
+                  />
+                </Form.Item>
+              </Col>
+            </Row>
             <Collapse
               size="small"
               ghost
+              className="agent-advanced-collapse"
               items={[
                 {
                   key: "advanced",
@@ -277,6 +312,7 @@ function ShadowEditor({
                             id="shadow-page-lines"
                             min={20}
                             max={200}
+                            style={{ width: "100%" }}
                             value={input.page_lines}
                             onChange={(v) =>
                               draft.setValue({ ...input, page_lines: Number(v ?? 80) })
@@ -290,6 +326,7 @@ function ShadowEditor({
                             id="shadow-max-reads"
                             min={0}
                             max={1000}
+                            style={{ width: "100%" }}
                             value={input.max_reads}
                             onChange={(v) =>
                               draft.setValue({ ...input, max_reads: Number(v ?? 0) })
@@ -307,6 +344,7 @@ function ShadowEditor({
                             min={0}
                             max={65536}
                             step={256}
+                            style={{ width: "100%" }}
                             value={input.max_output_tokens}
                             onChange={(v) =>
                               draft.setValue({ ...input, max_output_tokens: Number(v ?? 0) })
@@ -320,6 +358,7 @@ function ShadowEditor({
                             id="shadow-timeout"
                             min={0}
                             max={3600}
+                            style={{ width: "100%" }}
                             value={input.timeout_seconds}
                             onChange={(v) =>
                               draft.setValue({ ...input, timeout_seconds: Number(v ?? 0) })
@@ -334,13 +373,20 @@ function ShadowEditor({
             />
           </Card>
         </div>
+        )}
 
-        <Space wrap className="agent-editor-actions">
-          <Button type="primary" htmlType="submit" loading={save.isPending} disabled={!draft.dirty}>
-            保存全局影子配置
-          </Button>
-          {draft.dirty && <Button onClick={draft.saved}>放弃更改</Button>}
-        </Space>
+        <footer className="agent-shadow-save-bar">
+          <span className={`repository-footer-status${draft.dirty ? " is-dirty" : save.isSuccess ? " is-saved" : ""}`} role="status">
+            <span className="repository-status-dot" aria-hidden="true" />
+            <span>{statusText}</span>
+          </span>
+          <Space wrap>
+            {draft.dirty && <Button onClick={draft.saved} disabled={save.isPending}>放弃更改</Button>}
+            <Button type="primary" htmlType="submit" loading={save.isPending} disabled={!draft.dirty}>
+              保存全局影子配置
+            </Button>
+          </Space>
+        </footer>
       </Form>
 
       {save.error && (
@@ -350,7 +396,6 @@ function ShadowEditor({
           title={save.error.message}
         />
       )}
-      {save.isSuccess && !draft.dirty && <Alert type="success" showIcon title="全局影子配置已保存" />}
     </div>
   );
 }

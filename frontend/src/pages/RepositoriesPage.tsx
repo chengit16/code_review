@@ -1,7 +1,7 @@
 /** @description 同页维护 GitLab 项目、Webhook 与评审开关；飞书和模型配置独立。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Checkbox, Collapse, Divider, Drawer, Input, Select, Switch, Tag, Tooltip } from "antd";
+import { Button, Card, Checkbox, Divider, Drawer, Select, Switch, Tag, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
 import { Check, ChevronDown, ChevronUp, Copy, HelpCircle, Plus, RotateCcw, X } from "lucide-react";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -11,16 +11,13 @@ import { UNSAFE_DataRouterContext, useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
 import type { NotificationTarget, Repository, RepositoryInput, RepositoryUpdateInput } from "../api/types";
-import { RouteButton } from "../ui/RouteButton";
 import { RepositoryCreateForm } from "./RepositoryCreateForm";
-import { ConnectionChecks } from "../ui/ConnectionChecks";
 import { ListSearch, ListStatusNav, ListSelect } from "../ui/ListControls";
 import { ListTable as Table } from "../ui/ListTable";
 import { Modal } from "../ui/Modal";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
 import { ReadFeedback } from "../ui/ReadFeedback";
-import { SelectField } from "../ui/SelectField";
 import { confirmDiscard, UnsavedChangesGuard } from "../ui/UnsavedChangesGuard";
 import { copyText } from "../ui/clipboard";
 import { formatTime } from "../ui/format";
@@ -46,7 +43,7 @@ type RepositoryEditSection = "connection" | "review" | "agent" | "publication" |
 const initial: RepositoryInput = {
   name: "", gitlab_url: "", project_id: 0, remote_url: "", target_branch: "", target_branches: [],
   path_with_namespace: "", gitlab_token: "", enable_merge_requests: false,
-  enable_default_branch_pushes: true, auth_kind: "secret",
+  enable_default_branch_pushes: true, premerge_enabled: true, auth_kind: "secret",
 };
 
 /** 保存项目接入配置，密钥提交成功后立即从表单内存清除。 */
@@ -69,7 +66,8 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   const [premergeStatus, setPremergeStatus] = useState<DraftStatus>({ dirty: false, pending: false });
   const [publicationStatus, setPublicationStatus] = useState<DraftStatus>({ dirty: false, pending: false });
   const [agentStatus, setAgentStatus] = useState<DraftStatus>({ dirty: false, pending: false });
-  const editDirty = Boolean(editing) && (editContent(editForm) !== editBaseline || reviewStatus.dirty || premergeStatus.dirty || publicationStatus.dirty || agentStatus.dirty);
+  const connectionDirty = Boolean(editing) && editContent(editForm) !== editBaseline;
+  const editDirty = Boolean(editing) && (connectionDirty || reviewStatus.dirty || premergeStatus.dirty || publicationStatus.dirty || agentStatus.dirty);
   const [feedback, setFeedback] = useState("");
   const [callbackCopied, setCallbackCopied] = useState(false);
   const [callbackGuideOpen, setCallbackGuideOpen] = useState(false);
@@ -275,7 +273,11 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   } /><QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     <ReadFeedback name="接入状态" loading={readiness.isPending} error={readiness.error} onRetry={() => void readiness.refetch()} />
     <ReadFeedback name="飞书配置" loading={targets.isPending} error={targets.error} onRetry={() => void targets.refetch()} />{!query.isLoading && !query.error && <>
-    {query.data?.some((repo) => getReadiness(repo.id) === "needs_check") && <p className="coverage-note">有项目尚未验证当前连接配置。<RouteButton to="/onboarding">继续接入清单</RouteButton></p>}
+    {(() => {
+      const pendingRepo = query.data?.find((repo) => getReadiness(repo.id) === "needs_check");
+      if (!pendingRepo) return null;
+      return <p className="coverage-note">有项目尚未验证当前连接配置。<Button type="link" size="small" onClick={() => { const next = new URLSearchParams(listParams); next.set("repository", String(pendingRepo.id)); next.set("section", "diagnosis"); setListParams(next); }}>立即查看接入诊断 →</Button></p>;
+    })()}
     {callbackUrl && <section className="repository-callback-panel repository-callback-compact" aria-label="GitLab Webhook 接入地址">
       <div className="repository-callback-row">
         <span className="repository-callback-label">GitLab 回调地址</span>
@@ -305,10 +307,12 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   <Drawer open={info !== null} title={info ? `${info.name} · 接入信息` : "接入信息"} onClose={() => setInfo(null)} destroyOnHidden>
     {info && <><WebhookTokenCell key={`${info.id}-${tokenRevision}`} token={token} repositoryId={info.id} repositoryName={info.name} /><p>最近 Token 验证：{formatTime(info.last_webhook_at)}</p></>}
   </Drawer>
-  {open && <Modal titleId="add-repo-title" onClose={closeAdd}><div className="modal-heading"><h2 id="add-repo-title">添加 GitLab 仓库</h2><button className="icon-button" type="button" aria-label="关闭" title="关闭" onClick={closeAdd}><X size={19} /></button></div>
-    <RepositoryCreateForm token={token} form={form} draftVersion={draftVersion} targets={targets.data ?? []} pending={mutation.isPending} error={mutation.error} onField={field} onMetadata={(metadata) => setForm((current) => ({ ...current, ...metadata, remote_url: current.remote_url, target_branch: current.target_branch || metadata.target_branch, target_branches: current.target_branches?.length ? current.target_branches : [metadata.target_branch] }))} onSubmit={submit} onCancel={closeAdd} />
+  {open && <Modal titleId="add-repo-title" className="repository-create-modal" onClose={closeAdd}><div className="modal-heading"><h2 id="add-repo-title">添加 GitLab 仓库</h2><button className="icon-button" type="button" aria-label="关闭" title="关闭" onClick={closeAdd}><X size={19} /></button></div>
+    <div className="repository-editor-body">
+      <RepositoryCreateForm token={token} form={form} draftVersion={draftVersion} targets={targets.data ?? []} pending={mutation.isPending} error={mutation.error} onField={field} onMetadata={(metadata) => setForm((current) => ({ ...current, ...metadata, remote_url: current.remote_url, target_branch: current.target_branch || metadata.target_branch, target_branches: current.target_branches?.length ? current.target_branches : [metadata.target_branch] }))} onSubmit={submit} onCancel={closeAdd} />
+    </div>
   </Modal>}
-  {editing && <Modal titleId="edit-repo-title" className="modal-wide repository-editor-modal" onClose={closeEditor}><div className="modal-heading"><h2 id="edit-repo-title">编辑 {editing.name}</h2><button className="icon-button" type="button" aria-label="关闭" title="关闭" onClick={closeEditor} disabled={editPending}><X size={19} /></button></div>
+  {editing && <Modal titleId="edit-repo-title" className="modal-wide repository-editor-modal" onClose={closeEditor}><div className="modal-heading"><div className="repository-modal-title-group"><h2 id="edit-repo-title">编辑 {editing.name}</h2><Tag color={editing.enabled ? "success" : "default"}>{editing.enabled ? "接收已启用" : "接收已暂停"}</Tag></div><button className="icon-button" type="button" aria-label="关闭" title="关闭" onClick={closeEditor} disabled={editPending}><X size={19} /></button></div>
     <div className="repository-editor-tabs" role="tablist" aria-label="仓库设置">
       <button className={`repository-editor-tab${editSection === "connection" ? " is-active" : ""}`} type="button" role="tab" aria-selected={editSection === "connection"} onClick={() => selectSection("connection")}>基础接入</button>
       <button className={`repository-editor-tab${editSection === "review" ? " is-active" : ""}`} type="button" role="tab" aria-selected={editSection === "review"} onClick={() => selectSection("review")}>评审参数</button>
@@ -317,25 +321,76 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
       <button className={`repository-editor-tab${editSection === "diagnosis" ? " is-active" : ""}`} type="button" role="tab" aria-selected={editSection === "diagnosis"} onClick={() => selectSection("diagnosis")}>接入诊断</button>
     </div>
     <div className="repository-editor-body" ref={editorBody}>
-    <form hidden={editSection !== "connection"} onSubmit={submitEdit} className="form-grid repository-main-form"><fieldset className="configuration-fields form-grid wide" disabled={update.isPending}>
-      <RepositoryConnectionFields token={token} repositoryId={editing.id} remoteUrl={editForm.remote_url ?? editing.remote_url} gitlabToken={editForm.gitlab_token ?? ""} branches={editForm.target_branches ?? editing.target_branches ?? [editing.target_branch]} disabled={update.isPending} onRemote={(value) => setEditForm((current) => ({ ...current, remote_url: value, query_session_id: undefined }))} onToken={(value) => setEditForm((current) => ({ ...current, gitlab_token: value, query_session_id: undefined }))} onBranches={(value) => setEditForm((current) => ({ ...current, target_branches: value, target_branch: value[0] ?? "" }))} onResolved={(metadata) => setEditForm((current) => ({ ...current, ...metadata, remote_url: current.remote_url, target_branch: current.target_branch ?? editing.target_branch }))} />
-      <label className="wide">飞书配置<Select aria-label="飞书配置" value={editForm.feishu_target_id ?? 0} disabled={update.isPending} onChange={(value) => setEditForm((current) => ({ ...current, feishu_target_id: value || null }))} options={[{ value: 0, label: "暂不关联" }, ...(targets.data ?? []).map((target) => ({ value: target.id, label: target.name }))]} /></label>
-      <div className="repository-trigger-options wide" role="group" aria-label="评审触发方式">
-      <Checkbox checked={editForm.premerge_enabled ?? false} disabled={update.isPending} onChange={(event) => setEditForm((current) => ({ ...current, premerge_enabled: event.target.checked }))}>合并前 MR 评审</Checkbox>
-      <Checkbox checked={editForm.enable_default_branch_pushes ?? false} disabled={update.isPending} onChange={(event) => setEditForm((current) => ({ ...current, enable_default_branch_pushes: event.target.checked }))}>目标分支 Push 评审</Checkbox></div>
-      <div className="wide"><Collapse ghost size="small" items={[{ key: "webhook", label: "Webhook 密钥与高级鉴权", children: <div className="form-grid">
-        <SelectField label="鉴权方式" value={editForm.auth_kind ?? editing.auth_kind} onValueChange={(value) => setEditForm((current) => ({ ...current, auth_kind: value === "signing" ? "signing" : "secret" }))} options={[{ value: "secret", label: "Secret token" }, { value: "signing", label: "Signing token" }]} />
-        <label>新 Webhook Token<Input.Password autoComplete="new-password" value={editForm.webhook_token ?? ""} onChange={(event) => setEditForm((current) => ({ ...current, webhook_token: event.target.value }))} placeholder="留空则保留" required={editForm.auth_kind === "signing" && editing.auth_kind !== "signing"} /></label>
-        <div className="webhook-editor wide"><div className="webhook-editor-callback"><span>回调地址</span><code>{editing.webhook_url}</code></div><div><span>当前 Token</span><WebhookTokenCell key={`${editing.id}-${tokenRevision}`} token={token} repositoryId={editing.id} repositoryName={editing.name} /></div><Button icon={<RotateCcw size={15} />} disabled={rotate.isPending || editing.auth_kind !== "secret"} onClick={() => rotateToken(editing)}>重新生成 Secret</Button></div>
-        {rotate.error && <p className="form-error wide" role="alert">{rotate.error.message}</p>}
-        {rotate.isSuccess && <p className="form-success wide" role="status">Secret 已更新，请同步修改 GitLab Webhook</p>}
-      </div> }]} /></div>
-      <div className="repository-form-checks wide"><ConnectionChecks token={token} kinds={["git", "gitlab"]} repositoryId={editing.id} enabled={editContent(editForm) === editBaseline} /></div>
-      {update.error && <p className="form-error wide" role="alert">{update.error.message}</p>}
-      {editContent(editForm) !== editBaseline && <p className="unsaved-note wide" role="status">有未保存的更改</p>}
-      <div className="form-actions repository-form-actions wide"><Button onClick={closeEditor} disabled={editPending}>取消</Button><Button type="primary" htmlType="submit" loading={update.isPending}>保存基础接入</Button></div>
-      {update.isSuccess && editContent(editForm) === editBaseline && <p className="form-success wide" role="status">基础接入配置已保存</p>}
-    </fieldset></form>
+    <form hidden={editSection !== "connection"} onSubmit={submitEdit} className="repository-main-form">
+      <fieldset className="configuration-fields repository-basic-body" disabled={update.isPending}>
+        <RepositoryConnectionFields
+          grouped
+          token={token}
+          repositoryId={editing.id}
+          remoteUrl={editForm.remote_url ?? editing.remote_url}
+          gitlabToken={editForm.gitlab_token ?? ""}
+          branches={editForm.target_branches ?? editing.target_branches ?? [editing.target_branch]}
+          disabled={update.isPending}
+          onRemote={(value) => setEditForm((current) => ({ ...current, remote_url: value, query_session_id: undefined }))}
+          onToken={(value) => setEditForm((current) => ({ ...current, gitlab_token: value, query_session_id: undefined }))}
+          onBranches={(value) => setEditForm((current) => ({ ...current, target_branches: value, target_branch: value[0] ?? "" }))}
+          onResolved={(metadata) => setEditForm((current) => ({ ...current, ...metadata, remote_url: current.remote_url, target_branch: current.target_branch ?? editing.target_branch }))}
+          scopeSide={<div className="repository-field-block"><div className="repository-field-head"><label htmlFor="edit-feishu-target">飞书配置</label></div><Select id="edit-feishu-target" aria-label="飞书配置" value={editForm.feishu_target_id ?? 0} disabled={update.isPending} onChange={(value) => setEditForm((current) => ({ ...current, feishu_target_id: value || null }))} options={[{ value: 0, label: "暂不关联" }, ...(targets.data ?? []).map((target) => ({ value: target.id, label: target.name }))]} /></div>}
+          scopeFooter={<div className="repository-trigger-section">
+            <div className="repository-field-head">
+              <span className="repository-field-title">评审触发方式</span>
+              <span className="repository-form-card-meta">合并前与目标分支合入同版本自动复用任务</span>
+            </div>
+            <div className="repository-trigger-options repository-trigger-inline" role="group" aria-label="评审触发方式">
+              <Checkbox checked={editForm.premerge_enabled ?? false} disabled={update.isPending} onChange={(event) => setEditForm((current) => ({ ...current, premerge_enabled: event.target.checked }))}>合并前 MR 评审</Checkbox>
+              <Checkbox checked={editForm.enable_default_branch_pushes ?? false} disabled={update.isPending} onChange={(event) => setEditForm((current) => ({ ...current, enable_default_branch_pushes: event.target.checked }))}>目标分支 Push 评审</Checkbox>
+            </div>
+          </div>}
+        />
+        <section className="repository-webhook-card" aria-label="GitLab Webhook 凭证">
+          <div className="repository-webhook-card-head">
+            <h3>GitLab Webhook 接入凭证</h3>
+            <Button size="small" icon={<RotateCcw size={14} />} disabled={rotate.isPending || editing.auth_kind !== "secret"} onClick={() => rotateToken(editing)}>重新生成 Secret</Button>
+          </div>
+          <div className="repository-webhook-card-grid">
+            <div className="repository-webhook-item">
+              <span className="repository-webhook-label">回调地址</span>
+              <div className="repository-webhook-inline">
+                <code className="mono">{editing.webhook_url}</code>
+                <Button icon={callbackCopied ? <Check size={14} /> : <Copy size={14} />} onClick={() => void copyCallback(editing.webhook_url)}>{callbackCopied ? "已复制" : "复制"}</Button>
+              </div>
+            </div>
+            <div className="repository-webhook-item">
+              <span className="repository-webhook-label">Webhook Secret</span>
+              <WebhookTokenCell key={`${editing.id}-${tokenRevision}`} token={token} repositoryId={editing.id} repositoryName={editing.name} />
+            </div>
+          </div>
+          {rotate.error && <p className="form-error" role="alert">{rotate.error.message}</p>}
+          {rotate.isSuccess && <p className="form-success" role="status">Secret 已更新，请同步修改 GitLab Webhook</p>}
+        </section>
+        <div className="repository-checks-summary" role="region" aria-label="当前连接验证状态">
+          <div className="repository-checks-summary-left">
+            <span className="repository-checks-summary-label">连接验证状态</span>
+            <Tag variant="filled" color={getReadiness(editing.id) === "ready" ? "green" : getReadiness(editing.id) === "needs_check" ? "orange" : "default"}>
+              {getReadiness(editing.id) === "ready" ? "已验证" : getReadiness(editing.id) === "needs_check" ? "待重新测试" : getReadiness(editing.id) === "paused" ? "已暂停" : "待确认"}
+            </Tag>
+            {connectionDirty && <span className="repository-form-card-meta">请先保存基础接入更改后再前往测试</span>}
+          </div>
+          <Button type="link" size="small" onClick={() => selectSection("diagnosis")}>前往接入诊断测试连接 →</Button>
+        </div>
+        {update.error && <p className="form-error" role="alert">{update.error.message}</p>}
+      </fieldset>
+      <footer className="repository-sticky-footer">
+        <div className={`repository-footer-status${connectionDirty ? " is-dirty" : update.isSuccess ? " is-saved" : ""}`} role="status">
+          <span className="repository-status-dot" aria-hidden="true" />
+          <span>{connectionDirty ? "有未保存的更改" : update.isSuccess ? "基础接入配置已保存" : "当前配置已保存"}</span>
+        </div>
+        <div className="form-actions">
+          <Button onClick={closeEditor} disabled={editPending}>取消</Button>
+          <Button type="primary" htmlType="submit" loading={update.isPending} disabled={!connectionDirty || update.isPending}>保存基础接入</Button>
+        </div>
+      </footer>
+    </form>
     <div hidden={editSection !== "review"} className="repository-editor-panel repository-editor-stack"><ProjectReviewLimits token={token} repositoryId={editing.id} onStatusChange={setReviewStatus} /><PremergeSetting token={token} repositoryId={editing.id} targetBranch={(editing.target_branches ?? [editing.target_branch]).join("、")} contextOnly onOpenDiagnosis={() => selectSection("diagnosis")} onStatusChange={setPremergeStatus} /></div>
     <div hidden={editSection !== "agent"} className="repository-editor-panel">
       {(editSection === "agent" || agentStatus.dirty || agentStatus.pending) && <ProjectAgentSettings

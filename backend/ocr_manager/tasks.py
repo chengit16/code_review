@@ -35,6 +35,12 @@ def task_view_clause(view: str | None) -> str | None:
             AND n.mr_iid=j.mr_iid AND n.commit_sha=j.commit_sha
             AND COALESCE(n.base_sha,'')=COALESCE(j.base_sha,'')
             AND n.id>j.id AND {status_sql("n")}='complete')"""
+    if view == "gate_blocked":
+        return (
+            "j.superseded=0 AND EXISTS (SELECT 1 FROM gitlab_gate_states g "
+            "WHERE g.job_id=j.id AND g.decision IN "
+            "('blocked_findings','blocked_partial','blocked_failed'))"
+        )
     return None
 
 
@@ -149,7 +155,11 @@ def search_jobs(store: Store, filters: dict[str, Any], page: int, page_size: int
               WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2
               WHEN 'low' THEN 1 ELSE 0 END DESC LIMIT 1) AS highest_severity,
             (SELECT d.status FROM notification_deliveries d WHERE d.job_id=j.id)
-              AS delivery_status FROM review_jobs j
+              AS delivery_status,
+            (SELECT g.decision FROM gitlab_gate_states g WHERE g.job_id=j.id)
+              AS gate_decision,
+            (SELECT g.sync_status FROM gitlab_gate_states g WHERE g.job_id=j.id)
+              AS gate_sync_status FROM review_jobs j
             JOIN repositories r ON r.id=j.repository_id JOIN task_facts f ON f.job_id=j.id{where}
             ORDER BY j.id DESC LIMIT ? OFFSET ?""",
             [*values, page_size, (page - 1) * page_size],
@@ -174,7 +184,25 @@ def search_jobs(store: Store, filters: dict[str, Any], page: int, page_size: int
             "page_size": page_size,
             "status_counts": status_counts,
             "feedback_counts": _feedback_counts(db, filters),
+            "gate_blocked_count": _gate_blocked_count(db, filters),
         }
+
+
+def _gate_blocked_count(db: sqlite3.Connection, filters: dict[str, Any]) -> int:
+    """门禁阻断快捷计数；忽略状态与自身视图，保留项目、来源与日期等筛选。"""
+
+    base = dict(filters)
+    base.pop("status", None)
+    base["view"] = "gate_blocked"
+    clauses, values = _job_filters(base)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    return int(
+        db.execute(
+            f"""{TASK_FACTS_CTE} SELECT COUNT(*) FROM review_jobs j
+            JOIN task_facts f ON f.job_id=j.id{where}""",
+            values,
+        ).fetchone()[0]
+    )
 
 
 def _feedback_counts(db: sqlite3.Connection, filters: dict[str, Any]) -> dict[str, int]:
@@ -197,7 +225,7 @@ def _status_counts(db: sqlite3.Connection, filters: dict[str, Any]) -> dict[str,
 
     base = dict(filters)
     base.pop("status", None)
-    if base.get("view") in {"active", "attention"}:
+    if base.get("view") in {"active", "attention", "gate_blocked"}:
         base.pop("view", None)
     clauses, values = _job_filters(base)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""

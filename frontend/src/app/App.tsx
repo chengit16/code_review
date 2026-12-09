@@ -1,9 +1,9 @@
 /** @description 管理台路由、会话与主导航；凭据只保留在内存中。 */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, GitPullRequest, LayoutDashboard, LogOut, Menu, RefreshCw, Settings2, ShieldCheck, TriangleAlert, Wrench, X } from "lucide-react";
+import { Activity, Bot, GitPullRequest, LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ScrollText, Settings2, ShieldCheck, Wrench, X } from "lucide-react";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createBrowserRouter, Navigate, NavLink, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
+import { createBrowserRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 
 import "../styles/usability.css";
 
@@ -14,6 +14,7 @@ import type { Health } from "../api/types";
 import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 
 // 较重的配置和详情按路由加载，避免首页一次下载全部表单与历史报告代码。
+const AgentCapabilitySettings = lazy(() => import("../pages/agentCapabilities/AgentCapabilitySettings").then((module) => ({ default: module.AgentCapabilitySettings })));
 const ConfigHistoryPage = lazy(() => import("../pages/ConfigHistoryPage").then((module) => ({ default: module.ConfigHistoryPage })));
 const EventCenterPage = lazy(() => import("../pages/EventCenterPage").then((module) => ({ default: module.EventCenterPage })));
 const JobDetailPage = lazy(() => import("../pages/JobDetailPage").then((module) => ({ default: module.JobDetailPage })));
@@ -24,44 +25,110 @@ const PremergePage = lazy(() => import("../pages/PremergePage").then((module) =>
 const RepositoriesPage = lazy(() => import("../pages/RepositoriesPage").then((module) => ({ default: module.RepositoriesPage })));
 const ReviewFindingsPage = lazy(() => import("../pages/ReviewFindingsPage").then((module) => ({ default: module.ReviewFindingsPage })));
 const ReviewIssuesPage = lazy(() => import("../pages/ReviewIssuesPage").then((module) => ({ default: module.ReviewIssuesPage })));
+const ReviewRulesPage = lazy(() => import("../pages/ReviewRulesPage").then((module) => ({ default: module.ReviewRulesPage })));
 const SystemSettingsPage = lazy(() => import("../pages/SystemSettingsPage").then((module) => ({ default: module.SystemSettingsPage })));
-const UsersPage = lazy(() => import("../pages/UsersPage").then((module) => ({ default: module.UsersPage })));
 
-const WorkspaceSession = createContext({ token: "", role: "reader" as "admin" | "reader", username: "", onLogout: () => {} });
+interface WorkspaceContextValue {
+  token: string;
+  role: "admin" | "reader";
+  username: string;
+  authMode: Health["auth_mode"];
+  worker: Health["worker"];
+  onLogout: () => void;
+}
+
+const WorkspaceSession = createContext<WorkspaceContextValue>({
+  token: "", role: "reader", username: "", authMode: "dev", worker: "running", onLogout: () => {},
+});
 
 function WorkspaceRoute() {
   return <Workspace {...useContext(WorkspaceSession)} />;
 }
 
-const navigation = [
-  { heading: "工作台", links: [
-    { to: "/", label: "项目总览", icon: LayoutDashboard, end: true },
-    { to: "/jobs", label: "评审任务", icon: Activity },
-    { to: "/findings", label: "评审发现", icon: TriangleAlert },
-  ] },
-  { heading: "运维与审计", links: [
-    { to: "/operations", label: "运行监控", icon: Wrench },
-  ] },
-  { heading: "接入配置", links: [
-    { to: "/repositories", label: "项目配置", icon: GitPullRequest },
-    { to: "/settings", label: "系统设置", icon: Settings2 },
-  ] },
-];
-
-function Brand() {
-  return <div className="brand"><span className="brand-mark"><ShieldCheck size={21} /></span><span>Code Review<strong>管理台</strong></span></div>;
+interface NavItem {
+  to: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  end?: boolean;
+  adminOnly?: boolean;
 }
 
-/** 窄屏使用带文字的抽屉导航；路由变化后把键盘焦点移回内容。 */
-function Workspace({ token, role, username, onLogout }: {
-  token: string; role: "admin" | "reader"; username: string; onLogout: () => void;
-}) {
+const primaryLinks: NavItem[] = [
+  { to: "/", label: "项目总览", icon: LayoutDashboard, end: true },
+  { to: "/jobs", label: "评审任务", icon: Activity },
+];
+
+const managementLinks: NavItem[] = [
+  { to: "/repositories", label: "项目配置", icon: GitPullRequest, adminOnly: true },
+  { to: "/review-rules", label: "评审规则", icon: ScrollText, adminOnly: true },
+  { to: "/agent", label: "自建 Agent", icon: Bot, adminOnly: true },
+  { to: "/operations", label: "运行监控", icon: Wrench, adminOnly: true },
+  { to: "/settings", label: "系统设置", icon: Settings2, adminOnly: true },
+];
+
+const SIDEBAR_COLLAPSE_KEY = "ocr.sidebar.collapsed";
+
+/** 子路由归属映射到主导航项，避免进入详情、发现或事件等关联页时左侧全灭。 */
+export function isNavItemActive(to: string, pathname: string): boolean {
+  if (to === "/") return pathname === "/";
+  if (to === "/jobs") {
+    return pathname === "/jobs" || pathname.startsWith("/jobs/")
+      || pathname === "/findings" || pathname === "/issues" || pathname === "/premerge";
+  }
+  if (to === "/repositories") return pathname === "/repositories" || pathname === "/onboarding";
+  if (to === "/operations") return pathname === "/operations" || pathname === "/events" || pathname === "/config-history";
+  if (to === "/settings") return pathname === "/settings" || pathname === "/users";
+  return pathname === to;
+}
+
+function readCollapsedPreference(): boolean {
+  try { return window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === "1"; }
+  catch { return false; }
+}
+
+function Brand({ collapsed = false }: { collapsed?: boolean }) {
+  return <div className="brand" title="Code Review 管理台"><span className="brand-mark"><ShieldCheck size={20} /></span>{!collapsed && <span className="brand-text">Code Review<strong>管理台</strong></span>}</div>;
+}
+
+interface SidebarAlertsSummary {
+  states?: { active?: number | boolean }[];
+  deliveries?: { status?: string }[];
+}
+
+/** 窄屏使用带文字的抽屉导航，桌面端支持图标折叠态与真实运行状态指示。 */
+export function Workspace({ token, role, username, authMode, worker, onLogout }: WorkspaceContextValue) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(readCollapsedPreference);
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
   const sidebarClose = useRef<HTMLButtonElement>(null);
   const location = useLocation();
   const previousPath = useRef(location.pathname);
+
+  // 仅管理员在后台低频读取告警摘要，用于运行监控菜单极克制异常红点。
+  const alerts = useQuery({
+    queryKey: ["alerts"],
+    enabled: role === "admin",
+    queryFn: ({ signal }) => apiRequest<SidebarAlertsSummary>(token, "/api/alerts", { signal }),
+    staleTime: 30000,
+    refetchInterval: 60000,
+    retry: false,
+  });
+
+  const workerRunning = worker === "running";
+  const hasActiveAlert = Boolean(
+    alerts.data?.states?.some((item) => Boolean(item.active))
+    || alerts.data?.deliveries?.some((item) => item.status === "failed"),
+  );
+  const operationsAlertTitle = !workerRunning ? "Worker 未运行" : hasActiveAlert ? "存在活跃告警或告警发送失败" : undefined;
+
+  function toggleCollapsed() {
+    setCollapsed((current) => {
+      const next = !current;
+      try { window.localStorage.setItem(SIDEBAR_COLLAPSE_KEY, next ? "1" : "0"); } catch { /* 忽略受限存储环境 */ }
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (previousPath.current === location.pathname) return;
@@ -97,23 +164,53 @@ function Workspace({ token, role, username, onLogout }: {
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [menuOpen]);
 
+  const showCollapsed = collapsed && !menuOpen;
+  const displayUser = username.trim() || (authMode === "dev" ? "本机开发" : "管理员");
+  const statusLabel = workerRunning ? "Worker 运行中" : "Worker 未运行";
+
+  function renderNavItem({ to, label, icon: Icon }: NavItem) {
+    const active = isNavItemActive(to, location.pathname);
+    const showAlertDot = to === "/operations" && Boolean(operationsAlertTitle);
+    const tooltip = showAlertDot ? `${label} · ${operationsAlertTitle}` : label;
+    return <Link key={to} to={to} title={tooltip} aria-label={label}
+      aria-current={active ? "page" : undefined}
+      className={`nav-link${active ? " active" : ""}`}>
+      <span className="nav-icon-wrap">
+        <Icon size={18} aria-hidden="true" />
+        {showAlertDot && showCollapsed && <span className="nav-alert-dot is-compact" aria-label={operationsAlertTitle} />}
+      </span>
+      {!showCollapsed && <span className="nav-label">{label}</span>}
+      {showAlertDot && !showCollapsed && <span className="nav-alert-dot" aria-label={operationsAlertTitle} title={operationsAlertTitle} />}
+    </Link>;
+  }
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell${showCollapsed ? " is-collapsed" : ""}`}>
       <header className="mobile-topbar"><Brand /><button ref={menuButton} className="icon-button" type="button" aria-label="打开导航" aria-expanded={menuOpen} aria-controls="sidebar-navigation" onClick={() => setMenuOpen(true)}><Menu size={21} /></button></header>
       {menuOpen && <button className="navigation-backdrop" type="button" aria-label="关闭导航" onClick={() => { setMenuOpen(false); menuButton.current?.focus(); }} />}
-        <aside ref={sidebar} id="sidebar-navigation" className={`sidebar${menuOpen ? " is-open" : ""}`}>
-          <div className="sidebar-heading"><Brand /><button ref={sidebarClose} className="icon-button sidebar-close" type="button" aria-label="关闭导航" onClick={() => { setMenuOpen(false); menuButton.current?.focus(); }}><X size={20} /></button></div>
+        <aside ref={sidebar} id="sidebar-navigation" className={`sidebar${menuOpen ? " is-open" : ""}${showCollapsed ? " is-collapsed" : ""}`}>
+          <div className="sidebar-heading">
+            <Brand collapsed={showCollapsed} />
+            <button type="button" className="icon-button sidebar-collapse-toggle" aria-label={showCollapsed ? "展开侧边栏" : "收起侧边栏"} title={showCollapsed ? "展开侧边栏" : "收起侧边栏"} onClick={toggleCollapsed}>
+              {showCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            </button>
+            <button ref={sidebarClose} className="icon-button sidebar-close" type="button" aria-label="关闭导航" onClick={() => { setMenuOpen(false); menuButton.current?.focus(); }}><X size={20} /></button>
+          </div>
           <nav aria-label="主导航">
-            {navigation.filter((group) => role === "admin" || group.heading === "工作台").map((group) => <div className="nav-group" key={group.heading}>
-              <div className="nav-caption">{group.heading}</div>
-              {group.links.map(({ to, label, icon: Icon, end }) => <NavLink key={to} to={to} end={end} title={label} className={({ isActive }) => `nav-link${isActive ? " active" : ""}`}>
-                <Icon size={18} aria-hidden="true" /><span>{label}</span>
-              </NavLink>)}
-            </div>)}
+            <div className="nav-section">
+              {primaryLinks.map(renderNavItem)}
+            </div>
+            {role === "admin" && <>
+              <div className="nav-divider" role="separator" />
+              <div className="nav-section">
+                {managementLinks.map(renderNavItem)}
+              </div>
+            </>}
           </nav>
-          <div className="sidebar-bottom">
-            <span className="connection-dot" /> {username}{role === "reader" ? " · 只读" : ""}
-            <button type="button" className="icon-button" onClick={onLogout} aria-label="退出管理台" title="退出管理台"><LogOut size={17} /></button>
+          <div className="sidebar-bottom" title={`${displayUser}${role === "reader" ? " · 只读" : ""} · ${statusLabel}`}>
+            <span className={`connection-dot${workerRunning ? "" : " is-stopped"}`} role="img" aria-label={statusLabel} />
+            {!showCollapsed && <span className="sidebar-user">{displayUser}{role === "reader" ? " · 只读" : ""}</span>}
+            {authMode !== "dev" && <button type="button" className="icon-button" onClick={onLogout} aria-label="退出管理台" title="退出管理台"><LogOut size={16} /></button>}
           </div>
         </aside>
         <main id="main-content" className="main-area" tabIndex={-1}>
@@ -133,9 +230,10 @@ function Workspace({ token, role, username, onLogout }: {
             <Route path="/operations" element={role === "admin" ? <OperationsPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/improvements/*" element={<Navigate to={role === "admin" ? "/operations" : "/"} replace />} />
             <Route path="/settings" element={role === "admin" ? <SystemSettingsPage token={token} /> : <Navigate to="/" replace />} />
-            <Route path="/review-rules" element={role === "admin" ? <Navigate to="/settings?tab=rules" replace /> : <Navigate to="/" replace />} />
+            <Route path="/review-rules" element={role === "admin" ? <ReviewRulesPage token={token} /> : <Navigate to="/" replace />} />
+            <Route path="/agent" element={role === "admin" ? <AgentCapabilitySettings token={token} /> : <Navigate to="/" replace />} />
             <Route path="/config-history" element={role === "admin" ? <ConfigHistoryPage token={token} /> : <Navigate to="/" replace />} />
-            <Route path="/users" element={role === "admin" ? <UsersPage token={token} /> : <Navigate to="/" replace />} />
+            <Route path="/users" element={role === "admin" ? <Navigate to="/settings?tab=users" replace /> : <Navigate to="/" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes></Suspense></PageErrorBoundary>
         </main>
@@ -152,7 +250,8 @@ export function App() {
     queryKey: ["access-health"],
     queryFn: () => apiRequest<Health>("", "/api/health"),
     retry: false,
-    staleTime: Infinity,
+    staleTime: 15000,
+    refetchInterval: 30000,
   });
   const identity = useQuery({
     queryKey: ["auth-me", token],
@@ -179,5 +278,12 @@ export function App() {
     setToken("");
   }
 
-  return <WorkspaceSession.Provider value={{ token, role: identity.data?.role ?? "reader", username: identity.data?.username ?? "", onLogout: handleLogout }}><RouterProvider router={router} /></WorkspaceSession.Provider>;
+  return <WorkspaceSession.Provider value={{
+    token,
+    role: identity.data?.role ?? "reader",
+    username: identity.data?.username ?? "",
+    authMode: access.data?.auth_mode ?? "dev",
+    worker: access.data?.worker ?? "running",
+    onLogout: handleLogout,
+  }}><RouterProvider router={router} /></WorkspaceSession.Provider>;
 }

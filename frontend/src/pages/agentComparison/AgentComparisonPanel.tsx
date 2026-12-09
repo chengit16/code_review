@@ -28,7 +28,12 @@ function selectedId(raw: string | null) {
 }
 
 /** 提供 OCR 基线、比较选择和明确确认的单侧入队。 */
-export function AgentComparisonPanel({ token, jobId, canEdit }: { token: string; jobId: number; canEdit: boolean }) {
+export function AgentComparisonPanel({ token, jobId, canEdit, onViewResult }: {
+  token: string;
+  jobId: number;
+  canEdit: boolean;
+  onViewResult?: () => void;
+}) {
   const location = useLocation();
   const navigate = useNavigate();
   const params = new URLSearchParams(location.search);
@@ -94,7 +99,7 @@ export function AgentComparisonPanel({ token, jobId, canEdit }: { token: string;
       action={<Button size="small" onClick={() => void index.refetch()}>重试读取</Button>} />}
     {current && selected === null && <div className="agent-comparison-empty">
       <Tag>仅 OCR</Tag><span>{current.unavailable_reason ?? "当前初审尚未运行 Agent"}</span>
-      <a href="#job-result">查看 OCR 初审发现</a>
+      <a href="#job-result" onClick={onViewResult ? (event) => { event.preventDefault(); onViewResult(); } : undefined}>查看 OCR 初审发现</a>
     </div>}
     {selected !== null && <>
       <div className="agent-comparison-controls agent-comparison-version">

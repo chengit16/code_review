@@ -35,14 +35,19 @@ export function WorkerConcurrency({ token, active = true, execution }: {
       event.preventDefault();
       if (valid && draft && !save.isPending && !conflict) save.mutate({ model_task_concurrency: number, version: draft.version });
     }}>
-      <label htmlFor="worker-capacity">模型任务并发上限（1～10）</label><Input id="worker-capacity" type="number" min={1} max={10} step={1} value={value} disabled={save.isPending} onChange={(event) => {
-        if (!config.data) return;
-        setDraft({ value: event.target.value, version: draft?.version ?? config.data.version });
-        if (!conflict) save.reset();
-      }} />
-      <p>当前上限 {config.data.model_task_concurrency}{draft ? " · 有未保存草稿" : ""}</p>
-      <Button type="primary" htmlType="submit" loading={save.isPending} disabled={!draft || !valid || save.isPending || conflict}>保存并发上限</Button>
-      {draft && <Button disabled={save.isPending} onClick={() => { setDraft(null); save.reset(); void config.refetch(); }}>放弃草稿并刷新</Button>}
+      <label htmlFor="worker-capacity">模型任务并发上限（1～10）</label>
+      <div className="operations-concurrency-row">
+        <Input id="worker-capacity" type="number" min={1} max={10} step={1} value={value} disabled={save.isPending} onChange={(event) => {
+          if (!config.data) return;
+          setDraft({ value: event.target.value, version: draft?.version ?? config.data.version });
+          if (!conflict) save.reset();
+        }} />
+        <Button type="primary" htmlType="submit" aria-label="保存并发上限" loading={save.isPending} disabled={!draft || !valid || save.isPending || conflict}>保存上限</Button>
+      </div>
+      {draft && <div className="operations-draft-row">
+        <span>当前生效 {config.data.model_task_concurrency} · 有未保存草稿</span>
+        <Button size="small" disabled={save.isPending} onClick={() => { setDraft(null); save.reset(); void config.refetch(); }}>放弃草稿并刷新</Button>
+      </div>}
     </form>}
     {save.isSuccess && <p role="status">并发上限已保存，将在下一轮调度生效。</p>}
     {save.error && <p className="form-error" role="alert">{save.error.message}</p>}

@@ -9,6 +9,7 @@ import { agentCatalogKey, getAgentCatalog, publishScheme, saveSkill, selectDefau
 import type { AgentCatalog, AgentScheme, AgentSkill } from "../../api/agentCapabilities";
 import { apiRequest } from "../../api/client";
 import type { Repository } from "../../api/types";
+import { PageHeader } from "../../ui/PageHeader";
 import { QueryState } from "../../ui/QueryState";
 import { AgentEvolutionDashboard } from "./AgentEvolutionDashboard";
 import { AgentMcpSettings } from "./AgentMcpSettings";
@@ -52,6 +53,14 @@ function Schemes({ token, catalog, repositories }: { token: string; catalog: Age
     });
   }
 
+  const showSchemeActions = Boolean(
+    scheme && (
+      scheme.state === "draft"
+      || (scheme.state === "published" && scheme.id !== catalog.default_id)
+      || (scheme.id !== 1 && scheme.id !== catalog.default_id && scheme.state !== "disabled")
+    ),
+  );
+
   return <div className="agent-settings-stack">
     <div className="agent-scheme-toolbar">
       <div className="agent-scheme-picker">
@@ -69,10 +78,13 @@ function Schemes({ token, catalog, repositories }: { token: string; catalog: Age
     {basis !== undefined && <AgentSchemeEditor token={token} catalog={catalog} basis={basis}
       onSaved={(id) => { setSelected(id); setBasis(undefined); }} onCancel={() => setBasis(undefined)} />}
     {scheme && document && <Card size="small" className="agent-scheme-card" title={`#${scheme.id} · ${scheme.name}`}
-      extra={<Tag color={scheme.state === "published" ? "blue" : scheme.state === "draft" ? "gold" : "default"}>{states[scheme.state]}</Tag>}>
+      extra={<Space size={6}>
+        {scheme.id === catalog.default_id && <Tag color="blue">平台默认</Tag>}
+        <Tag color={scheme.state === "published" ? "success" : scheme.state === "draft" ? "gold" : "default"}>{states[scheme.state]}</Tag>
+      </Space>}>
       <div className="agent-scheme-flow">
         <h3>执行顺序</h3>
-        <AgentStepSequence steps={document.steps} />
+        <AgentStepSequence steps={document.steps} variant="chips" />
       </div>
       <dl className="agent-scheme-facts">
         <div><dt>引用项目</dt><dd>{referencedProjects.join("、") || "暂无引用"}</dd></div>
@@ -81,12 +93,12 @@ function Schemes({ token, catalog, repositories }: { token: string; catalog: Age
       </dl>
       <div className="agent-scheme-capabilities">
         <div><span>Skill</span>{document.skill_ids.length
-          ? <ul>{document.skill_ids.map((id) => <li key={id}>#{id} {catalog.skills.find((skill) => skill.id === id)?.name}</li>)}</ul> : <strong>未配置</strong>}</div>
+          ? <ul>{document.skill_ids.map((id) => <li key={id}>#{id} {catalog.skills.find((skill) => skill.id === id)?.name}</li>)}</ul> : <span className="agent-empty-value">未配置</span>}</div>
         <div><span>补查文件</span>{document.files.length
-          ? <ul>{document.files.map((item, index) => <li key={index}>{item.pattern} → {item.path}</li>)}</ul> : <strong>未配置</strong>}</div>
-        <div><span>MCP</span><strong>{document.mcp ? `服务 #${document.mcp.service_id} · ${document.mcp.tool}` : "未配置"}</strong></div>
+          ? <ul>{document.files.map((item, index) => <li key={index}>{item.pattern} → {item.path}</li>)}</ul> : <span className="agent-empty-value">未配置</span>}</div>
+        <div><span>MCP</span>{document.mcp ? <strong>服务 #{document.mcp.service_id} · {document.mcp.tool}</strong> : <span className="agent-empty-value">未配置</span>}</div>
       </div>
-      <Space wrap className="agent-editor-actions">
+      {showSchemeActions && <Space wrap className="agent-editor-actions">
         {scheme.state === "draft" && <Button type="primary" loading={action.isPending}
           onClick={() => change(`发布方案 #${scheme.id}？`, () => publishScheme(token, scheme.id, true))}>发布方案</Button>}
         {scheme.state === "published" && scheme.id !== catalog.default_id &&
@@ -96,7 +108,7 @@ function Schemes({ token, catalog, repositories }: { token: string; catalog: Age
         {scheme.id !== 1 && scheme.id !== catalog.default_id && scheme.state !== "disabled" && <Button danger
           onClick={() => change(`停用方案 #${scheme.id}？`, () => publishScheme(token, scheme.id, false),
             "使用这个版本的项目需要切换方案才能开始新的运行。")}>停用方案</Button>}
-      </Space>
+      </Space>}
     </Card>}
     {scheme && scheme.state !== "disabled" && <AgentSchemeTrial key={scheme.id} token={token} schemeId={scheme.id} />}
   </div>;
@@ -106,6 +118,7 @@ function Skills({ token, skills }: { token: string; skills: AgentSkill[] }) {
   const [form] = Form.useForm();
   const action = useCapabilityAction();
   const [editing, setEditing] = useState(false);
+  const [query, setQuery] = useState("");
   function edit(skill?: AgentSkill) {
     form.resetFields();
     if (skill) form.setFieldsValue({ name: skill.name, pattern: skill.pattern, body: skill.body });
@@ -118,11 +131,25 @@ function Skills({ token, skills }: { token: string; skills: AgentSkill[] }) {
     bucket.push(item);
     grouped.set(item.name, bucket);
   }
-  const groups = [...grouped.values()];
+  const allGroups = [...grouped.values()];
+  const keyword = query.trim().toLowerCase();
+  const groups = keyword
+    ? allGroups.filter(([latest]) => `${latest.name} ${latest.pattern} ${latest.body}`.toLowerCase().includes(keyword))
+    : allGroups;
   return <div className="agent-settings-stack">
     <div className="agent-settings-list-heading">
-      <span>{groups.length} 项 Skill（共 {skills.length} 个版本）</span>
-      <Button type="primary" onClick={() => edit()}>新建 Skill</Button>
+      <span>{allGroups.length} 项 Skill（共 {skills.length} 个版本）</span>
+      <div className="agent-skill-toolbar-right">
+        <Input.Search
+          allowClear
+          aria-label="搜索 Skill"
+          placeholder="搜索名称、匹配式或检查步骤"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          className="agent-skill-search"
+        />
+        <Button type="primary" onClick={() => edit()}>新建 Skill</Button>
+      </div>
     </div>
     <Card size="small" title="新建 / 复制 Skill" hidden={!editing}>
       <Form form={form} layout="vertical" disabled={action.isPending} onFinish={(values) => action.mutate(async () => {
@@ -142,57 +169,83 @@ function Skills({ token, skills }: { token: string; skills: AgentSkill[] }) {
           <Button onClick={() => { form.resetFields(); setEditing(false); }}>取消</Button></Space>
       </Form>
     </Card>
-    {groups.map(([latest, ...history]) => <Card className="agent-skill-card" key={latest.id} size="small" title={`#${latest.id} · ${latest.name}`}
+    {groups.map(([latest, ...history]) => <Card className="agent-skill-card" key={latest.id} size="small"
+      title={<span className="agent-skill-title-row"><span>#{latest.id} · {latest.name}</span><Tag className="mono">{latest.pattern}</Tag></span>}
       extra={<Button size="small" onClick={() => edit(latest)}>复制为新版本</Button>}>
-      <Tag>{latest.pattern}</Tag>
-      <Collapse size="small" ghost items={[
+      <Collapse size="small" ghost className="agent-skill-collapse" items={[
         { key: "body", label: "查看检查步骤", children: <p className="agent-skill-body">{latest.body}</p> },
         ...(history.length > 0 ? [{
           key: "history",
           label: `历史版本（${history.length}）`,
-          children: <Space direction="vertical" size="small" style={{ width: "100%" }}>
+          children: <Space orientation="vertical" size="small" style={{ width: "100%" }}>
             {history.map((old) => <div key={old.id} className="agent-settings-list-heading">
-              <span>#{old.id} · <Tag>{old.pattern}</Tag></span>
+              <span>#{old.id} · <Tag className="mono">{old.pattern}</Tag></span>
               <Button size="small" type="link" onClick={() => edit(old)}>基于此版新建</Button>
             </div>)}
           </Space>,
         }] : []),
       ]} />
     </Card>)}
+    {groups.length === 0 && skills.length > 0 && !editing && <Alert type="info" title="没有匹配的 Skill" />}
     {skills.length === 0 && !editing && <Alert type="info" title="尚未发布 Skill" />}
   </div>;
 }
 
-/** 目录按管理员权限读取，子页操作均使用真实服务端配置。 */
-export function AgentCapabilitySettings({ token }: { token: string }) {
+/** 独立自建 Agent 工作台；将方案与全量影子合并、Skill 与 MCP 收拢为能力库，消除多层嵌套页签。 */
+export function AgentCapabilitySettings({ token, embedded = false }: {
+  /** 内存管理会话。 */ token: string;
+  /** 嵌入态不渲染独立页头。 */ embedded?: boolean;
+}) {
   const [params, setParams] = useSearchParams();
   const catalog = useQuery({ queryKey: agentCatalogKey, queryFn: ({ signal }) => getAgentCatalog(token, signal) });
   const repositories = useQuery({ queryKey: ["repositories"],
     queryFn: ({ signal }) => apiRequest<Repository[]>(token, "/api/repositories", { signal }) });
-  const section = params.get("agent_section");
+  const section = params.get("tab") ?? params.get("agent_section");
   const activeTab =
-    section === "skills" ||
-    section === "mcp" ||
-    section === "shadow" ||
     section === "evolution"
-      ? section
-      : "schemes";
-  return <div className="agent-capability-settings">
+      ? "evolution"
+      : section === "capabilities" || section === "skills" || section === "mcp"
+        ? "capabilities"
+        : "schemes";
+  return <div className={embedded ? "agent-capability-settings" : "page agent-capability-page agent-capability-settings"}>
+    {!embedded && <PageHeader title="自建 Agent" />}
     <QueryState loading={catalog.isPending || repositories.isPending} error={catalog.error ?? repositories.error}
       onRetry={() => { void catalog.refetch(); void repositories.refetch(); }} />
     {catalog.data && repositories.data && <Tabs size="small" activeKey={activeTab}
       onChange={(key) => setParams((current) => {
         const next = new URLSearchParams(current);
-        if (key === "schemes") next.delete("agent_section");
-        else next.set("agent_section", key);
+        next.delete("agent_section");
+        if (key === "schemes") next.delete("tab");
+        else next.set("tab", key);
         return next;
       }, { preventScrollReset: true })} items={[
-      { key: "schemes", label: "评审方案", children: <Schemes token={token} catalog={catalog.data} repositories={repositories.data} /> },
+      {
+        key: "schemes",
+        label: "评审方案",
+        children: <div className="agent-settings-stack agent-tab-sections">
+          <Schemes token={token} catalog={catalog.data} repositories={repositories.data} />
+          <section className="agent-subsection" aria-label="全量影子与自动进化策略">
+            <div className="agent-subsection-head"><h2>全量影子与自动进化策略</h2></div>
+            <AgentShadowSettings token={token} />
+          </section>
+        </div>,
+      },
+      {
+        key: "capabilities",
+        label: "能力库",
+        children: <div className="agent-settings-stack agent-tab-sections">
+          <section className="agent-subsection" aria-label="Skill 规则库">
+            <div className="agent-subsection-head"><h2>Skill</h2></div>
+            <Skills token={token} skills={catalog.data.skills} />
+          </section>
+          <section className="agent-subsection" aria-label="MCP 服务">
+            <div className="agent-subsection-head"><h2>MCP 服务</h2></div>
+            <AgentMcpSettings token={token} services={catalog.data.services}
+              repositories={repositories.data} onDiscovered={() => void catalog.refetch()} />
+          </section>
+        </div>,
+      },
       { key: "evolution", label: "追平度与进化", children: <AgentEvolutionDashboard token={token} /> },
-      { key: "shadow", label: "全量影子配置", children: <AgentShadowSettings token={token} /> },
-      { key: "skills", label: "Skill", children: <Skills token={token} skills={catalog.data.skills} /> },
-      { key: "mcp", label: "MCP 服务", children: <AgentMcpSettings token={token} services={catalog.data.services}
-        repositories={repositories.data} onDiscovered={() => void catalog.refetch()} /> },
     ]} />}
   </div>;
 }

@@ -1,6 +1,7 @@
 /** @description 新增编辑共用仓库接入控件；仅保存草稿，身份和分支由服务端 Worker 核验。 */
 import { Alert, Button, Input, Select, Space, Spin } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { apiRequest } from "../api/client";
 import { createRepositoryQuery, queryRepositoryBranches, waitRepositoryQuery } from "../api/services/setup";
@@ -12,7 +13,7 @@ export interface ResolvedRepository extends RepositoryMetadata {
 }
 
 /** 地址与凭据变化后取消旧查询；编辑时保留已选分支，不从默认值覆盖。 */
-export function RepositoryConnectionFields({ token, remoteUrl, gitlabToken, branches, repositoryId, disabled, onRemote, onToken, onBranches, onResolved }: {
+export function RepositoryConnectionFields({ token, remoteUrl, gitlabToken, branches, repositoryId, disabled, onRemote, onToken, onBranches, onResolved, grouped = false, stepped = false, scopeSide, scopeFooter }: {
   /** 内存管理会话。 */ token: string;
   /** 当前 HTTPS 仓库地址。 */ remoteUrl: string;
   /** 新凭据；编辑留空保留服务器凭据。 */ gitlabToken: string;
@@ -23,7 +24,12 @@ export function RepositoryConnectionFields({ token, remoteUrl, gitlabToken, bran
   /** 更新凭据并使旧身份引用失效。 */ onToken: (value: string) => void;
   /** 仅从候选分支中选择。 */ onBranches: (value: string[]) => void;
   /** 回填后台识别的隐藏身份字段。 */ onResolved: (value: ResolvedRepository) => void;
+  /** 分组卡片布局：把凭据与识别状态收拢为独立卡片，并与目标分支区并排摆放附加配置。 */ grouped?: boolean;
+  /** 新增态步骤编号与权限前提提示，引导先识别仓库再选目标分支。 */ stepped?: boolean;
+  /** 分组布局下与目标分支并排展示的字段（如飞书配置）。 */ scopeSide?: ReactNode;
+  /** 分组布局下目标分支卡片底部的补充配置（如评审触发方式）。 */ scopeFooter?: ReactNode;
 }) {
+  const branchSelectId = useId();
   const branchKey = branches.join("\n");
   const [session, setSession] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98,11 +104,68 @@ export function RepositoryConnectionFields({ token, remoteUrl, gitlabToken, bran
     } catch (failure) { if (!controller.signal.aborted) setBranchError(failure instanceof Error ? failure.message : "分支加载失败"); }
     finally { if (!controller.signal.aborted) setLoadingBranches(false); }
   }
+  const branchSelect = <Select id={branchSelectId} aria-label="目标分支" classNames={{ popup: { root: "repository-branch-popup" } }} onInputKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }} mode="multiple" maxCount={20} maxTagCount="responsive" value={branches} disabled={disabled || !session} loading={loadingBranches} showSearch={{ filterOption: false, onSearch: setSearch }} onChange={onBranches} options={options} placeholder="搜索并选择目标分支（最多 20 个）" notFoundContent={loadingBranches ? <Spin size="small" /> : branchError || "未找到分支"} popupRender={(menu) => <>{menu}{nextPage && <Button block type="text" loading={loadingBranches} onClick={() => void loadMore()}>加载更多分支</Button>}</>} />;
+  if (grouped) {
+    return <>
+      <section className="repository-form-card" aria-label={stepped ? "第 1 步：连接与识别仓库" : "仓库凭据与连接"}>
+        <div className="repository-form-card-head">
+          <div className="repository-step-title">
+            {stepped && <span className="repository-step-badge">1</span>}
+            <h3>{stepped ? "连接与识别仓库" : "仓库凭据与连接"}</h3>
+          </div>
+          {stepped ? <span className="repository-form-card-meta">识别成功后自动拉取分支列表</span>
+            : repositoryId ? <span className="repository-form-card-meta">修改地址或 Token 后自动重连识别</span> : null}
+        </div>
+        <div className="repository-field-block">
+          <div className="repository-field-head">
+            <label htmlFor={`${branchSelectId}-url`}>仓库地址{stepped && <span className="repository-req" aria-hidden="true">*</span>}</label>
+          </div>
+          <Input id={`${branchSelectId}-url`} type="url" value={remoteUrl} onChange={(event) => onRemote(event.target.value)} required disabled={disabled} placeholder="https://gitlab.example.com/team/project.git" />
+        </div>
+        <div className="repository-field-block">
+          <div className="repository-field-head">
+            <label htmlFor={`${branchSelectId}-token`}>GitLab Token{stepped && <span className="repository-req" aria-hidden="true">*</span>}</label>
+            {stepped && <span className="repository-field-prereq">需 read_repository 与 api 权限</span>}
+          </div>
+          <Input.Password id={`${branchSelectId}-token`} value={gitlabToken} onChange={(event) => onToken(event.target.value)} required={!repositoryId} disabled={disabled} autoComplete="new-password" placeholder={repositoryId ? "留空保留已有 Token" : "填写项目访问 Token"} />
+        </div>
+        <div className={`repository-probe-strip${busy ? " is-busy" : session ? " is-ready" : ""}`}>
+          <div className="repository-probe-main" role="status">
+            {busy ? <><Spin size="small" /><span className="repository-probe-title">正在识别仓库</span><span className="repository-probe-sub">核验访问权限并拉取远端分支列表</span></>
+              : session ? <><span className="repository-probe-title">仓库已识别</span><span className="repository-probe-sub">可选择或更新目标分支</span></>
+                : <span className="repository-probe-sub">{stepped ? "填写仓库地址与 Token 后将自动校验并识别项目" : "填写地址与 Token 后自动识别"}</span>}
+          </div>
+          <Button size="small" disabled={disabled || busy || !remoteUrl} onClick={() => setRevision((value) => value + 1)}>重新获取</Button>
+        </div>
+        {error && <Alert type="error" title={error} showIcon />}
+      </section>
+      <section className="repository-form-card" aria-label={stepped ? "第 2 步：分支、通知与评审触发" : "目标分支与触发设置"}>
+        {stepped && <div className="repository-form-card-head">
+          <div className="repository-step-title">
+            <span className={`repository-step-badge${session ? "" : " is-muted"}`}>2</span>
+            <h3>分支、通知与评审触发</h3>
+          </div>
+        </div>}
+        <div className="repository-scope-grid">
+          <div className="repository-field-block">
+            <div className="repository-field-head">
+              <label htmlFor={branchSelectId}>目标分支{stepped && <span className="repository-req" aria-hidden="true">*</span>}</label>
+              {!session && !disabled && <span className="repository-field-hint">{stepped ? "需先完成第 1 步识别" : busy ? "识别完成后可修改" : "识别仓库后可修改"}</span>}
+            </div>
+            {branchSelect}
+          </div>
+          {scopeSide}
+        </div>
+        {branchError && <div className="repository-branch-error"><Alert type="warning" title={branchError} showIcon /><Button size="small" onClick={() => setBranchRevision((value) => value + 1)} disabled={disabled}>重试分支查询</Button></div>}
+        {scopeFooter}
+      </section>
+    </>;
+  }
   return <>
     <label className="wide">仓库地址<Input type="url" value={remoteUrl} onChange={(event) => onRemote(event.target.value)} required disabled={disabled} placeholder="https://gitlab.example.com/team/project.git" /></label>
     <label className="wide">GitLab Token<Input.Password value={gitlabToken} onChange={(event) => onToken(event.target.value)} required={!repositoryId} disabled={disabled} autoComplete="new-password" placeholder={repositoryId ? "留空保留已有 Token" : "填写项目访问 Token"} /></label>
     <div className="wide"><Space><span role="status">{busy ? <><Spin size="small" /> 正在识别仓库</> : session ? "仓库已识别" : "填写地址与 Token 后自动识别"}</span><Button size="small" disabled={disabled || busy || !remoteUrl} onClick={() => setRevision((value) => value + 1)}>重新获取</Button></Space>{error && <Alert type="error" title={error} showIcon />}</div>
-    <label className="wide">目标分支<Select aria-label="目标分支" classNames={{ popup: { root: "repository-branch-popup" } }} onInputKeyDown={(event) => { if (event.key === "Escape") event.stopPropagation(); }} mode="multiple" maxCount={20} maxTagCount="responsive" value={branches} disabled={disabled || !session} loading={loadingBranches} showSearch={{ filterOption: false, onSearch: setSearch }} onChange={onBranches} options={options} placeholder="搜索并选择目标分支（最多 20 个）" notFoundContent={loadingBranches ? <Spin size="small" /> : branchError || "未找到分支"} popupRender={(menu) => <>{menu}{nextPage && <Button block type="text" loading={loadingBranches} onClick={() => void loadMore()}>加载更多分支</Button>}</>} /></label>
+    <label className="wide">目标分支{branchSelect}</label>
     {branchError && <div className="wide"><Alert type="warning" title={branchError} showIcon /><Button size="small" onClick={() => setBranchRevision((value) => value + 1)} disabled={disabled}>重试分支查询</Button></div>}
   </>;
 }

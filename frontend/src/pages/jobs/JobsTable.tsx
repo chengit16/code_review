@@ -1,5 +1,5 @@
 /** @description 任务 Ant Design 表格；桌面扫描主结论，窄屏使用摘要列，选择范围由父页维护。 */
-import { Checkbox, Divider, Grid, Table } from "antd";
+import { Checkbox, Divider, Grid, Table, Tag } from "antd";
 import type { TableColumnsType } from "antd";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
@@ -54,8 +54,8 @@ export function JobsTable({ token, items, canEdit, selectable, targets, disabled
         </div>;
       },
     },
-    { title: "提交人", dataIndex: "commit_author", width: 108, onCell: () => cell("提交人"), render: (value: string | null) => value?.trim() || "未记录" },
-    { title: "评审状态", key: "result", width: 104, onCell: () => cell("评审状态"), render: (_, job) => <ReviewState job={job} /> },
+    { title: "提交人", dataIndex: "commit_author", width: 116, ellipsis: { showTitle: true }, onCell: () => cell("提交人"), render: (value: string | null) => value?.trim() || "未记录" },
+    { title: "评审状态", key: "result", width: 112, onCell: () => cell("评审状态"), render: (_, job) => <ReviewState job={job} /> },
     { title: "发现 / 价值反馈", key: "issues", width: 198, onCell: () => cell("发现 / 价值反馈"), render: (_, job) => <IssueSummary job={job} /> },
     { title: "飞书", key: "notification", width: 82, onCell: () => cell("飞书"), render: (_, job) => <Notification job={job} /> },
     { title: "耗时 / 尝试", key: "timing", width: 108, onCell: () => cell("耗时 / 尝试"), render: (_, job) => <JobTimeFacts job={job} compact /> },
@@ -83,8 +83,18 @@ function Notification({ job }: { job: ReviewJob }) {
   return <>{job.delivery_status ? <Status value={job.delivery_status} /> : "未创建"}{Boolean(job.recovery_delivery_failed_count) && <small className="table-sub">补充通知失败 {job.recovery_delivery_failed_count} 条</small>}</>;
 }
 
+const GATE_BADGES: Record<string, { label: string; color: string }> = {
+  blocked_findings: { label: "门禁阻断", color: "red" },
+  blocked_partial: { label: "门禁阻断", color: "red" },
+  blocked_failed: { label: "门禁阻断", color: "red" },
+  overridden: { label: "人工放行", color: "gold" },
+  pass: { label: "门禁放行", color: "green" },
+};
+
 function ReviewState({ job }: { job: ReviewJob }) {
+  const gateBadge = job.gate_decision ? GATE_BADGES[job.gate_decision] : undefined;
   return <div className="jobs-compact-cell"><Status value={job.list_status ?? job.effective_status ?? job.status} />
+    {gateBadge && <Tag color={gateBadge.color} className="jobs-gate-tag">{gateBadge.label}</Tag>}
     {job.active_recovery_id ? <small>补审{job.active_recovery_status === "queued" ? "排队中" : "运行中"}</small> : job.effective_conclusion && <small>补审 v{job.effective_conclusion.revision}</small>}
     {(job.effective_status ?? job.status) === "partial" && <small>覆盖不完整</small>}
     {job.issue_summary?.coverage_limited && <small>有排除或豁免</small>}

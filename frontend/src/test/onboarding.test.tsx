@@ -31,7 +31,7 @@ it("独立项目可走完准备清单，未选择通知允许跳过；历史记�
     ] });
   expect(await screen.findByText("4 / 4")).toBeVisible();
   expect(screen.getByText(/此项目未选择通知，允许跳过/)).toBeVisible();
-  expect(screen.getByText(/连接准备已完成，请继续核对真实试运行/)).toBeVisible();
+  expect(screen.getByText(/连接准备已完成，提交一次 MR 即可验收/)).toBeVisible();
   expect(screen.getByRole("link", { name: "测试项目连接" })).toHaveAttribute("href", "/repositories?repository=1&section=connection");
   expect(calls.every((call) => call.startsWith("GET "))).toBe(true);
 });

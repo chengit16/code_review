@@ -41,7 +41,7 @@ def task_filters(
     sha: str | None = Query(None, pattern=r"^[0-9a-fA-F]{4,40}$"),
     since: datetime | None = None,
     until: datetime | None = None,
-    view: Literal["active", "attention", "notification_failed"] | None = None,
+    view: Literal["active", "attention", "notification_failed", "gate_blocked"] | None = None,
     issue_state: Literal["open", "resolved", "none", "unknown"] | None = None,
     feedback_state: Literal["pending", "handled"] | None = None,
     notification_failed: bool = False,
