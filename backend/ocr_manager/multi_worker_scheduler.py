@@ -273,6 +273,8 @@ class MultiWorkerScheduler:
         self._last_reclaim = 0.0
         self._last_evolution_check = time.monotonic()
         self._evolution_thread: threading.Thread | None = None
+        self._last_premerge_reconcile = time.monotonic()
+        self._premerge_reconcile_thread: threading.Thread | None = None
         self._slots: list[_ActiveSlot] = [
             _ActiveSlot(
                 "ingress",
@@ -443,6 +445,9 @@ class MultiWorkerScheduler:
         if time.monotonic() - self._last_evolution_check >= 60:
             self._last_evolution_check = time.monotonic()
             self._maybe_start_evolution_thread()
+        if time.monotonic() - self._last_premerge_reconcile >= 30:
+            self._last_premerge_reconcile = time.monotonic()
+            self._maybe_start_premerge_reconcile_thread()
         capacity = self._sync_local_model_slots()
         shadow_capacity = self._sync_local_shadow_slots()
         handled = reclaimed_any
@@ -510,6 +515,27 @@ class MultiWorkerScheduler:
             target=_run, name="ocr-mw-evolution-guard", daemon=True
         )
         self._evolution_thread.start()
+
+    def _maybe_start_premerge_reconcile_thread(self) -> None:
+        if (
+            self._premerge_reconcile_thread is not None
+            and self._premerge_reconcile_thread.is_alive()
+        ):
+            return
+        from ocr_manager.premerge_reconciler import reconcile_opened_premerge_mrs
+
+        def _run() -> None:
+            try:
+                reconcile_opened_premerge_mrs(
+                    self.store, self.settings, worker_id=self.leases.worker_id
+                )
+            except Exception:
+                LOGGER.exception("打开中 MR 定时巡检补录执行异常")
+
+        self._premerge_reconcile_thread = threading.Thread(
+            target=_run, name="ocr-mw-premerge-reconcile", daemon=True
+        )
+        self._premerge_reconcile_thread.start()
 
     def close(self) -> None:
         """停止领取、等待在途线程与子进程组退出，再标记本节点停止。"""

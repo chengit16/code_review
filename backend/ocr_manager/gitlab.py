@@ -139,6 +139,36 @@ class GitLabClient:
                     return result
             raise ValueError("补审范围超过 100 页，请缩小时间区间")
 
+    def list_opened_merge_requests(
+        self,
+        project_id: int,
+        target_branch: str,
+        *,
+        updated_after: datetime | None = None,
+        per_page: int = 50,
+    ) -> list[dict[str, Any]]:
+        """拉取指定目标分支最近更新的打开中 MR，用于 Webhook 漏单兜底巡检。"""
+
+        url = f"{self.base_url}/api/v4/projects/{project_id}/merge_requests"
+        params: dict[str, Any] = {
+            "state": "opened",
+            "target_branch": target_branch,
+            "order_by": "updated_at",
+            "sort": "desc",
+            "per_page": max(1, min(100, per_page)),
+            "page": 1,
+        }
+        if updated_after is not None:
+            params["updated_after"] = updated_after.isoformat()
+        with httpx.Client(timeout=15, headers={"PRIVATE-TOKEN": self.token}) as client:
+            check_cancellation()
+            response = client.get(url, params=params)
+            response.raise_for_status()
+            rows = response.json()
+            if not isinstance(rows, list):
+                raise ValueError("GitLab 打开中 MR 列表响应无效")
+            return [row for row in rows if isinstance(row, dict)]
+
     def list_merge_request_diffs(self, project_id: int, mr_iid: int) -> list[dict[str, Any]]:
         """取得完整 MR diff；超过 100 页或响应不完整时拒绝猜测行位置。"""
 

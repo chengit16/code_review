@@ -81,6 +81,8 @@ class WorkerScheduler:
         self.last_heartbeat = 0.0
         self._last_evolution_check = time.monotonic()
         self._evolution_thread: threading.Thread | None = None
+        self._last_premerge_reconcile = time.monotonic()
+        self._premerge_reconcile_thread: threading.Thread | None = None
         self.closed = False
         self.model_cursor = 0
         self.capacity = 0
@@ -243,6 +245,9 @@ class WorkerScheduler:
         if time.monotonic() - self._last_evolution_check >= 60:
             self._last_evolution_check = time.monotonic()
             self._maybe_start_evolution_thread()
+        if time.monotonic() - self._last_premerge_reconcile >= 30:
+            self._last_premerge_reconcile = time.monotonic()
+            self._maybe_start_premerge_reconcile_thread()
         # 2. 异常单元停止调度，保留 running 供下一次独占恢复，不能吞掉故障继续占槽。
         for lane in self.lanes:
             if lane.future is not None:
@@ -303,6 +308,25 @@ class WorkerScheduler:
             target=_run, name="ocr-evolution-guard", daemon=True
         )
         self._evolution_thread.start()
+
+    def _maybe_start_premerge_reconcile_thread(self) -> None:
+        if (
+            self._premerge_reconcile_thread is not None
+            and self._premerge_reconcile_thread.is_alive()
+        ):
+            return
+        from ocr_manager.premerge_reconciler import reconcile_opened_premerge_mrs
+
+        def _run() -> None:
+            try:
+                reconcile_opened_premerge_mrs(self.store, self.settings)
+            except Exception:
+                pass
+
+        self._premerge_reconcile_thread = threading.Thread(
+            target=_run, name="ocr-premerge-reconcile", daemon=True
+        )
+        self._premerge_reconcile_thread.start()
 
     def close(self) -> None:
         """停止领取并通知全部执行单元结束；进程组均清理后才允许释放 Worker 栅栏。"""
