@@ -239,7 +239,7 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   const list = useLocalList(scoped, (item) => `${item.name} ${item.path_with_namespace} ${item.project_id}`, (item) => item.enabled ? "enabled" : "disabled", "repo_");
   const [info, setInfo] = useState<Repository | null>(null);
   const repositoryColumns: TableColumnsType<Repository> = [
-    { title: "仓库", dataIndex: "name", key: "name", width: 240, render: (name: string, repo) => <div className="repository-name-cell"><strong>{name}</strong><small className="table-sub">{repo.path_with_namespace || repo.gitlab_url} · ID {repo.project_id}</small></div> },
+    { title: "仓库", dataIndex: "name", key: "name", width: 200, render: (name: string) => <div className="repository-name-cell"><strong>{name}</strong></div> },
     { title: "目标分支", key: "target_branch", width: 100, render: (_: unknown, repo) => <div className="repository-branch-tags">{(repo.target_branches ?? [repo.target_branch]).map((branch) => <Tag key={branch} className="mono">{branch}</Tag>)}</div> },
     { title: "评审触发", key: "triggers", width: 155, render: (_: unknown, repo) => {
       const premerge = Boolean(repo.premerge_enabled);

@@ -102,6 +102,9 @@ it("项目配置列表展示评审触发标签、按需展开指引并反馈 Web
   };
   mount(<RepositoriesPage token="" />, responses);
   expect(await screen.findByText("合并前 MR")).toBeVisible();
+  expect(screen.getByText("甲仓库")).toBeVisible();
+  expect(screen.queryByText(/team\/a/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/ID 11/)).not.toBeInTheDocument();
   expect(screen.getAllByText("Push")).toHaveLength(2);
   expect(screen.queryByText(/Merge request events/)).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "配置指引" }));
