@@ -265,7 +265,10 @@ def register_auth(
         if not users_mode(store):
             raise HTTPException(409, "账号模式未启用")
         username = payload.username.strip()
+        if username:
+            request.state.audit_actor_name = username
         if not username:
+            request.state.audit_summary = "登录失败（未输入用户名）"
             raise HTTPException(401, "用户名或密码无效")
 
         # 1. 先查本地用户记录与 LDAP 开关（不持有写锁执行外部 LDAP 网络请求）。
@@ -282,8 +285,10 @@ def register_auth(
         now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
         if existing is not None:
             if not existing["enabled"]:
+                request.state.audit_summary = "登录失败（账号已停用）"
                 raise HTTPException(401, "用户名或密码无效")
             if existing["locked_until"] and existing["locked_until"] > now:
+                request.state.audit_summary = "登录失败（连续输错密码已临时锁定）"
                 raise HTTPException(401, "用户名或密码无效")
 
         use_ldap = (
@@ -299,6 +304,7 @@ def register_auth(
                     str(ldap_row["bind_password_ciphertext"])
                 )
             except (InvalidToken, ValueError):
+                request.state.audit_summary = "LDAP 登录失败（服务账号凭据不可用）"
                 raise HTTPException(503, "企业 LDAP 凭据不可用，请联系管理员核对配置") from None
             try:
                 authenticated = authenticate_ldap(
@@ -308,6 +314,7 @@ def register_auth(
                     payload.password,
                 )
             except LdapUnavailableError:
+                request.state.audit_summary = "LDAP 登录失败（目录服务暂不可用）"
                 raise HTTPException(
                     503, "企业 LDAP 服务暂不可用，请稍后重试或使用本地管理员账号"
                 ) from None
@@ -359,8 +366,16 @@ def register_auth(
                     )
                     user = public_user(dict(row))
         if token is None or user is None:
+            request.state.audit_summary = (
+                "企业 LDAP 登录失败（用户名或密码无效）"
+                if use_ldap
+                else "本地登录失败（用户名或密码无效）"
+            )
             raise HTTPException(401, "用户名或密码无效")
         request.state.identity = user
+        request.state.audit_summary = (
+            "企业 LDAP 登录成功" if user.get("auth_source") == "ldap" else "本地账号登录成功"
+        )
         return {"token": token, "user": user}
 
     @app.get("/api/auth/me")
@@ -380,6 +395,7 @@ def register_auth(
             with store.connection() as db:
                 db.execute("DELETE FROM management_sessions WHERE token_hash=?",
                            (hashlib.sha256(token.encode()).hexdigest(),))
+        request.state.audit_summary = "主动退出登录"
         return {"status": "ok"}
 
     @app.get("/api/auth/mode")
@@ -401,6 +417,9 @@ def register_auth(
                 raise HTTPException(409, "请先创建至少一名管理员")
             db.execute("UPDATE management_auth_mode SET users_enabled=? WHERE id=1",
                        (payload.users_enabled,))
+        request.state.audit_summary = (
+            "开启账号登录模式" if payload.users_enabled else "关闭账号登录模式"
+        )
         return {"users_enabled": payload.users_enabled}
 
     @app.get("/api/auth/users")
@@ -427,6 +446,7 @@ def register_auth(
                 VALUES(?,?,?)""", (payload.username, password_hash, payload.role))
             user = db.execute("SELECT * FROM management_users WHERE id=?",
                               (cursor.lastrowid,)).fetchone()
+        request.state.audit_summary = f"新增账号 {payload.username}（角色：{payload.role}）"
         return public_user(dict(user))
 
     @app.post("/api/auth/users/{user_id}")
@@ -457,6 +477,10 @@ def register_auth(
                 (new_role, new_enabled, password_hash, user_id))
             db.execute("DELETE FROM management_sessions WHERE user_id=?", (user_id,))
             updated = db.execute("SELECT * FROM management_users WHERE id=?", (user_id,)).fetchone()
+        state_text = "启用" if updated["enabled"] else "停用"
+        request.state.audit_summary = (
+            f"修改账号 {updated['username']}（角色：{updated['role']}，{state_text}）"
+        )
         return public_user(dict(updated))
 
     @app.delete("/api/auth/users/{user_id}")
@@ -466,7 +490,7 @@ def register_auth(
         require_role(request)
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT role,enabled FROM management_users WHERE id=?",
+            row = db.execute("SELECT username,role,enabled FROM management_users WHERE id=?",
                              (user_id,)).fetchone()
             if row is None:
                 raise HTTPException(404, "用户不存在")
@@ -476,6 +500,7 @@ def register_auth(
                 if count <= 1:
                     raise HTTPException(409, "不能删除最后一名管理员")
             db.execute("DELETE FROM management_users WHERE id=?", (user_id,))
+        request.state.audit_summary = f"删除账号 {row['username']}"
         return {"status": "deleted"}
 
     @app.get("/api/auth/ldap")
@@ -546,6 +571,10 @@ def register_auth(
             saved = dict(
                 db.execute("SELECT * FROM management_ldap_settings WHERE id=1").fetchone()
             )
+        action_prefix = "启用" if payload.enabled else "停用"
+        request.state.audit_summary = (
+            f"{action_prefix} OpenLDAP 登录（默认角色：{payload.default_role}）"
+        )
         return _public_ldap_settings(saved)
 
     @app.post("/api/auth/ldap/test")
@@ -606,5 +635,7 @@ def register_auth(
         try:
             message = test_ldap_connection(cfg, bind_password)
         except LdapTestError as error:
+            request.state.audit_summary = "测试 OpenLDAP 连接失败"
             return {"ok": False, "message": str(error)}
+        request.state.audit_summary = "测试 OpenLDAP 连接成功"
         return {"ok": True, "message": message}

@@ -31,6 +31,7 @@ from ocr_manager.agent_comparison_api import register_agent_comparison_api
 from ocr_manager.agent_evolution_api import register_agent_evolution_api
 from ocr_manager.agent_shadow_settings import register_agent_shadow_api
 from ocr_manager.alerts_api import register_alerts
+from ocr_manager.audit_logs import extract_client_ip
 from ocr_manager.auth import ldap_enabled, register_auth, session_identity, users_mode
 from ocr_manager.config import Settings, load_settings
 from ocr_manager.event_search import register_event_search
@@ -454,14 +455,20 @@ def create_app(
 
     @app.middleware("http")
     async def audit_management(request: Request, call_next: Any) -> Response:
-        """管理写操作按稳定路由记录结果；请求体与密钥从不进入审计表。"""
+        """管理写操作与报告下载按稳定路由记录结果；请求体与密钥从不进入审计表。"""
 
         response: Response = await call_next(request)
         route = request.scope.get("route")
-        if request.method in {"POST", "PATCH", "PUT", "DELETE"} and isinstance(route, APIRoute):
+        should_audit = isinstance(route, APIRoute) and (
+            request.method in {"POST", "PATCH", "PUT", "DELETE"}
+            or (request.method == "GET" and route.path == "/api/jobs/{job_id}/report")
+        )
+        if should_audit and not getattr(request.state, "audit_recorded", False):
+            assert isinstance(route, APIRoute)
             if route.path.startswith("/api/") and not route.path.startswith("/api/webhooks/"):
                 resource = route.path.split("/")[2]
                 object_type = {
+                    "auth": "auth",
                     "repositories": "repository",
                     "review-rules": "review_rule",
                     "notification-targets": "notification_target",
@@ -470,11 +477,13 @@ def create_app(
                     "repository-discoveries": "repository_discovery",
                     "events": "merge_event",
                     "jobs": "review_job",
+                    "issues": "review_issue",
+                    "review-findings": "review_finding",
                     "review-recoveries": "review_recovery",
                     "recovery-deliveries": "recovery_delivery",
                 }.get(resource, "management")
                 params = request.path_params
-                object_id = next(
+                raw_object_id = next(
                     (
                         params[name]
                         for name in (
@@ -483,6 +492,8 @@ def create_app(
                             "event_id",
                             "job_id",
                             "profile_id",
+                            "user_id",
+                            "issue_id",
                             "object_id",
                             "recovery_id",
                             "delivery_id",
@@ -492,19 +503,35 @@ def create_app(
                     ),
                     None,
                 )
+                if isinstance(raw_object_id, int):
+                    object_id: int | None = raw_object_id
+                elif isinstance(raw_object_id, str) and raw_object_id.isdigit():
+                    object_id = int(raw_object_id)
+                else:
+                    object_id = None
                 outcome = (
                     "success" if response.status_code < 400 else f"http_{response.status_code}"
                 )
                 try:
                     identity = getattr(request.state, "identity", None)
+                    actor_name = (
+                        identity["username"]
+                        if identity
+                        else getattr(request.state, "audit_actor_name", None)
+                    )
+                    actor_role = str(identity.get("role") or "") if identity else ""
+                    summary = str(getattr(request.state, "audit_summary", "") or "")
                     store.record_audit(
                         f"{request.method} {route.path}",
                         object_type,
                         object_id,
                         outcome,
                         identity["id"] if identity else None,
-                        identity["username"] if identity else None,
+                        actor_name,
                         getattr(request.state, "request_id", ""),
+                        actor_role=actor_role,
+                        client_ip=extract_client_ip(request),
+                        summary=summary,
                     )
                 except sqlite3.Error:
                     # 审计写入异常不能让已提交的配置操作向客户端伪装成失败。
@@ -807,6 +834,9 @@ def create_app(
                 request.state.identity["id"],
                 request.state.identity["username"],
                 request.state.request_id,
+                actor_role=str(request.state.identity.get("role") or ""),
+                client_ip=extract_client_ip(request),
+                summary=f"查看仓库 {row['name']} 的 Webhook Token",
             )
         except sqlite3.Error:
             LOGGER.exception("Webhook 令牌查看审计记录失败")
@@ -828,13 +858,30 @@ def create_app(
 
     @app.get("/api/audit-logs", dependencies=[admin])
     def list_audit_logs(
+        request: Request,
         page: int = Query(1, ge=1),
         q: str = Query("", max_length=200),
         page_size: int = Query(20, ge=1, le=100),
+        actor: str = Query("", max_length=120),
+        category: str = Query("", max_length=40),
+        outcome: str = Query("", max_length=40),
+        since: str = Query("", max_length=32),
+        until: str = Query("", max_length=32),
     ) -> dict[str, Any]:
-        """分页展示管理写操作及 HTTP 结果，不返回请求内容。"""
+        """仅管理员可分页检索操作日志，不返回请求内容或凭据。"""
 
-        return store.list_audit(page, page_size, q)
+        if request.state.identity["role"] != "admin":
+            raise HTTPException(status_code=403, detail="只有管理员可以查看操作日志")
+        return store.list_audit(
+            page,
+            page_size,
+            q,
+            actor=actor,
+            category=category,
+            outcome=outcome,
+            since=since,
+            until=until,
+        )
 
     @app.get("/api/notification-targets", dependencies=[admin])
     def list_notification_targets() -> list[dict[str, Any]]:
@@ -1420,6 +1467,12 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
+        verdict_label = {"helpful": "有帮助", "false_positive": "误报", "ignored": "忽略"}.get(
+            payload.verdict, payload.verdict
+        )
+        request.state.audit_summary = (
+            f"任务 #{job_id} 发现 #{comment_index + 1} 标记为{verdict_label}"
+        )
         return {"verdict": payload.verdict}
 
     @app.delete("/api/jobs/{job_id}/feedback/{comment_index}", dependencies=[admin])
@@ -1437,10 +1490,11 @@ def create_app(
             actor_role=request.state.identity["role"],
         ):
             raise HTTPException(status_code=404, detail="反馈不存在")
+        request.state.audit_summary = f"撤销任务 #{job_id} 发现 #{comment_index + 1} 反馈"
         return {"status": "deleted"}
 
     @app.post("/api/jobs/{job_id}/retry", dependencies=[admin])
-    def retry_job(job_id: int) -> dict[str, str | int]:
+    def retry_job(job_id: int, request: Request) -> dict[str, str | int]:
         """将已完成或失败的任务重新排队，保留历史工件。"""
 
         job = store.get_job(job_id)
@@ -1461,14 +1515,16 @@ def create_app(
         queued_id = store.retry_job(job_id, snapshot)
         if queued_id is None:
             raise HTTPException(status_code=409, detail="任务当前无法重跑")
+        request.state.audit_summary = f"重新发起任务 #{job_id} 评审"
         return {"status": "queued", "job_id": queued_id}
 
     @app.post("/api/jobs/{job_id}/notification/retry", dependencies=[admin])
-    def retry_notification(job_id: int) -> dict[str, str]:
+    def retry_notification(job_id: int, request: Request) -> dict[str, str]:
         """只重发终态评审结果，不再次调用模型。"""
 
         if not store.retry_delivery(job_id):
             raise HTTPException(status_code=409, detail="通知当前无法重发")
+        request.state.audit_summary = f"重发任务 #{job_id} 飞书通知"
         return {"status": "pending"}
 
     async def read_webhook_body(request: Request) -> bytes:

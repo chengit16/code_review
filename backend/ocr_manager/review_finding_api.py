@@ -59,6 +59,10 @@ def register_finding_api(app: FastAPI, store: Store, settings: Settings, admin: 
         """提交主身份反馈，要求当前源尝试和最新候选版本，操作者由鉴权上下文注入。"""
 
         apply(job_id, finding_id, payload, payload.verdict, request)
+        verdict_label = {"helpful": "有帮助", "false_positive": "误报", "ignored": "忽略"}.get(
+            payload.verdict, payload.verdict
+        )
+        request.state.audit_summary = f"任务 #{job_id} 发现反馈标记为{verdict_label}"
         return {"verdict": payload.verdict}
 
     @app.delete("/api/jobs/{job_id}/finding-feedback/{finding_id}", dependencies=[admin])
@@ -69,4 +73,5 @@ def register_finding_api(app: FastAPI, store: Store, settings: Settings, admin: 
 
         apply(job_id, finding_id, FindingFeedbackVersion(source_attempt=source_attempt,
               revision=revision), None, request)
+        request.state.audit_summary = f"撤销任务 #{job_id} 发现反馈"
         return {"status": "deleted"}

@@ -445,14 +445,22 @@ export interface ConnectionCheck {
   finished_at: string | null;
 }
 
-/** 管理写操作的路由级审计记录，不包含请求体或密钥。 */
+/** 管理操作与认证审计记录，不包含请求体或密钥。 */
 export interface AuditEntry {
   id: number;
   actor_id: number | null;
   actor_name: string | null;
+  actor_role?: string;
+  client_ip?: string;
+  summary?: string;
   action: string;
+  action_label?: string;
+  category?: "auth" | "gate" | "feedback" | "review" | "config";
+  category_label?: string;
   object_type: string;
+  object_type_label?: string;
   object_id: number | null;
+  target_path?: string | null;
   outcome: string;
   created_at: string;
 }
@@ -463,4 +471,5 @@ export interface AuditPage {
   total: number;
   page: number;
   page_size: number;
+  actors?: string[];
 }

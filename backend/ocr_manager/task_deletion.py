@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ocr_manager.artifact_lock import artifact_lock
+from ocr_manager.audit_logs import extract_client_ip
 from ocr_manager.storage import Store
 
 
@@ -36,6 +37,7 @@ class DeleteTaskResult(BaseModel):
 def delete_task(
     store: Store, job_id: int, expected: DeleteTaskRequest, *,
     actor_id: int | None, actor_name: str, correlation_id: str,
+    actor_role: str = "", client_ip: str = "",
 ) -> DeleteTaskResult:
     """调用方提供已授权身份；串行化领取、重审与删除，任一步失败全部回滚。
 
@@ -97,9 +99,18 @@ def delete_task(
                 removed += 1
         # 3. 成功审计与删除同事务；审计失败不能留下已删除但无操作人记录的数据。
         db.execute("""INSERT INTO audit_log
-            (action,object_type,object_id,outcome,actor_id,actor_name,correlation_id)
-            VALUES('delete_review_job','review_job',?,'success',?,?,?)""",
-            (job_id, actor_id, actor_name, correlation_id))
+            (action,object_type,object_id,outcome,actor_id,actor_name,correlation_id,
+             actor_role,client_ip,summary)
+            VALUES('delete_review_job','review_job',?,'success',?,?,?,?,?,?)""",
+            (
+                job_id,
+                actor_id,
+                actor_name,
+                correlation_id,
+                actor_role[:32],
+                client_ip[:64],
+                f"删除任务 #{job_id}（清理 {findings} 条发现、{removed} 条问题）",
+            ))
     return DeleteTaskResult(job_id=job_id, deleted_findings=findings, deleted_issues=removed)
 
 
@@ -112,9 +123,18 @@ def register_task_deletion(app: FastAPI, store: Store, admin: Any) -> None:
 
         identity = request.state.identity
         try:
-            return delete_task(store, job_id, payload, actor_id=identity["id"],
-                               actor_name=identity["username"],
-                               correlation_id=request.state.request_id)
+            result = delete_task(
+                store,
+                job_id,
+                payload,
+                actor_id=identity["id"],
+                actor_name=identity["username"],
+                correlation_id=request.state.request_id,
+                actor_role=str(identity.get("role") or ""),
+                client_ip=extract_client_ip(request),
+            )
+            request.state.audit_recorded = True
+            return result
         except LookupError as error:
             raise HTTPException(404, str(error)) from error
         except ValueError as error:

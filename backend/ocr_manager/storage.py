@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ocr_manager.artifact_lock import artifact_lock
 from ocr_manager.connection_targets import check_is_current, connection_fingerprint
-from ocr_manager.postgres_schema import LDAP_AUTH_PG_SCHEMA_VERSION
+from ocr_manager.postgres_schema import AUDIT_LOGS_PG_SCHEMA_VERSION
 from ocr_manager.repository_branches import branches, normalize_branches
 from ocr_manager.review_failures import attempt_limit
 from ocr_manager.review_issues import capture_findings
@@ -25,7 +25,7 @@ from ocr_manager.task_issue_summary import attach_task_facts
 if TYPE_CHECKING:
     from ocr_manager.config import Settings
 
-SCHEMA_VERSION = LDAP_AUTH_PG_SCHEMA_VERSION
+SCHEMA_VERSION = AUDIT_LOGS_PG_SCHEMA_VERSION
 
 
 class Store:
@@ -178,37 +178,59 @@ class Store:
         actor_id: int | None = None,
         actor_name: str | None = None,
         correlation_id: str = "",
+        *,
+        actor_role: str = "",
+        client_ip: str = "",
+        summary: str = "",
     ) -> None:
-        """仅记录操作元数据，绝不保存请求体、令牌或外部服务响应。"""
+        """仅记录操作元数据与脱敏摘要，绝不保存请求体、令牌或外部服务响应。"""
 
         with self.connection() as db:
             db.execute(
                 """INSERT INTO audit_log(action, object_type, object_id, outcome,
-                actor_id, actor_name, correlation_id) VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                (action, object_type, object_id, outcome, actor_id, actor_name, correlation_id),
+                actor_id, actor_name, correlation_id, actor_role, client_ip, summary)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    action,
+                    object_type,
+                    object_id,
+                    outcome,
+                    actor_id,
+                    actor_name,
+                    correlation_id,
+                    actor_role[:32],
+                    client_ip[:64],
+                    summary[:300],
+                ),
             )
 
-    def list_audit(self, page: int, page_size: int, q: str = "") -> dict[str, Any]:
-        """只读检索操作人、动作与对象，分页和总数共享快照；不查询请求体。"""
+    def list_audit(
+        self,
+        page: int,
+        page_size: int,
+        q: str = "",
+        *,
+        actor: str = "",
+        category: str = "",
+        outcome: str = "",
+        since: str = "",
+        until: str = "",
+    ) -> dict[str, Any]:
+        """只读检索操作人、分类、时间与动作摘要，分页和总数共享快照；不查询请求体。"""
 
-        keyword = q.strip().lower()
-        where = """WHERE (?='' OR instr(lower(action),?)>0
-            OR instr(lower(COALESCE(actor_name,'')),?)>0
-            OR instr(lower(object_type),?)>0 OR CAST(object_id AS TEXT)=?)"""
-        args = (keyword,) * 5
-        with self.connection() as db:
-            db.execute("BEGIN")
-            total = db.execute(f"SELECT COUNT(*) FROM audit_log {where}", args).fetchone()[0]
-            rows = db.execute(
-                f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ? OFFSET ?",
-                (*args, page_size, (page - 1) * page_size),
-            ).fetchall()
-        return {
-            "items": [dict(row) for row in rows],
-            "total": total,
-            "page": page,
-            "page_size": page_size,
-        }
+        from ocr_manager.audit_logs import query_audit_logs
+
+        return query_audit_logs(
+            self,
+            page=page,
+            page_size=page_size,
+            q=q,
+            actor=actor,
+            category=category,
+            outcome=outcome,
+            since=since,
+            until=until,
+        )
 
     def add_repository(self, values: dict[str, Any]) -> int:
         """持久化项目配置；调用方负责在写入前加密凭据。"""

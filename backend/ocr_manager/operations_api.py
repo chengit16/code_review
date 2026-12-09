@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from cryptography.fernet import InvalidToken
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from starlette.responses import Response
 
 from ocr_manager.attempt_history import attempt_job, compare_results
@@ -255,8 +255,12 @@ def register_operations(app: FastAPI, store: Store, settings: Settings, admin: A
             raise HTTPException(404, "任务不存在") from error
 
     @app.get("/api/jobs/{job_id}/report", dependencies=[admin])
-    def download_report(job_id: int, attempt: int | None = Query(None, ge=1),
-                        recovery_revision: int | None = Query(None, ge=0)) -> Response:
+    def download_report(
+        job_id: int,
+        request: Request,
+        attempt: int | None = Query(None, ge=1),
+        recovery_revision: int | None = Query(None, ge=0),
+    ) -> Response:
         """下载白名单报告；补审需显式版本，原报告保留初审，额外移除当前已知凭据。"""
 
         job = store.get_job(job_id)
@@ -299,6 +303,8 @@ def register_operations(app: FastAPI, store: Store, settings: Settings, admin: A
                         pass  # 已失效密文不会作为明文出现在报告中。
         for secret in sorted(filter(None, secret_values), key=len, reverse=True):
             content = content.replace(json.dumps(secret, ensure_ascii=False)[1:-1], "[REDACTED]")
+        suffix = f"（第 {attempt} 次尝试）" if attempt is not None else ""
+        request.state.audit_summary = f"下载任务 #{job_id} 评审报告{suffix}"
         return Response(content, media_type="application/json", headers={
             "Content-Disposition": f'attachment; filename="review-{job_id}.json"',
             "Cache-Control": "no-store",

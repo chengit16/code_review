@@ -390,6 +390,8 @@ def override_gate(
     actor_name: str,
     reason: str,
     correlation_id: str,
+    actor_role: str = "",
+    client_ip: str = "",
 ) -> dict[str, Any]:
     """管理员填写原因后强制放行当前 MR 提交，仅绑定该 head_sha 并写审计日志。"""
 
@@ -434,9 +436,18 @@ def override_gate(
         )
         db.execute(
             """INSERT INTO audit_log
-            (action, object_type, object_id, outcome, actor_id, actor_name, correlation_id)
-            VALUES ('gitlab_gate_override', 'review_job', ?, 'success', ?, ?, ?)""",
-            (job_id, actor_id, actor_name, correlation_id),
+            (action, object_type, object_id, outcome, actor_id, actor_name, correlation_id,
+             actor_role, client_ip, summary)
+            VALUES ('gitlab_gate_override', 'review_job', ?, 'success', ?, ?, ?, ?, ?, ?)""",
+            (
+                job_id,
+                actor_id,
+                actor_name,
+                correlation_id,
+                actor_role[:32],
+                client_ip[:64],
+                f"强制放行任务 #{job_id}（原因：{clean_reason}）"[:300],
+            ),
         )
         result = read_gate_state(db, job_id)
     assert result is not None
@@ -450,6 +461,8 @@ def revoke_gate_override(
     actor_id: int | None,
     actor_name: str,
     correlation_id: str,
+    actor_role: str = "",
+    client_ip: str = "",
 ) -> dict[str, Any]:
     """撤销当前提交的管理员放行并恢复原阻断门禁状态，写入审计日志。"""
 
@@ -498,9 +511,18 @@ def revoke_gate_override(
         )
         db.execute(
             """INSERT INTO audit_log
-            (action, object_type, object_id, outcome, actor_id, actor_name, correlation_id)
-            VALUES ('gitlab_gate_revoke_override', 'review_job', ?, 'success', ?, ?, ?)""",
-            (job_id, actor_id, actor_name, correlation_id),
+            (action, object_type, object_id, outcome, actor_id, actor_name, correlation_id,
+             actor_role, client_ip, summary)
+            VALUES ('gitlab_gate_revoke_override', 'review_job', ?, 'success', ?, ?, ?, ?, ?, ?)""",
+            (
+                job_id,
+                actor_id,
+                actor_name,
+                correlation_id,
+                actor_role[:32],
+                client_ip[:64],
+                f"撤销任务 #{job_id} 的管理员强制放行",
+            ),
         )
         result = read_gate_state(db, job_id)
     assert result is not None
@@ -611,39 +633,63 @@ def register_gitlab_gate(app: FastAPI, store: Store, admin: Any) -> None:
     ) -> dict[str, Any]:
         """管理员填写原因强制放行当前 MR 提交；仅对该提交 SHA 生效。"""
 
-        identity = getattr(request.state, "auth", None) or {}
-        actor_id = identity.get("user_id") if isinstance(identity, dict) else None
+        from ocr_manager.audit_logs import extract_client_ip
+
+        identity = (
+            getattr(request.state, "identity", None)
+            or getattr(request.state, "auth", None)
+            or {}
+        )
+        raw_id = identity.get("id", identity.get("user_id")) if isinstance(identity, dict) else None
         actor_name = (
             str(identity.get("username") or "管理员") if isinstance(identity, dict) else "管理员"
         )
-        return override_gate(
+        actor_role = str(identity.get("role") or "") if isinstance(identity, dict) else ""
+        result = override_gate(
             store,
             job_id,
-            actor_id=int(actor_id) if isinstance(actor_id, int) else None,
+            actor_id=int(raw_id) if isinstance(raw_id, int) else None,
             actor_name=actor_name,
             reason=payload.reason,
             correlation_id=getattr(request.state, "request_id", ""),
+            actor_role=actor_role,
+            client_ip=extract_client_ip(request),
         )
+        request.state.audit_recorded = True
+        return result
 
     @app.post("/api/jobs/{job_id}/gitlab-gate/revoke-override", dependencies=[admin])
     def post_revoke_override(job_id: int, request: Request) -> dict[str, Any]:
         """撤销管理员强制放行并恢复阻断门禁。"""
 
-        identity = getattr(request.state, "auth", None) or {}
-        actor_id = identity.get("user_id") if isinstance(identity, dict) else None
+        from ocr_manager.audit_logs import extract_client_ip
+
+        identity = (
+            getattr(request.state, "identity", None)
+            or getattr(request.state, "auth", None)
+            or {}
+        )
+        raw_id = identity.get("id", identity.get("user_id")) if isinstance(identity, dict) else None
         actor_name = (
             str(identity.get("username") or "管理员") if isinstance(identity, dict) else "管理员"
         )
-        return revoke_gate_override(
+        actor_role = str(identity.get("role") or "") if isinstance(identity, dict) else ""
+        result = revoke_gate_override(
             store,
             job_id,
-            actor_id=int(actor_id) if isinstance(actor_id, int) else None,
+            actor_id=int(raw_id) if isinstance(raw_id, int) else None,
             actor_name=actor_name,
             correlation_id=getattr(request.state, "request_id", ""),
+            actor_role=actor_role,
+            client_ip=extract_client_ip(request),
         )
+        request.state.audit_recorded = True
+        return result
 
     @app.post("/api/jobs/{job_id}/gitlab-gate/resync", dependencies=[admin])
-    def post_resync(job_id: int) -> dict[str, Any]:
+    def post_resync(job_id: int, request: Request) -> dict[str, Any]:
         """重新排队同步当前 MR 版本的 Commit Status 与汇总评论。"""
 
-        return resync_gate(store, job_id)
+        result = resync_gate(store, job_id)
+        request.state.audit_summary = f"重新同步任务 #{job_id} 门禁状态"
+        return result

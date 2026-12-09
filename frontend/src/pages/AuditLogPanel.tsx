@@ -1,15 +1,65 @@
-/** @description 管理审计只读查询；分页搜索保留在独立 URL 参数，不记录请求内容或凭据。 */
+/** @description 操作日志只读查询；支持按分类、操作人、结果、日期与关键词筛选，不记录请求体或凭据。 */
 import { useQuery } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { Button, DatePicker, Input, Select, Space, Tag } from "antd";
+import dayjs from "dayjs";
+import type { Dayjs } from "dayjs";
+import { RefreshCw, RotateCcw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
-import type { AuditPage } from "../api/types";
-import { ListSearch, ListTime } from "../ui/ListControls";
+import type { AuditEntry, AuditPage } from "../api/types";
+import { ListTime } from "../ui/ListControls";
 import { ListTable } from "../ui/ListTable";
 import { Pagination } from "../ui/Pagination";
 import { QueryState } from "../ui/QueryState";
 
-/** 隐藏维护视图不轮询；审计不可在列表修改，授权仍由服务端负责。 */
+const CATEGORY_OPTIONS = [
+  { value: "", label: "全部类型" },
+  { value: "auth", label: "登录认证" },
+  { value: "gate", label: "门禁操作" },
+  { value: "feedback", label: "评审反馈" },
+  { value: "review", label: "评审任务" },
+  { value: "config", label: "系统配置" },
+];
+
+const OUTCOME_OPTIONS = [
+  { value: "", label: "全部结果" },
+  { value: "success", label: "成功" },
+  { value: "failed", label: "失败" },
+];
+
+const CATEGORY_COLORS: Record<string, string> = {
+  auth: "cyan",
+  gate: "volcano",
+  feedback: "green",
+  review: "blue",
+  config: "purple",
+};
+
+const ROLE_LABELS: Record<string, { label: string; color?: string }> = {
+  admin: { label: "管理员", color: "blue" },
+  reviewer: { label: "普通研发" },
+  reader: { label: "只读" },
+};
+
+function toUtcBoundary(dateText: string, endOfDay: boolean): string {
+  if (!dateText) return "";
+  const parsed = dayjs(dateText, "YYYY-MM-DD", true);
+  if (!parsed.isValid()) return "";
+  const boundary = endOfDay ? parsed.endOf("day") : parsed.startOf("day");
+  return boundary.toDate().toISOString().slice(0, 19).replace("T", " ");
+}
+
+function formatOutcome(outcome: string): { label: string; color: string } {
+  if (outcome === "success") return { label: "成功", color: "success" };
+  if (outcome === "http_401") return { label: "认证失败", color: "error" };
+  if (outcome === "http_403") return { label: "无权限", color: "warning" };
+  if (outcome.startsWith("http_")) return { label: `失败 (${outcome.slice(5)})`, color: "error" };
+  return { label: outcome || "失败", color: "error" };
+}
+
+/** 隐藏维护视图不轮询；审计不可在列表修改，权限校验始终由服务端执行。 */
 export function AuditLogPanel({ token, active = true, embedded = false }: {
   /** 内存会话。 */ token: string;
   /** 当前分区可见时读取。 */ active?: boolean;
@@ -19,22 +69,221 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
   const page = Math.max(1, Number(params.get("audit_page")) || 1);
   const pageSize = [25, 50, 100].includes(Number(params.get("audit_page_size"))) ? Number(params.get("audit_page_size")) : 25;
   const q = params.get("audit_q") ?? "";
-  const query = useQuery({ queryKey: ["audit-logs", page, pageSize, q], enabled: active,
-    queryFn: ({ signal }) => apiRequest<AuditPage>(token, `/api/audit-logs?${new URLSearchParams({ page: String(page), page_size: String(pageSize), q })}`, { signal }), refetchInterval: active ? 10000 : false });
-  function update(key: string, value: string) {
-    const next = new URLSearchParams(params); if (value) next.set(`audit_${key}`, value); else next.delete(`audit_${key}`);
-    if (key !== "page") next.delete("audit_page"); setParams(next);
+  const actor = params.get("audit_actor") ?? "";
+  const category = params.get("audit_category") ?? "";
+  const outcome = params.get("audit_outcome") ?? "";
+  const fromDate = params.get("audit_from") ?? "";
+  const toDate = params.get("audit_to") ?? "";
+  const [searchDraft, setSearchDraft] = useState(q);
+
+  useEffect(() => { setSearchDraft(q); }, [q]);
+
+  const since = toUtcBoundary(fromDate, false);
+  const until = toUtcBoundary(toDate, true);
+
+  const query = useQuery({
+    queryKey: ["audit-logs", page, pageSize, q, actor, category, outcome, since, until],
+    enabled: active,
+    queryFn: ({ signal }) => {
+      const search = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+      if (q) search.set("q", q);
+      if (actor) search.set("actor", actor);
+      if (category) search.set("category", category);
+      if (outcome) search.set("outcome", outcome);
+      if (since) search.set("since", since);
+      if (until) search.set("until", until);
+      return apiRequest<AuditPage>(token, `/api/audit-logs?${search}`, { signal });
+    },
+    refetchInterval: active ? 15000 : false,
+  });
+
+  function updateMany(patch: Record<string, string>, resetPage = true) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value) next.set(`audit_${key}`, value);
+      else next.delete(`audit_${key}`);
+    }
+    if (resetPage) next.delete("audit_page");
+    setParams(next);
   }
-  return <section className="section list-surface">{!embedded && <div className="section-head"><h2>管理操作审计</h2><span>{query.error ? "—" : query.data?.total ?? "—"} 条</span></div>}
-    <div className="list-toolbar"><ListSearch key={q} label="搜索审计" value={q} onSearch={(value) => update("q", value)} placeholder="操作人、动作、对象类型或编号" />{embedded && <span className="list-secondary">共 {query.error ? "—" : query.data?.total ?? "—"} 条</span>}</div>
-    <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
-    <ListTable rowKey="id" dataSource={query.data?.items ?? []} loading={query.isFetching} pagination={false} scroll={{ x: 750 }} locale={{ emptyText: query.error ? "无法读取审计" : "暂无匹配操作" }} columns={[
-      { title: "时间", key: "time", width: 140, render: (_, entry) => <ListTime value={entry.created_at} /> },
-      { title: "操作者", key: "actor", width: 130, render: (_, entry) => entry.actor_name ?? "旧记录" },
-      { title: "操作", dataIndex: "action", key: "action" },
-      { title: "对象", key: "object", render: (_, entry) => `${entry.object_type}${entry.object_id !== null ? ` #${entry.object_id}` : ""}` },
-      { title: "结果", key: "outcome", width: 100, render: (_, entry) => entry.outcome === "success" ? "成功" : entry.outcome },
-    ]} />
-    <Pagination label="审计日志分页" total={query.error ? undefined : query.data?.total} page={page} pageSize={pageSize} disabled={query.isFetching || !!query.error} onPage={(value) => update("page", String(value))} onPageSize={(value) => update("page_size", String(value))} />
-  </section>;
+
+  function resetFilters() {
+    setSearchDraft("");
+    updateMany({ q: "", actor: "", category: "", outcome: "", from: "", to: "" });
+  }
+
+  const hasFilters = Boolean(q || actor || category || outcome || fromDate || toDate);
+  const rangeValue: [Dayjs | null, Dayjs | null] | null = fromDate || toDate
+    ? [fromDate ? dayjs(fromDate, "YYYY-MM-DD") : null, toDate ? dayjs(toDate, "YYYY-MM-DD") : null]
+    : null;
+  const actorOptions = Array.from(new Set([...(query.data?.actors ?? []), ...(actor ? [actor] : [])]))
+    .map((name) => ({ value: name, label: name }));
+
+  function renderObject(entry: AuditEntry) {
+    const typeLabel = entry.object_type_label || entry.object_type;
+    const objectText = entry.object_id !== null ? `${typeLabel} #${entry.object_id}` : typeLabel;
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <div>
+          {entry.target_path
+            ? <Link to={entry.target_path}>{objectText}</Link>
+            : <span>{objectText}</span>}
+        </div>
+        {entry.summary && (
+          <span style={{ color: "var(--muted)", fontSize: 12 }}>{entry.summary}</span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <section className="section list-surface">
+      {!embedded && (
+        <div className="section-head">
+          <h2>操作记录</h2>
+          <span>{query.error ? "—" : `${query.data?.total ?? "—"} 条`}</span>
+        </div>
+      )}
+      <div className="list-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
+        <Select
+          aria-label="操作类型"
+          value={category}
+          onChange={(value) => updateMany({ category: value ?? "" })}
+          options={CATEGORY_OPTIONS}
+          style={{ width: 124 }}
+        />
+        <Select
+          aria-label="操作人"
+          showSearch
+          allowClear
+          placeholder="全部操作人"
+          value={actor || undefined}
+          onChange={(value) => updateMany({ actor: value ?? "" })}
+          options={actorOptions}
+          style={{ width: 150 }}
+        />
+        <Select
+          aria-label="操作结果"
+          value={outcome}
+          onChange={(value) => updateMany({ outcome: value ?? "" })}
+          options={OUTCOME_OPTIONS}
+          style={{ width: 112 }}
+        />
+        <DatePicker.RangePicker
+          aria-label="操作日期"
+          allowClear
+          value={rangeValue}
+          placeholder={["开始日期", "结束日期"]}
+          onChange={(dates) => {
+            updateMany({
+              from: dates?.[0] ? dates[0].format("YYYY-MM-DD") : "",
+              to: dates?.[1] ? dates[1].format("YYYY-MM-DD") : "",
+            });
+          }}
+        />
+        <Input.Search
+          aria-label="搜索操作日志"
+          allowClear
+          value={searchDraft}
+          onChange={(event) => {
+            const val = event.target.value;
+            setSearchDraft(val);
+            if (!val && q) updateMany({ q: "" });
+          }}
+          onSearch={(value) => updateMany({ q: value.trim() })}
+          placeholder="操作人、动作、摘要或 IP"
+          style={{ width: 220 }}
+        />
+        <Space size={6}>
+          {hasFilters && (
+            <Button icon={<RotateCcw size={14} />} onClick={resetFilters}>
+              重置
+            </Button>
+          )}
+          <Button
+            icon={<RefreshCw size={14} />}
+            loading={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            刷新
+          </Button>
+        </Space>
+        {embedded && <span className="list-secondary">共 {query.error ? "—" : query.data?.total ?? "—"} 条</span>}
+      </div>
+      <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
+      <ListTable
+        rowKey="id"
+        dataSource={query.data?.items ?? []}
+        loading={query.isFetching}
+        pagination={false}
+        scroll={{ x: 900 }}
+        locale={{ emptyText: query.error ? "无法读取操作日志" : "暂无匹配记录" }}
+        columns={[
+          {
+            title: "时间",
+            key: "time",
+            width: 150,
+            render: (_, entry) => <ListTime value={entry.created_at} />,
+          },
+          {
+            title: "操作人",
+            key: "actor",
+            width: 170,
+            render: (_, entry) => {
+              const roleMeta = entry.actor_role ? ROLE_LABELS[entry.actor_role] : undefined;
+              return (
+                <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                  <Space size={6} wrap>
+                    <span style={{ fontWeight: 500 }}>{entry.actor_name || "匿名"}</span>
+                    {roleMeta && <Tag color={roleMeta.color} style={{ marginInlineEnd: 0 }}>{roleMeta.label}</Tag>}
+                  </Space>
+                  {entry.client_ip && (
+                    <span style={{ color: "var(--muted)", fontSize: 12 }}>{entry.client_ip}</span>
+                  )}
+                </div>
+              );
+            },
+          },
+          {
+            title: "操作",
+            key: "action",
+            width: 220,
+            render: (_, entry) => (
+              <Space size={6} wrap title={entry.action}>
+                {entry.category_label && (
+                  <Tag color={CATEGORY_COLORS[entry.category ?? ""] ?? "default"} style={{ marginInlineEnd: 0 }}>
+                    {entry.category_label}
+                  </Tag>
+                )}
+                <span>{entry.action_label || entry.action}</span>
+              </Space>
+            ),
+          },
+          {
+            title: "对象与详情",
+            key: "object",
+            render: (_, entry) => renderObject(entry),
+          },
+          {
+            title: "结果",
+            key: "outcome",
+            width: 110,
+            render: (_, entry) => {
+              const badge = formatOutcome(entry.outcome);
+              return <Tag color={badge.color} style={{ marginInlineEnd: 0 }}>{badge.label}</Tag>;
+            },
+          },
+        ]}
+      />
+      <Pagination
+        label="操作日志分页"
+        total={query.error ? undefined : query.data?.total}
+        page={page}
+        pageSize={pageSize}
+        disabled={query.isFetching || !!query.error}
+        onPage={(value) => updateMany({ page: String(value) }, false)}
+        onPageSize={(value) => updateMany({ page_size: String(value) })}
+      />
+    </section>
+  );
 }

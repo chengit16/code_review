@@ -1,7 +1,7 @@
 /** @description 管理台路由、会话与主导航；凭据只保留在内存中。 */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Bot, GitPullRequest, LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ScrollText, Settings2, ShieldCheck, Wrench, X } from "lucide-react";
+import { Activity, Bot, GitPullRequest, History, LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ScrollText, Settings2, ShieldCheck, Wrench, X } from "lucide-react";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createBrowserRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 
@@ -15,6 +15,7 @@ import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 
 // 较重的配置和详情按路由加载，避免首页一次下载全部表单与历史报告代码。
 const AgentCapabilitySettings = lazy(() => import("../pages/agentCapabilities/AgentCapabilitySettings").then((module) => ({ default: module.AgentCapabilitySettings })));
+const AuditLogsPage = lazy(() => import("../pages/AuditLogsPage").then((module) => ({ default: module.AuditLogsPage })));
 const ConfigHistoryPage = lazy(() => import("../pages/ConfigHistoryPage").then((module) => ({ default: module.ConfigHistoryPage })));
 const EventCenterPage = lazy(() => import("../pages/EventCenterPage").then((module) => ({ default: module.EventCenterPage })));
 const JobDetailPage = lazy(() => import("../pages/JobDetailPage").then((module) => ({ default: module.JobDetailPage })));
@@ -63,6 +64,7 @@ const managementLinks: NavItem[] = [
   { to: "/review-rules", label: "评审规则", icon: ScrollText, adminOnly: true },
   { to: "/agent", label: "自建 Agent", icon: Bot, adminOnly: true },
   { to: "/operations", label: "运行监控", icon: Wrench, adminOnly: true },
+  { to: "/audit-logs", label: "操作日志", icon: History, adminOnly: true },
   { to: "/settings", label: "系统设置", icon: Settings2, adminOnly: true },
 ];
 
@@ -228,6 +230,7 @@ export function Workspace({ token, role, username, authMode, worker, onLogout }:
             <Route path="/premerge" element={<PremergePage token={token} />} />
             <Route path="/jobs/:id" element={<JobDetailPage token={token} canEdit={role === "admin"} canOperate={role === "admin" || role === "reviewer"} canFeedback={role === "admin" || role === "reviewer"} />} />
             <Route path="/operations" element={role === "admin" ? <OperationsPage token={token} /> : <Navigate to="/" replace />} />
+            <Route path="/audit-logs" element={role === "admin" ? <AuditLogsPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/improvements/*" element={<Navigate to={role === "admin" ? "/operations" : "/"} replace />} />
             <Route path="/settings" element={role === "admin" ? <SystemSettingsPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/review-rules" element={role === "admin" ? <ReviewRulesPage token={token} /> : <Navigate to="/" replace />} />

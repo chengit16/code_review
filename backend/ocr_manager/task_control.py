@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from cryptography.fernet import InvalidToken
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ocr_manager.config import Settings
@@ -54,16 +54,17 @@ def register_task_control(app: FastAPI, store: Store, settings: Settings, admin:
     register_task_deletion(app, store, admin)
 
     @app.post("/api/jobs/{job_id}/cancel", dependencies=[admin])
-    def cancel(job_id: int) -> dict[str, str]:
+    def cancel(job_id: int, request: Request) -> dict[str, str]:
         """任务已结束时拒绝停止；成功只表示停止请求已持久化。"""
 
         status = cancel_job(store, job_id)
         if status is None:
             raise HTTPException(409, "任务已结束或不存在")
+        request.state.audit_summary = f"取消评审任务 #{job_id}"
         return {"status": status}
 
     @app.post("/api/jobs/batch-retry", dependencies=[admin])
-    def batch_retry(payload: BatchIds) -> list[dict[str, Any]]:
+    def batch_retry(payload: BatchIds, request: Request) -> list[dict[str, Any]]:
         """每条记录按当前配置重审，失败项保留可读原因。"""
 
         from ocr_manager.worker import config_hash
@@ -90,6 +91,8 @@ def register_task_control(app: FastAPI, store: Store, settings: Settings, admin:
                 )
             except (ValueError, InvalidToken):
                 result.append({"id": job_id, "status": "rejected", "error": "评审配置不可用"})
+        queued_count = sum(1 for item in result if item["status"] == "queued")
+        request.state.audit_summary = f"批量重审任务（成功入队 {queued_count}/{len(result)} 条）"
         return result
 
     @app.post("/api/repositories/{repository_id}/mrs/batch-enqueue", dependencies=[admin])

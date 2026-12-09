@@ -120,4 +120,11 @@ def register_review_findings(app: FastAPI, store: Store, admin: Any) -> None:
             except LookupError:
                 results.append({"finding_id": target.finding_id, "status": "not_found",
                                 "code": "finding_or_feedback_not_found"})
-        return {"results": results, "updated": sum(row["status"] == "updated" for row in results)}
+        updated_count = sum(row["status"] == "updated" for row in results)
+        verdict_label = {"helpful": "有帮助", "false_positive": "误报", "ignored": "忽略"}.get(
+            payload.verdict, payload.verdict
+        )
+        request.state.audit_summary = (
+            f"批量标记 {updated_count}/{len(payload.targets)} 条发现为{verdict_label}"
+        )
+        return {"results": results, "updated": updated_count}
