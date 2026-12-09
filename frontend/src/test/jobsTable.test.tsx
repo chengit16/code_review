@@ -29,7 +29,10 @@ function show(item: ReviewJob) {
 }
 
 it("问题被忽略仍按独立价值反馈展示，只保留反馈完成状态", () => {
-  show(job);
+  show({ ...job, source: "push", target_branch: "test" });
+  expect(screen.getByRole("link", { name: "查看任务 1" })).toBeVisible();
+  expect(screen.queryByText(/目标分支 Push/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/aaaaaaaa/)).not.toBeInTheDocument();
   expect(screen.getByText("有帮助 1 · 误报 0 · 忽略 0")).toBeVisible();
   expect(screen.getByLabelText("反馈进度：反馈完成 1/1")).toBeVisible();
   expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();
