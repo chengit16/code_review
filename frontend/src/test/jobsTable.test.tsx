@@ -40,10 +40,11 @@ it("问题被忽略仍按独立价值反馈展示，只保留反馈完成状态"
   expect(screen.queryByText(/修复 1/)).not.toBeInTheDocument();
 });
 
-it("缺失反馈投影显示待核实，不将问题忽略数当作反馈", () => {
+it("缺失反馈投影不展示反馈待核实，也不将问题忽略数当作反馈", () => {
   show({ ...job, feedback_summary: undefined, issue_summary: { ...summary, complete: false, unknown_count: 1 } });
-  expect(screen.getByText("反馈待核实")).toBeVisible();
-  expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();
+  expect(screen.getByText("1 条发现 · 最高高危")).toBeVisible();
+  expect(screen.queryByText("反馈待核实")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/^反馈进度|^问题处置/)).not.toBeInTheDocument();
   expect(screen.queryByText(/已处理/)).not.toBeInTheDocument();
 });
 

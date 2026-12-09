@@ -49,27 +49,28 @@ it.each([
   undefined, { ...feedback, available: false }, { ...feedback, total: null },
   { ...feedback, total: 7 }, { ...feedback, unmarked: -1 }, { ...feedback, helpful: 0.5 },
   { ...feedback, helpful: 1 }, { ...feedback, ignored: Number.NaN },
-])("反馈数据缺失或不一致时不补零或显示完成：%j", (value) => {
+])("反馈数据缺失或不一致时不补零、不展示反馈待核实：%j", (value) => {
   render(<IssueSummary job={{ ...job, feedback_summary: value }} />);
-  expect(screen.getByText("反馈待核实")).toBeVisible();
+  expect(screen.getByText("8 条发现 · 最高高危")).toBeVisible();
+  expect(screen.queryByText("反馈待核实")).not.toBeInTheDocument();
   expect(screen.queryByText(/反馈完成|有帮助/)).not.toBeInTheDocument();
-  expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/^反馈进度|^问题处置/)).not.toBeInTheDocument();
 });
 
-it("问题关联未知不影响独立反馈进度，部分覆盖仍保留范围提示", () => {
+it("问题关联未知不影响独立反馈进度，且不展示仅当前已发现范围副标题", () => {
   const view = render(<IssueSummary job={{ ...job, issue_summary: { ...issues, complete: false, open_count: 3, unknown_count: 5 } }} />);
   expect(screen.getByText("待反馈 · 剩 8 条")).toBeVisible();
   expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();
   view.rerender(<IssueSummary job={{ ...job, status: "partial",
     issue_summary: { ...issues, coverage_complete: false },
     feedback_summary: { ...feedback, helpful: 8, unmarked: 0 } }} />);
-  expect(screen.getByText("仅当前已发现范围")).toBeVisible();
+  expect(screen.queryByText("仅当前已发现范围")).not.toBeInTheDocument();
   expect(screen.getByText("反馈完成 8/8")).toBeVisible();
 });
 
-it.each(["coverage_limited", "coverage_complete"] as const)("%s 范围受限时继续提示", (field) => {
+it.each(["coverage_limited", "coverage_complete"] as const)("%s 范围受限时不再展示多余范围提示", (field) => {
   render(<IssueSummary job={{ ...job, issue_summary: { ...issues, [field]: field === "coverage_limited" } }} />);
-  expect(screen.getByText("仅当前已发现范围")).toBeVisible();
+  expect(screen.queryByText("仅当前已发现范围")).not.toBeInTheDocument();
 });
 
 it("完整无发现不绘制人工完成标识，范围受限或计数缺失不能暗示无问题", () => {
