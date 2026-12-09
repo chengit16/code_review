@@ -40,14 +40,32 @@ const sampleResponse = {
       category: "auth",
       category_label: "登录认证",
       object_type: "auth",
-      object_type_label: "账号认证",
+      object_type_label: "",
       object_id: null,
-      target_path: "/settings?tab=users",
+      target_path: null,
       outcome: "http_401",
       created_at: "2026-12-09 09:20:00",
     },
+    {
+      id: 199,
+      actor_id: 2,
+      actor_name: "chendong",
+      actor_role: "",
+      client_ip: "",
+      summary: "",
+      action: "PUT /api/jobs/{job_id}/finding-feedback/{finding_id}",
+      action_label: "提交发现反馈",
+      category: "feedback",
+      category_label: "评审反馈",
+      object_type: "review_job",
+      object_type_label: "评审任务",
+      object_id: 1091,
+      target_path: "/jobs/1091",
+      outcome: "http_409",
+      created_at: "2026-12-09 09:10:00",
+    },
   ],
-  total: 2,
+  total: 3,
   page: 1,
   page_size: 25,
   actors: ["chendong", "ghost_user"],
@@ -80,12 +98,14 @@ describe("操作日志页面", () => {
     );
 
     expect(await screen.findByText("强制放行门禁")).toBeInTheDocument();
-    expect(screen.getByText("chendong")).toBeInTheDocument();
+    expect(screen.getAllByText("chendong").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("10.8.0.12")).toBeInTheDocument();
     expect(screen.getByText("强制放行任务 #1077（原因：紧急发布已线下确认）")).toBeInTheDocument();
     const jobLink = screen.getByRole("link", { name: "评审任务 #1077" });
     expect(jobLink).toHaveAttribute("href", "/jobs/1077");
     expect(screen.getByText("认证失败")).toBeInTheDocument();
+    expect(screen.getByText("状态冲突")).toBeInTheDocument();
+    expect(screen.getByText("共 3 条")).toBeInTheDocument();
 
     const user = userEvent.setup();
     const searchInput = screen.getByRole("searchbox", { name: "搜索操作日志" });

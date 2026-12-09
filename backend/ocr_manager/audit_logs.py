@@ -160,10 +160,32 @@ def classify_audit_category(action: str, object_type: str) -> str:
     return "config"
 
 
-def resolve_target_path(action: str, object_type: str, object_id: int | None) -> str | None:
-    """生成前端可直达的目标页面路径；已删除任务不返回失效链接。"""
+ROLE_LABELS: dict[str, str] = {
+    "admin": "管理员",
+    "reviewer": "普通研发",
+    "reader": "只读",
+}
 
-    if action in {"delete_review_job", "DELETE /api/jobs/{job_id}"}:
+
+def format_role_label(role: str) -> str:
+    """将内部角色键转为可读中文名称，未知值保留原文。"""
+
+    return ROLE_LABELS.get(role, role)
+
+
+def _localize_summary_roles(summary: str) -> str:
+    """将历史摘要中的英文角色键统一替换为中文，提升可读性。"""
+
+    localized = summary
+    for key, label in ROLE_LABELS.items():
+        localized = localized.replace(f"角色：{key}", f"角色：{label}")
+    return localized
+
+
+def resolve_target_path(action: str, object_type: str, object_id: int | None) -> str | None:
+    """生成前端可直达的目标页面路径；已删除任务与登录/登出动作不返回冗余链接。"""
+
+    if action in {"delete_review_job", "DELETE /api/jobs/{job_id}", *AUTH_ACTIONS}:
         return None
     if object_type == "review_job" and object_id is not None:
         return f"/jobs/{object_id}"
@@ -188,6 +210,18 @@ def resolve_target_path(action: str, object_type: str, object_id: int | None) ->
     return None
 
 
+def _resolve_object_type_label(action: str, object_type: str, object_id: int | None) -> str:
+    """按动作语义精简对象名称；无具体对象的登录或历史泛化管理记录留空，由摘要或占位符呈现。"""
+
+    if action in AUTH_ACTIONS:
+        return ""
+    if object_type == "auth" and object_id is not None:
+        return "账号"
+    if object_type == "management" and object_id is None:
+        return ""
+    return OBJECT_TYPE_LABELS.get(object_type, object_type)
+
+
 def describe_audit_entry(row: dict[str, Any]) -> dict[str, Any]:
     """补充可读的中文操作名、分类、对象名称与跳转链接，不暴露敏感信息。"""
 
@@ -199,11 +233,11 @@ def describe_audit_entry(row: dict[str, Any]) -> dict[str, Any]:
         **row,
         "actor_role": str(row.get("actor_role") or ""),
         "client_ip": str(row.get("client_ip") or ""),
-        "summary": str(row.get("summary") or ""),
+        "summary": _localize_summary_roles(str(row.get("summary") or "")),
         "action_label": ACTION_LABELS.get(action, action),
         "category": category,
         "category_label": CATEGORY_LABELS[category],
-        "object_type_label": OBJECT_TYPE_LABELS.get(object_type, object_type),
+        "object_type_label": _resolve_object_type_label(action, object_type, object_id),
         "target_path": resolve_target_path(action, object_type, object_id),
     }
 

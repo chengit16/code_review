@@ -130,7 +130,7 @@ def test_login_failure_logout_report_download_and_filters(
     assert "audit_dev" in body["actors"]
     assert "mystery_user" in body["actors"]
 
-    # 失败登录记录验证
+    # 失败登录记录验证（不渲染冗余对象链接）
     failed_auth = client.get(
         "/api/audit-logs?category=auth&outcome=failed&actor=mystery_user",
         headers=admin_headers,
@@ -141,7 +141,17 @@ def test_login_failure_logout_report_download_and_filters(
     assert entry["category"] == "auth"
     assert entry["client_ip"] == "192.168.1.99"
     assert entry["outcome"] == "http_401"
+    assert entry["object_type_label"] == ""
+    assert entry["target_path"] is None
     assert "登录失败" in entry["summary"]
+
+    # 新增账号摘要角色名已中文化
+    user_logs = client.get(
+        "/api/audit-logs?category=config&q=新增账号",
+        headers=admin_headers,
+    ).json()
+    assert any("角色：管理员" in item["summary"] for item in user_logs["items"])
+    assert any("角色：普通研发" in item["summary"] for item in user_logs["items"])
 
     # 报告下载记录验证（支持中文动作名搜索 + 目标链接）
     report_logs = client.get(

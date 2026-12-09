@@ -13,6 +13,7 @@ from cryptography.fernet import InvalidToken
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from ocr_manager.audit_logs import format_role_label
 from ocr_manager.ldap_auth import (
     LdapRuntimeConfig,
     LdapTestError,
@@ -446,7 +447,9 @@ def register_auth(
                 VALUES(?,?,?)""", (payload.username, password_hash, payload.role))
             user = db.execute("SELECT * FROM management_users WHERE id=?",
                               (cursor.lastrowid,)).fetchone()
-        request.state.audit_summary = f"新增账号 {payload.username}（角色：{payload.role}）"
+        request.state.audit_summary = (
+            f"新增账号 {payload.username}（角色：{format_role_label(payload.role)}）"
+        )
         return public_user(dict(user))
 
     @app.post("/api/auth/users/{user_id}")
@@ -478,8 +481,9 @@ def register_auth(
             db.execute("DELETE FROM management_sessions WHERE user_id=?", (user_id,))
             updated = db.execute("SELECT * FROM management_users WHERE id=?", (user_id,)).fetchone()
         state_text = "启用" if updated["enabled"] else "停用"
+        role_label = format_role_label(str(updated["role"]))
         request.state.audit_summary = (
-            f"修改账号 {updated['username']}（角色：{updated['role']}，{state_text}）"
+            f"修改账号 {updated['username']}（角色：{role_label}，{state_text}）"
         )
         return public_user(dict(updated))
 
@@ -573,7 +577,7 @@ def register_auth(
             )
         action_prefix = "启用" if payload.enabled else "停用"
         request.state.audit_summary = (
-            f"{action_prefix} OpenLDAP 登录（默认角色：{payload.default_role}）"
+            f"{action_prefix} OpenLDAP 登录（默认角色：{format_role_label(payload.default_role)}）"
         )
         return _public_ldap_settings(saved)
 

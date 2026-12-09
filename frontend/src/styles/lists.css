@@ -58,6 +58,17 @@
 .list-conditions .ant-tag-content { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .compact-list-table .list-cell-content .ant-btn-link { padding-inline: 4px; white-space: nowrap; }
 .list-surface .issue-filter-grid { grid-template-columns: minmax(140px, 1fr) minmax(140px, 1fr) minmax(240px, 1.6fr) auto; }
+.audit-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.audit-toolbar-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.audit-toolbar-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex-shrink: 0; }
+.audit-date-range { width: 236px; }
+.audit-toolbar .ant-picker-input > input { min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.audit-toolbar .ant-input-search .ant-input { min-height: 0; }
+.audit-total-count { color: var(--color-muted, #646a73); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 600px) {
+  .audit-toolbar-filters, .audit-toolbar-actions { width: 100%; }
+  .audit-date-range { width: 100%; }
+}
 .list-surface .issue-summary-button { display: grid; justify-items: start; gap: 5px; border: 0; padding: 0; background: transparent; color: var(--color-ink); text-align: left; cursor: pointer; }
 .list-surface .issue-summary-button strong { line-height: 1.6; }
 @media (max-width: 1000px) {

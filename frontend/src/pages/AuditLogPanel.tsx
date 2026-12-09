@@ -51,19 +51,27 @@ function toUtcBoundary(dateText: string, endOfDay: boolean): string {
   return boundary.toDate().toISOString().slice(0, 19).replace("T", " ");
 }
 
-function formatOutcome(outcome: string): { label: string; color: string } {
+function formatOutcome(outcome: string): { label: string; color: string; title?: string } {
   if (outcome === "success") return { label: "成功", color: "success" };
-  if (outcome === "http_401") return { label: "认证失败", color: "error" };
-  if (outcome === "http_403") return { label: "无权限", color: "warning" };
-  if (outcome.startsWith("http_")) return { label: `失败 (${outcome.slice(5)})`, color: "error" };
-  return { label: outcome || "失败", color: "error" };
+  if (outcome === "http_401") return { label: "认证失败", color: "error", title: "HTTP 401" };
+  if (outcome === "http_403") return { label: "无权限", color: "warning", title: "HTTP 403" };
+  if (outcome === "http_404") return { label: "对象不存在", color: "warning", title: "HTTP 404" };
+  if (outcome === "http_409") return { label: "状态冲突", color: "warning", title: "HTTP 409" };
+  if (outcome === "http_422") return { label: "参数无效", color: "warning", title: "HTTP 422" };
+  if (outcome.startsWith("http_5")) {
+    return { label: "服务异常", color: "error", title: `HTTP ${outcome.slice(5)}` };
+  }
+  if (outcome.startsWith("http_")) {
+    return { label: `失败 (${outcome.slice(5)})`, color: "error", title: `HTTP ${outcome.slice(5)}` };
+  }
+  return { label: outcome || "失败", color: "error", title: outcome || undefined };
 }
 
 /** 隐藏维护视图不轮询；审计不可在列表修改，权限校验始终由服务端执行。 */
-export function AuditLogPanel({ token, active = true, embedded = false }: {
+export function AuditLogPanel({ token, active = true }: {
   /** 内存会话。 */ token: string;
   /** 当前分区可见时读取。 */ active?: boolean;
-  /** 嵌入折叠面板时省略重复标题。 */ embedded?: boolean;
+  /** 保留接口兼容；独立页与嵌入面板均采用紧凑工具栏展示总条数。 */ embedded?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get("audit_page")) || 1);
@@ -118,19 +126,31 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
     : null;
   const actorOptions = Array.from(new Set([...(query.data?.actors ?? []), ...(actor ? [actor] : [])]))
     .map((name) => ({ value: name, label: name }));
+  const totalText = query.error
+    ? "共 — 条"
+    : query.data?.total !== undefined
+      ? `共 ${query.data.total.toLocaleString("zh-CN")} 条`
+      : "共 — 条";
 
   function renderObject(entry: AuditEntry) {
-    const typeLabel = entry.object_type_label || entry.object_type;
-    const objectText = entry.object_id !== null ? `${typeLabel} #${entry.object_id}` : typeLabel;
+    const typeLabel = entry.object_type_label !== undefined ? entry.object_type_label : entry.object_type;
+    const objectText = typeLabel
+      ? (entry.object_id !== null ? `${typeLabel} #${entry.object_id}` : typeLabel)
+      : "";
+    const summary = entry.summary?.trim() || "";
+    if (!objectText && !summary) {
+      return <span style={{ color: "var(--color-muted, #8c8c8c)" }}>—</span>;
+    }
+    if (!objectText) {
+      return <span>{summary}</span>;
+    }
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <div>
-          {entry.target_path
-            ? <Link to={entry.target_path}>{objectText}</Link>
-            : <span>{objectText}</span>}
-        </div>
-        {entry.summary && (
-          <span style={{ color: "var(--muted)", fontSize: 12 }}>{entry.summary}</span>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px" }}>
+        {entry.target_path
+          ? <Link to={entry.target_path} style={{ fontWeight: 500 }}>{objectText}</Link>
+          : <span>{objectText}</span>}
+        {summary && (
+          <span style={{ color: "var(--color-muted, #646a73)", fontSize: 12.5 }}>{summary}</span>
         )}
       </div>
     );
@@ -138,63 +158,61 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
 
   return (
     <section className="section list-surface">
-      {!embedded && (
-        <div className="section-head">
-          <h2>操作记录</h2>
-          <span>{query.error ? "—" : `${query.data?.total ?? "—"} 条`}</span>
+      <div className="audit-toolbar">
+        <div className="audit-toolbar-filters">
+          <Select
+            aria-label="操作类型"
+            value={category}
+            onChange={(value) => updateMany({ category: value ?? "" })}
+            options={CATEGORY_OPTIONS}
+            style={{ width: 118 }}
+          />
+          <Select
+            aria-label="操作人"
+            showSearch
+            allowClear
+            placeholder="全部操作人"
+            value={actor || undefined}
+            onChange={(value) => updateMany({ actor: value ?? "" })}
+            options={actorOptions}
+            style={{ width: 140 }}
+          />
+          <Select
+            aria-label="操作结果"
+            value={outcome}
+            onChange={(value) => updateMany({ outcome: value ?? "" })}
+            options={OUTCOME_OPTIONS}
+            style={{ width: 108 }}
+          />
+          <DatePicker.RangePicker
+            aria-label="操作日期"
+            className="audit-date-range"
+            allowClear
+            value={rangeValue}
+            placeholder={["开始日期", "结束日期"]}
+            onChange={(dates) => {
+              updateMany({
+                from: dates?.[0] ? dates[0].format("YYYY-MM-DD") : "",
+                to: dates?.[1] ? dates[1].format("YYYY-MM-DD") : "",
+              });
+            }}
+          />
+          <Input.Search
+            aria-label="搜索操作日志"
+            allowClear
+            value={searchDraft}
+            onChange={(event) => {
+              const val = event.target.value;
+              setSearchDraft(val);
+              if (!val && q) updateMany({ q: "" });
+            }}
+            onSearch={(value) => updateMany({ q: value.trim() })}
+            placeholder="搜索操作人、动作或 IP"
+            style={{ width: 268 }}
+          />
         </div>
-      )}
-      <div className="list-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
-        <Select
-          aria-label="操作类型"
-          value={category}
-          onChange={(value) => updateMany({ category: value ?? "" })}
-          options={CATEGORY_OPTIONS}
-          style={{ width: 124 }}
-        />
-        <Select
-          aria-label="操作人"
-          showSearch
-          allowClear
-          placeholder="全部操作人"
-          value={actor || undefined}
-          onChange={(value) => updateMany({ actor: value ?? "" })}
-          options={actorOptions}
-          style={{ width: 150 }}
-        />
-        <Select
-          aria-label="操作结果"
-          value={outcome}
-          onChange={(value) => updateMany({ outcome: value ?? "" })}
-          options={OUTCOME_OPTIONS}
-          style={{ width: 112 }}
-        />
-        <DatePicker.RangePicker
-          aria-label="操作日期"
-          allowClear
-          value={rangeValue}
-          placeholder={["开始日期", "结束日期"]}
-          onChange={(dates) => {
-            updateMany({
-              from: dates?.[0] ? dates[0].format("YYYY-MM-DD") : "",
-              to: dates?.[1] ? dates[1].format("YYYY-MM-DD") : "",
-            });
-          }}
-        />
-        <Input.Search
-          aria-label="搜索操作日志"
-          allowClear
-          value={searchDraft}
-          onChange={(event) => {
-            const val = event.target.value;
-            setSearchDraft(val);
-            if (!val && q) updateMany({ q: "" });
-          }}
-          onSearch={(value) => updateMany({ q: value.trim() })}
-          placeholder="操作人、动作、摘要或 IP"
-          style={{ width: 220 }}
-        />
-        <Space size={6}>
+        <div className="audit-toolbar-actions">
+          <span className="audit-total-count">{totalText}</span>
           {hasFilters && (
             <Button icon={<RotateCcw size={14} />} onClick={resetFilters}>
               重置
@@ -207,8 +225,7 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
           >
             刷新
           </Button>
-        </Space>
-        {embedded && <span className="list-secondary">共 {query.error ? "—" : query.data?.total ?? "—"} 条</span>}
+        </div>
       </div>
       <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
       <ListTable
@@ -216,19 +233,19 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
         dataSource={query.data?.items ?? []}
         loading={query.isFetching}
         pagination={false}
-        scroll={{ x: 900 }}
+        scroll={{ x: 920 }}
         locale={{ emptyText: query.error ? "无法读取操作日志" : "暂无匹配记录" }}
         columns={[
           {
             title: "时间",
             key: "time",
-            width: 150,
+            width: 136,
             render: (_, entry) => <ListTime value={entry.created_at} />,
           },
           {
             title: "操作人",
             key: "actor",
-            width: 170,
+            width: 188,
             render: (_, entry) => {
               const roleMeta = entry.actor_role ? ROLE_LABELS[entry.actor_role] : undefined;
               return (
@@ -238,7 +255,9 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
                     {roleMeta && <Tag color={roleMeta.color} style={{ marginInlineEnd: 0 }}>{roleMeta.label}</Tag>}
                   </Space>
                   {entry.client_ip && (
-                    <span style={{ color: "var(--muted)", fontSize: 12 }}>{entry.client_ip}</span>
+                    <span style={{ color: "var(--color-muted, #8c8c8c)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+                      {entry.client_ip}
+                    </span>
                   )}
                 </div>
               );
@@ -247,7 +266,7 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
           {
             title: "操作",
             key: "action",
-            width: 220,
+            width: 214,
             render: (_, entry) => (
               <Space size={6} wrap title={entry.action}>
                 {entry.category_label && (
@@ -260,18 +279,22 @@ export function AuditLogPanel({ token, active = true, embedded = false }: {
             ),
           },
           {
+            title: "结果",
+            key: "outcome",
+            width: 112,
+            render: (_, entry) => {
+              const badge = formatOutcome(entry.outcome);
+              return (
+                <Tag color={badge.color} title={badge.title} style={{ marginInlineEnd: 0 }}>
+                  {badge.label}
+                </Tag>
+              );
+            },
+          },
+          {
             title: "对象与详情",
             key: "object",
             render: (_, entry) => renderObject(entry),
-          },
-          {
-            title: "结果",
-            key: "outcome",
-            width: 110,
-            render: (_, entry) => {
-              const badge = formatOutcome(entry.outcome);
-              return <Tag color={badge.color} style={{ marginInlineEnd: 0 }}>{badge.label}</Tag>;
-            },
           },
         ]}
       />
