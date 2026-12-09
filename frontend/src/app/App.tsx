@@ -9,7 +9,7 @@ import "../styles/usability.css";
 
 import { AccessScreen } from "./AccessScreen";
 import { OverviewPage } from "../pages/OverviewPage";
-import { apiRequest } from "../api/client";
+import { ApiError, apiRequest } from "../api/client";
 import type { Health } from "../api/types";
 import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 
@@ -35,12 +35,17 @@ interface WorkspaceContextValue {
   username: string;
   authMode: Health["auth_mode"];
   worker: Health["worker"];
+  reconnecting?: boolean;
   onLogout: () => void;
 }
 
 const WorkspaceSession = createContext<WorkspaceContextValue>({
-  token: "", role: "reader", username: "", authMode: "dev", worker: "running", onLogout: () => {},
+  token: "", role: "reader", username: "", authMode: "dev", worker: "running", reconnecting: false, onLogout: () => {},
 });
+
+function isUnauthorizedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
 
 function WorkspaceRoute() {
   return <Workspace {...useContext(WorkspaceSession)} />;
@@ -98,7 +103,7 @@ interface SidebarAlertsSummary {
 }
 
 /** 窄屏使用带文字的抽屉导航，桌面端支持图标折叠态与真实运行状态指示。 */
-export function Workspace({ token, role, username, authMode, worker, onLogout }: WorkspaceContextValue) {
+export function Workspace({ token, role, username, authMode, worker, reconnecting = false, onLogout }: WorkspaceContextValue) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(readCollapsedPreference);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -168,7 +173,7 @@ export function Workspace({ token, role, username, authMode, worker, onLogout }:
 
   const showCollapsed = collapsed && !menuOpen;
   const displayUser = username.trim() || (authMode === "dev" ? "本机开发" : "管理员");
-  const statusLabel = workerRunning ? "Worker 运行中" : "Worker 未运行";
+  const statusLabel = reconnecting ? "服务重连中…" : workerRunning ? "Worker 运行中" : "Worker 未运行";
 
   function renderNavItem({ to, label, icon: Icon }: NavItem) {
     const active = isNavItemActive(to, location.pathname);
@@ -210,8 +215,8 @@ export function Workspace({ token, role, username, authMode, worker, onLogout }:
             </>}
           </nav>
           <div className="sidebar-bottom" title={`${displayUser}${role === "reviewer" ? " · 普通研发" : role === "reader" ? " · 只读" : ""} · ${statusLabel}`}>
-            <span className={`connection-dot${workerRunning ? "" : " is-stopped"}`} role="img" aria-label={statusLabel} />
-            {!showCollapsed && <span className="sidebar-user">{displayUser}{role === "reviewer" ? " · 普通研发" : role === "reader" ? " · 只读" : ""}</span>}
+            <span className={`connection-dot${workerRunning && !reconnecting ? "" : " is-stopped"}`} role="img" aria-label={statusLabel} />
+            {!showCollapsed && <span className="sidebar-user">{reconnecting ? "服务重连中…" : `${displayUser}${role === "reviewer" ? " · 普通研发" : role === "reader" ? " · 只读" : ""}`}</span>}
             {authMode !== "dev" && <button type="button" className="icon-button" onClick={onLogout} aria-label="退出管理台" title="退出管理台"><LogOut size={16} /></button>}
           </div>
         </aside>
@@ -254,25 +259,33 @@ export function App() {
     queryFn: () => apiRequest<Health>("", "/api/health"),
     retry: false,
     staleTime: 15000,
-    refetchInterval: 30000,
+    // 瞬断时加快探活频率以便自动恢复，正常时每 30 秒检查一次。
+    refetchInterval: (query) => (query.state.status === "error" ? 5000 : 30000),
   });
   const identity = useQuery({
     queryKey: ["auth-me", token],
     queryFn: () => apiRequest<{ id: number | null; username: string; role: "admin" | "reviewer" | "reader" }>(token, "/api/auth/me"),
     enabled: access.data?.auth_mode === "dev" || Boolean(token),
-    retry: false,
+    // 只有非 401 的临时网络/网关抖动才短重试；401 说明会话失效，立刻退回登录页。
+    retry: (failureCount, error) => !isUnauthorizedError(error) && failureCount < 2,
+    retryDelay: 800,
   });
 
-  // 健康接口公开提供鉴权模式，开发模式可直接进入，生产模式才显示口令入口。
-  if (access.isLoading) return <div className="access-screen"><p className="query-state">正在连接本地服务…</p></div>;
-  if (access.isError) return <div className="access-screen"><div className="access-form" role="alert">
+  // 仅在首次未拿到任何健康响应时显示连接失败页；已进入工作台后遇到短暂部署重连不卸载当前页面。
+  if (access.isLoading && !access.data) return <div className="access-screen"><p className="query-state">正在连接本地服务…</p></div>;
+  if (access.isError && !access.data) return <div className="access-screen"><div className="access-form" role="alert">
     <div className="access-symbol"><ShieldCheck size={30} /></div>
     <h1>无法连接管理服务</h1>
     <p className="access-copy">本地服务暂不可用，请确认服务已启动后重试。</p>
     <button className="button button-primary" type="button" onClick={() => void access.refetch()}><RefreshCw size={17} />重新连接</button>
   </div></div>;
-  if (access.data?.auth_mode !== "dev" && (!token || identity.isError)) return <AccessScreen mode={access.data?.auth_mode === "users" ? "users" : "admin"} ldapEnabled={Boolean(access.data?.ldap_enabled)} onAccess={setToken} />;
-  if (identity.isLoading) return <div className="access-screen"><p className="query-state">正在验证管理会话…</p></div>;
+  const sessionExpired = isUnauthorizedError(identity.error);
+  const needsAccess = access.data?.auth_mode !== "dev"
+    && (!token || sessionExpired || (identity.isError && !identity.data));
+  if (needsAccess) return <AccessScreen mode={access.data?.auth_mode === "users" ? "users" : "admin"} ldapEnabled={Boolean(access.data?.ldap_enabled)} onAccess={setToken} />;
+  if (identity.isLoading && !identity.data) return <div className="access-screen"><p className="query-state">正在验证管理会话…</p></div>;
+
+  const reconnecting = access.isError || (identity.isError && !sessionExpired);
 
   function handleLogout() {
     if (!window.dispatchEvent(new Event("workspace-before-logout", { cancelable: true }))) return;
@@ -287,6 +300,7 @@ export function App() {
     username: identity.data?.username ?? "",
     authMode: access.data?.auth_mode ?? "dev",
     worker: access.data?.worker ?? "running",
+    reconnecting,
     onLogout: handleLogout,
   }}><RouterProvider router={router} /></WorkspaceSession.Provider>;
 }
