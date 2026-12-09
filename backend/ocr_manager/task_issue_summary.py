@@ -8,8 +8,26 @@ from typing import Any
 from ocr_manager.review_effective import EFFECTIVE
 from ocr_manager.task_feedback_summary import attach_feedback_summary
 
-# 发现先固定到当前有效版本，再解析合并目标；缺失、循环和超长链均保留未知，不能算已关闭。
-TASK_FACTS_CTE = f"""WITH RECURSIVE
+# 仅计算列表状态（当前补审队列/生效结论/原始状态），不解析结果 JSON 或展开发现。
+LIST_STATUS_CTE = f"""WITH effective AS ({EFFECTIVE}),
+task_facts AS (
+    SELECT j.id AS job_id,
+        COALESCE(
+            (SELECT b.status FROM review_recoveries b WHERE b.job_id=j.id
+                AND b.source_attempt=j.attempts AND b.status IN ('queued','running')
+                ORDER BY b.id DESC LIMIT 1),
+            json_extract(e.document_json,'$.version.terminal_state'),
+            j.status
+        ) AS list_status
+    FROM review_jobs j LEFT JOIN effective e ON e.job_id=j.id
+)"""
+
+
+def task_facts_cte(job_where: str = "") -> str:
+    """构造任务事实投影 CTE；传入 job_where 时下推过滤条件，避免全表展开 JSON。"""
+
+    filter_sql = f" {job_where.strip()}" if job_where.strip() else ""
+    return f"""WITH RECURSIVE
 effective AS ({EFFECTIVE}),
 sources AS (
     SELECT j.id AS job_id,j.attempts,j.status,
@@ -21,7 +39,7 @@ sources AS (
         (SELECT b.status FROM review_recoveries b WHERE b.job_id=j.id
             AND b.source_attempt=j.attempts AND b.status IN ('queued','running')
             ORDER BY b.id DESC LIMIT 1) AS recovery_status
-    FROM review_jobs j LEFT JOIN effective e ON e.job_id=j.id
+    FROM review_jobs j LEFT JOIN effective e ON e.job_id=j.id{filter_sql}
 ), versions AS (
     SELECT s.*,
         CASE WHEN effective_document IS NOT NULL THEN effective_document
@@ -118,18 +136,24 @@ sources AS (
 )"""
 
 
+# 发现先固定到当前有效版本，再解析合并目标；缺失、循环和超长链均保留未知，不能算已关闭。
+TASK_FACTS_CTE = task_facts_cte()
+
+
 def attach_task_facts(db: sqlite3.Connection, jobs: list[dict[str, Any]], *,
                       detail: bool = False) -> None:
     """同一读事务批量附加摘要；详情同时解析合并目标，确保待处理入口与数字对应。"""
 
+    if not jobs:
+        return
     attach_feedback_summary(db, jobs)
     for offset in range(0, len(jobs), 500):
         chunk = jobs[offset:offset + 500]
         ids = [job["id"] for job in chunk]
         marks = ",".join("?" for _ in ids)
-        # 1. 列表只取计数和范围标记，不返回发现正文或合并链。
-        rows = db.execute(f"{TASK_FACTS_CTE} SELECT * FROM task_facts WHERE job_id IN ({marks})",
-                          ids).fetchall()
+        scoped_cte = task_facts_cte(f"WHERE j.id IN ({marks})")
+        # 1. 列表只取当前页任务的计数和范围标记，避免全表展开 JSON。
+        rows = db.execute(f"{scoped_cte} SELECT * FROM task_facts", ids).fetchall()
         facts = {row["job_id"]: dict(row) for row in rows}
         for job in chunk:
             fact = facts[job["id"]]
@@ -143,8 +167,7 @@ def attach_task_facts(db: sqlite3.Connection, jobs: list[dict[str, Any]], *,
         if not detail:
             continue
         # 2. 映射仍保留原发现身份，只把问题目标解析到最终人工决策，不修改出现或反馈记录。
-        mapped = db.execute(f"{TASK_FACTS_CTE} SELECT * FROM mapped WHERE job_id IN ({marks})",
-                            ids).fetchall()
+        mapped = db.execute(f"{scoped_cte} SELECT * FROM mapped", ids).fetchall()
         for job in chunk:
             job["resolved_finding_issues"] = {
                 row["finding_id"]: {"id": row["issue_id"], "status": row["issue_status"]}

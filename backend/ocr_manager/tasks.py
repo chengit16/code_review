@@ -11,7 +11,7 @@ from ocr_manager.review_effective import status_sql
 from ocr_manager.review_observability import enrich_jobs
 from ocr_manager.review_quality import ALL_FINDINGS_WINDOW, QUALITY_CTE
 from ocr_manager.storage import Store
-from ocr_manager.task_issue_summary import TASK_FACTS_CTE, attach_task_facts
+from ocr_manager.task_issue_summary import LIST_STATUS_CTE, TASK_FACTS_CTE, attach_task_facts
 
 
 def task_view_clause(view: str | None) -> str | None:
@@ -122,21 +122,33 @@ def list_review_authors(store: Store, repository_id: int | None,
                       key=lambda name: (name.translate(ascii_case_fold), name))
 
 
+def _task_facts_source(
+    filters: dict[str, Any], *, force_list_status: bool = False
+) -> tuple[str, str]:
+    """按筛选条件选择最小 CTE，避免未按问题处置筛选时全表解析结果 JSON。"""
+
+    if filters.get("issue_state") in {"open", "resolved", "none", "unknown"}:
+        return f"{TASK_FACTS_CTE} ", " JOIN task_facts f ON f.job_id=j.id"
+    if force_list_status or filters.get("status") is not None:
+        return f"{LIST_STATUS_CTE} ", " JOIN task_facts f ON f.job_id=j.id"
+    return "", ""
+
+
 def search_jobs(store: Store, filters: dict[str, Any], page: int, page_size: int) -> dict[str, Any]:
     """使用参数化 SQL 检索全量历史，以 ID 降序稳定分页。"""
 
     clauses, values = _job_filters(filters)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    cte, facts_join = _task_facts_source(filters)
     with store.connection() as db:
         # 数量和数据在同一读事务内，避免 Worker 更新时出现自相矛盾的分页结果。
         db.execute("BEGIN")
         total = db.execute(
-            f"""{TASK_FACTS_CTE} SELECT COUNT(*) FROM review_jobs j
-            JOIN task_facts f ON f.job_id=j.id{where}""",
+            f"""{cte}SELECT COUNT(*) FROM review_jobs j{facts_join}{where}""",
             values,
         ).fetchone()[0]
         rows = db.execute(
-            f"""{TASK_FACTS_CTE} SELECT j.id, j.repository_id, j.event_id,
+            f"""{cte}SELECT j.id, j.repository_id, j.event_id,
             j.mr_iid, j.commit_sha, j.commit_author,
             j.source,j.mr_state,j.superseded,j.ordinal,j.target_branch,j.status,
             j.error,j.attempts,
@@ -160,7 +172,7 @@ def search_jobs(store: Store, filters: dict[str, Any], page: int, page_size: int
               AS gate_decision,
             (SELECT g.sync_status FROM gitlab_gate_states g WHERE g.job_id=j.id)
               AS gate_sync_status FROM review_jobs j
-            JOIN repositories r ON r.id=j.repository_id JOIN task_facts f ON f.job_id=j.id{where}
+            JOIN repositories r ON r.id=j.repository_id{facts_join}{where}
             ORDER BY j.id DESC LIMIT ? OFFSET ?""",
             [*values, page_size, (page - 1) * page_size],
         )
@@ -196,28 +208,64 @@ def _gate_blocked_count(db: sqlite3.Connection, filters: dict[str, Any]) -> int:
     base["view"] = "gate_blocked"
     clauses, values = _job_filters(base)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    cte, facts_join = _task_facts_source(base)
     return int(
         db.execute(
-            f"""{TASK_FACTS_CTE} SELECT COUNT(*) FROM review_jobs j
-            JOIN task_facts f ON f.job_id=j.id{where}""",
+            f"""{cte}SELECT COUNT(*) FROM review_jobs j{facts_join}{where}""",
             values,
         ).fetchone()[0]
     )
 
 
 def _feedback_counts(db: sqlite3.Connection, filters: dict[str, Any]) -> dict[str, int]:
-    """反馈分面忽略自身条件和分页，保留评审状态等条件；统计任务而非发现条数。"""
+    """反馈分面忽略自身条件和分页，保留评审状态等条件；单次扫描同时统计待反馈与已反馈任务数。"""
 
-    counts: dict[str, int] = {}
-    for state in ("pending", "handled"):
-        clauses, values = _job_filters(filters | {"feedback_state": state})
-        where = " AND ".join(clauses)
-        counts[state] = db.execute(
-            f"""{TASK_FACTS_CTE} SELECT COUNT(*) FROM review_jobs j
-            JOIN task_facts f ON f.job_id=j.id WHERE {where}""",
-            values,
-        ).fetchone()[0]
-    return counts
+    base = dict(filters)
+    base.pop("feedback_state", None)
+    if base.get("issue_state") in {"open", "resolved", "none", "unknown"}:
+        counts: dict[str, int] = {}
+        for state in ("pending", "handled"):
+            clauses, values = _job_filters(base | {"feedback_state": state})
+            where = " AND ".join(clauses)
+            counts[state] = db.execute(
+                f"""{TASK_FACTS_CTE} SELECT COUNT(*) FROM review_jobs j
+                JOIN task_facts f ON f.job_id=j.id WHERE {where}""",
+                values,
+            ).fetchone()[0]
+        return counts
+
+    clauses, values = _job_filters(base)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    repo_id = base.get("repository_id")
+    extra_cte = ""
+    facts_join = ""
+    if base.get("status") is not None:
+        extra_cte = (
+            ", task_facts AS ("
+            "SELECT j.id AS job_id, COALESCE("
+            "(SELECT b.status FROM review_recoveries b WHERE b.job_id=j.id "
+            "AND b.source_attempt=j.attempts AND b.status IN ('queued','running') "
+            "ORDER BY b.id DESC LIMIT 1), "
+            "json_extract(e.document_json,'$.version.terminal_state'), j.status"
+            ") AS list_status FROM review_jobs j LEFT JOIN effective e ON e.job_id=j.id)"
+        )
+        facts_join = " JOIN task_facts f ON f.job_id=j.id"
+    row = db.execute(
+        f"""{QUALITY_CTE}, feedback_jobs AS (
+            SELECT job_id, COUNT(*) FILTER(WHERE verdict IS NULL) AS pending_cnt
+            FROM scoped GROUP BY job_id
+        ){extra_cte}
+        SELECT
+            COUNT(*) FILTER(WHERE fb.pending_cnt > 0) AS pending_count,
+            COUNT(*) FILTER(WHERE fb.pending_cnt = 0) AS handled_count
+        FROM review_jobs j
+        JOIN feedback_jobs fb ON fb.job_id=j.id{facts_join}{where}""",
+        (repo_id, repo_id, *ALL_FINDINGS_WINDOW, *ALL_FINDINGS_WINDOW, *values),
+    ).fetchone()
+    return {
+        "pending": int(row["pending_count"]) if row else 0,
+        "handled": int(row["handled_count"]) if row else 0,
+    }
 
 
 def _status_counts(db: sqlite3.Connection, filters: dict[str, Any]) -> dict[str, int]:
@@ -229,9 +277,10 @@ def _status_counts(db: sqlite3.Connection, filters: dict[str, Any]) -> dict[str,
         base.pop("view", None)
     clauses, values = _job_filters(base)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    cte, facts_join = _task_facts_source(base, force_list_status=True)
     rows = db.execute(
-        f"""{TASK_FACTS_CTE} SELECT f.list_status AS state,COUNT(*) AS count
-        FROM review_jobs j JOIN task_facts f ON f.job_id=j.id{where} GROUP BY f.list_status""",
+        f"""{cte}SELECT f.list_status AS state,COUNT(*) AS count
+        FROM review_jobs j{facts_join}{where} GROUP BY f.list_status""",
         values,
     )
     counts = {
@@ -249,6 +298,7 @@ def job_neighbors(store: Store, job_id: int, filters: dict[str, Any]) -> dict[st
     """查找降序列表中相邻任务，跨分页和编号空洞；当前任务消失时拒绝导航。"""
 
     clauses, values = _job_filters(filters)
+    cte, facts_join = _task_facts_source(filters)
     with store.connection() as db:
         # 同一快照核对任务与邻项；状态已离开筛选时仍以当前编号作为导航锚点。
         db.execute("BEGIN")
@@ -258,8 +308,8 @@ def job_neighbors(store: Store, job_id: int, filters: dict[str, Any]) -> dict[st
         for direction, operator, order in (("previous_id", ">", "ASC"), ("next_id", "<", "DESC")):
             where = " AND ".join([*clauses, f"j.id {operator} ?"])
             row = db.execute(
-                f"""{TASK_FACTS_CTE} SELECT j.id FROM review_jobs j
-                JOIN task_facts f ON f.job_id=j.id WHERE {where} ORDER BY j.id {order} LIMIT 1""",
+                f"""{cte}SELECT j.id FROM review_jobs j{facts_join}
+                WHERE {where} ORDER BY j.id {order} LIMIT 1""",
                 [*values, job_id],
             ).fetchone()
             neighbors[direction] = row["id"] if row else None
