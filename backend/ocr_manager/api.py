@@ -31,7 +31,7 @@ from ocr_manager.agent_comparison_api import register_agent_comparison_api
 from ocr_manager.agent_evolution_api import register_agent_evolution_api
 from ocr_manager.agent_shadow_settings import register_agent_shadow_api
 from ocr_manager.alerts_api import register_alerts
-from ocr_manager.auth import register_auth, session_identity, users_mode
+from ocr_manager.auth import ldap_enabled, register_auth, session_identity, users_mode
 from ocr_manager.config import Settings, load_settings
 from ocr_manager.event_search import register_event_search
 from ocr_manager.gitlab import project_web_url
@@ -528,18 +528,35 @@ def create_app(
                 raise HTTPException(status_code=401, detail="管理口令无效")
             identity = {"id": None, "username": "共享管理员", "role": "admin"}
         request.state.identity = identity
+        is_feedback_write = (
+            request.method in {"PUT", "DELETE"}
+            and (
+                re.fullmatch(r"/api/jobs/\d+/feedback/\d+", request.url.path) is not None
+                or re.fullmatch(r"/api/jobs/\d+/finding-feedback/[^/]+", request.url.path)
+                is not None
+            )
+        ) or (
+            request.method == "POST"
+            and request.url.path == "/api/review-findings/batch-feedback"
+        )
         if (
             identity["role"] != "admin"
             and request.method not in {"GET", "HEAD"}
             and request.url.path != "/api/auth/logout"
+            and not (identity["role"] == "reviewer" and is_feedback_write)
         ):
-            raise HTTPException(status_code=403, detail="只读用户不能修改配置或任务")
+            raise HTTPException(
+                status_code=403,
+                detail="普通研发仅可查看评审与提交发现反馈，不能修改配置、任务或强制放行"
+                if identity["role"] == "reviewer"
+                else "只读用户不能修改配置或任务",
+            )
         if identity["role"] != "admin" and request.url.path.endswith("/webhook-token"):
             raise HTTPException(status_code=403, detail="只有管理员可以查看 Webhook Token")
         return identity
 
     admin = Depends(require_admin)
-    register_auth(app, store, require_admin)
+    register_auth(app, store, config, require_admin)
     register_operations(app, store, config, admin)
     register_scheduler_api(app, store, admin)
     register_task_control(app, store, config, admin)
@@ -565,7 +582,7 @@ def create_app(
     register_queries(app, store, config, admin)
 
     @app.get("/api/health")
-    def health() -> dict[str, str]:
+    def health() -> dict[str, Any]:
         """检查 API、数据库、鉴权模式与独立 Worker。"""
 
         with store.connection() as db:
@@ -573,6 +590,7 @@ def create_app(
         return {
             "status": "ok",
             "auth_mode": "users" if users_mode(store) else "dev" if config.dev_mode else "admin",
+            "ldap_enabled": ldap_enabled(store),
             "worker": "running" if worker_is_running_for_settings(store, config) else "stopped",
         }
 
@@ -1371,6 +1389,7 @@ def create_app(
                 comment_index,
                 payload.verdict,
                 request.state.identity["username"],
+                actor_role=request.state.identity["role"],
             )
         except LookupError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
@@ -1390,6 +1409,7 @@ def create_app(
             job_id,
             comment_index,
             request.state.identity["username"],
+            actor_role=request.state.identity["role"],
         ):
             raise HTTPException(status_code=404, detail="反馈不存在")
         return {"status": "deleted"}

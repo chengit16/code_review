@@ -40,18 +40,30 @@ class FindingFeedbackRecord(BaseModel):
     updated_at: str
 
 
-def mirror_initial_feedback(db: sqlite3.Connection, job_id: int, attempt: int,
-                            index: int, verdict: str | None, actor: str) -> None:
+def mirror_initial_feedback(
+    db: sqlite3.Connection,
+    job_id: int,
+    attempt: int,
+    index: int,
+    verdict: str | None,
+    actor: str,
+    actor_role: str = "admin",
+) -> None:
     """旧入口同事务双写稳定身份；历史反馈在全量重审清空旧索引后仍可审计。"""
 
+    role = "admin" if actor_role == "admin" else "reviewer"
     identifier = f"j{job_id}:a{attempt}:c{index}"
     if verdict is None:
         db.execute("DELETE FROM review_finding_feedback WHERE finding_id=?", (identifier,))
     else:
-        db.execute("""INSERT INTO review_finding_feedback(finding_id,verdict,actor)
-            SELECT finding_id,?,? FROM review_issue_occurrences WHERE finding_id=?
+        db.execute(
+            """INSERT INTO review_finding_feedback(finding_id,verdict,actor,actor_role)
+            SELECT finding_id,?,?,? FROM review_issue_occurrences WHERE finding_id=?
             ON CONFLICT(finding_id) DO UPDATE SET verdict=excluded.verdict,
-            actor=excluded.actor,updated_at=CURRENT_TIMESTAMP""", (verdict, actor, identifier))
+            actor=excluded.actor,actor_role=excluded.actor_role,
+            updated_at=CURRENT_TIMESTAMP""",
+            (verdict, actor, role, identifier),
+        )
 
 
 def read_feedback(db: sqlite3.Connection, job_id: int, source_attempt: int,
@@ -66,10 +78,18 @@ def read_feedback(db: sqlite3.Connection, job_id: int, source_attempt: int,
         (job_id, source_attempt)) if row["finding_id"] in identifiers]
 
 
-def write_feedback(store: Store, job_id: int, finding_id: str,
-                   version: FindingFeedbackVersion, verdict: FeedbackChoice | None,
-                   actor: str) -> None:
+def write_feedback(
+    store: Store,
+    job_id: int,
+    finding_id: str,
+    version: FindingFeedbackVersion,
+    verdict: FeedbackChoice | None,
+    actor: str,
+    actor_role: str = "admin",
+) -> None:
     """写锁内校验最新版本与主身份；反馈和旧入口镜像原子提交，不混写问题审计。"""
+
+    role = "admin" if actor_role == "admin" else "reviewer"
 
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -98,9 +118,13 @@ def write_feedback(store: Store, job_id: int, finding_id: str,
             if removed == 0 and not legacy:
                 raise LookupError("反馈不存在")
         else:
-            db.execute("""INSERT INTO review_finding_feedback(finding_id,verdict,actor)
-                VALUES(?,?,?) ON CONFLICT(finding_id) DO UPDATE SET verdict=excluded.verdict,
-                actor=excluded.actor,updated_at=CURRENT_TIMESTAMP""", (finding_id, verdict, actor))
+            db.execute(
+                """INSERT INTO review_finding_feedback(finding_id,verdict,actor,actor_role)
+                VALUES(?,?,?,?) ON CONFLICT(finding_id) DO UPDATE SET verdict=excluded.verdict,
+                actor=excluded.actor,actor_role=excluded.actor_role,
+                updated_at=CURRENT_TIMESTAMP""",
+                (finding_id, verdict, actor, role),
+            )
         if origin.kind == "attempt":
             if verdict is None:
                 db.execute("DELETE FROM review_feedback WHERE job_id=? AND comment_index=?",

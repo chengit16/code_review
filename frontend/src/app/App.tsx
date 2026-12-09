@@ -30,7 +30,7 @@ const SystemSettingsPage = lazy(() => import("../pages/SystemSettingsPage").then
 
 interface WorkspaceContextValue {
   token: string;
-  role: "admin" | "reader";
+  role: "admin" | "reviewer" | "reader";
   username: string;
   authMode: Health["auth_mode"];
   worker: Health["worker"];
@@ -207,9 +207,9 @@ export function Workspace({ token, role, username, authMode, worker, onLogout }:
               </div>
             </>}
           </nav>
-          <div className="sidebar-bottom" title={`${displayUser}${role === "reader" ? " · 只读" : ""} · ${statusLabel}`}>
+          <div className="sidebar-bottom" title={`${displayUser}${role === "reviewer" ? " · 普通研发" : role === "reader" ? " · 只读" : ""} · ${statusLabel}`}>
             <span className={`connection-dot${workerRunning ? "" : " is-stopped"}`} role="img" aria-label={statusLabel} />
-            {!showCollapsed && <span className="sidebar-user">{displayUser}{role === "reader" ? " · 只读" : ""}</span>}
+            {!showCollapsed && <span className="sidebar-user">{displayUser}{role === "reviewer" ? " · 普通研发" : role === "reader" ? " · 只读" : ""}</span>}
             {authMode !== "dev" && <button type="button" className="icon-button" onClick={onLogout} aria-label="退出管理台" title="退出管理台"><LogOut size={16} /></button>}
           </div>
         </aside>
@@ -222,11 +222,11 @@ export function Workspace({ token, role, username, authMode, worker, onLogout }:
             <Route path="/feishu" element={role === "admin" ? <Navigate to="/settings?tab=feishu" replace /> : <Navigate to="/" replace />} />
             <Route path="/events" element={<EventCenterPage token={token} canEdit={role === "admin"} />} />
             <Route path="/jobs" element={<JobsPage token={token} canEdit={role === "admin"} />} />
-            <Route path="/findings" element={<ReviewFindingsPage token={token} canEdit={role === "admin"} />} />
+            <Route path="/findings" element={<ReviewFindingsPage token={token} canEdit={role === "admin" || role === "reviewer"} />} />
             <Route path="/issues" element={<ReviewIssuesPage token={token} canEdit={role === "admin"} />} />
             <Route path="/effectiveness" element={<Navigate to={{ pathname: "/", search: location.search }} replace />} />
             <Route path="/premerge" element={<PremergePage token={token} />} />
-            <Route path="/jobs/:id" element={<JobDetailPage token={token} canEdit={role === "admin"} />} />
+            <Route path="/jobs/:id" element={<JobDetailPage token={token} canEdit={role === "admin"} canFeedback={role === "admin" || role === "reviewer"} />} />
             <Route path="/operations" element={role === "admin" ? <OperationsPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/improvements/*" element={<Navigate to={role === "admin" ? "/operations" : "/"} replace />} />
             <Route path="/settings" element={role === "admin" ? <SystemSettingsPage token={token} /> : <Navigate to="/" replace />} />
@@ -255,7 +255,7 @@ export function App() {
   });
   const identity = useQuery({
     queryKey: ["auth-me", token],
-    queryFn: () => apiRequest<{ id: number | null; username: string; role: "admin" | "reader" }>(token, "/api/auth/me"),
+    queryFn: () => apiRequest<{ id: number | null; username: string; role: "admin" | "reviewer" | "reader" }>(token, "/api/auth/me"),
     enabled: access.data?.auth_mode === "dev" || Boolean(token),
     retry: false,
   });
@@ -268,7 +268,7 @@ export function App() {
     <p className="access-copy">本地服务暂不可用，请确认服务已启动后重试。</p>
     <button className="button button-primary" type="button" onClick={() => void access.refetch()}><RefreshCw size={17} />重新连接</button>
   </div></div>;
-  if (access.data?.auth_mode !== "dev" && (!token || identity.isError)) return <AccessScreen mode={access.data?.auth_mode === "users" ? "users" : "admin"} onAccess={setToken} />;
+  if (access.data?.auth_mode !== "dev" && (!token || identity.isError)) return <AccessScreen mode={access.data?.auth_mode === "users" ? "users" : "admin"} ldapEnabled={Boolean(access.data?.ldap_enabled)} onAccess={setToken} />;
   if (identity.isLoading) return <div className="access-screen"><p className="query-state">正在验证管理会话…</p></div>;
 
   function handleLogout() {

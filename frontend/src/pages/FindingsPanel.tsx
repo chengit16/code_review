@@ -36,7 +36,7 @@ function buildRuleDraftText(content: string): string {
 }
 
 /** 文件、级别和反馈筛选只改变视图，服务端继续校验原始发现索引。 */
-export function FindingsPanel({ comments, findingIds, findingSources, feedback, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
+export function FindingsPanel({ comments, findingIds, findingSources, feedback, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, canFeedback = canEdit, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
   /** OCR 发现原始顺序。 */ comments: ReviewComment[];
   /** 聚合后的稳定来源身份，不作为旧接口索引。 */ findingIds?: string[];
   /** 每条发现的可读来源。 */ findingSources?: string[];
@@ -47,7 +47,8 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
   /** 是否有未审核豁免文件。 */ coverageWaived: boolean;
   /** 发送原始索引及新标记。 */ onFeedback: (index: number, verdict: FindingFeedbackChoice | null) => void;
   /** 保存期间禁止重复触发。 */ pending: boolean;
-  /** 只控制反馈按钮，服务端仍执行角色授权。 */ canEdit?: boolean;
+  /** 控制管理员快捷入口（如沉淀到评审规则）。 */ canEdit?: boolean;
+  /** 控制发现价值反馈按钮显隐；默认与 canEdit 相同。 */ canFeedback?: boolean;
   /** 详情直达的初始反馈处理视图；兼容旧 open 地址为尚未反馈，不提交问题处置。 */ initialIssueState?: "all" | "open";
   /** 所属项目 ID，用于误报一键带入项目评审规则草稿。 */ repositoryId?: number;
   /** 提交对应的 GitLab 链接，用于构造文件行直达外链。 */ commitUrl?: string;
@@ -123,7 +124,7 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
               沉淀到评审规则 →
             </Link>}
           </div>
-          {canEdit && <FindingActions index={index} marked={feedback[index]}
+          {canFeedback && <FindingActions index={index} marked={feedback[index]}
             canSubmit={canSubmit} onFeedback={onFeedback} />}
         </div>
       </article>;

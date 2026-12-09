@@ -7,9 +7,10 @@ import type { FormEvent } from "react";
 import { apiRequest } from "../api/client";
 
 /** 验证管理口令后进入工作台，不向浏览器存储写入凭据。 */
-export function AccessScreen({ onAccess, mode }: {
+export function AccessScreen({ onAccess, mode, ldapEnabled = false }: {
   /** 认证通过后设置内存会话。 */ onAccess: (token: string) => void;
   /** 当前服务端认证方式。 */ mode: "admin" | "users";
+  /** 是否已启用企业 OpenLDAP 登录。 */ ldapEnabled?: boolean;
 }) {
   const [token, setToken] = useState("");
   const [username, setUsername] = useState("");
@@ -30,8 +31,10 @@ export function AccessScreen({ onAccess, mode }: {
         await apiRequest<unknown>(token, "/api/repositories");
         onAccess(token);
       }
-    } catch {
-      setError(mode === "users" ? "用户名或密码无效" : "连接失败或管理口令无效");
+    } catch (failure) {
+      const detail = failure instanceof Error ? failure.message : "";
+      if (mode === "users" && detail.includes("LDAP")) setError(detail);
+      else setError(mode === "users" ? "用户名或密码无效" : "连接失败或管理口令无效");
     } finally {
       setBusy(false);
     }
@@ -40,7 +43,7 @@ export function AccessScreen({ onAccess, mode }: {
   return <div className="access-screen"><form className="access-form" onSubmit={handleSubmit}>
     <div className="access-symbol"><ShieldCheck size={30} /></div>
     <p className="eyebrow">运行控制台</p><h1>Code Review 管理台</h1>
-    <p className="access-copy">{mode === "users" ? "使用管理账号登录。" : "请输入此设备的管理口令。"}</p>
+    <p className="access-copy">{mode === "users" ? (ldapEnabled ? "使用企业 LDAP 账号或本地账号登录。" : "使用管理账号登录。") : "请输入此设备的管理口令。"}</p>
     {mode === "users" && <><label htmlFor="username">用户名</label><input id="username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required /></>}
     <label htmlFor="admin-token">{mode === "users" ? "密码" : "管理口令"}</label>
     <input id="admin-token" type="password" autoComplete={mode === "users" ? "current-password" : "off"} value={token} onChange={(event) => setToken(event.target.value)} required />

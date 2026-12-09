@@ -7,6 +7,7 @@ dependencies = [
   "cryptography>=45,<47",
   "fastapi>=0.116,<1",
   "httpx>=0.28,<1",
+  "ldap3>=2.9,<3",
   "langgraph>=1,<2",
   "langsmith>=0.4,<1",
   "psycopg[binary,pool]>=3.2,<4",

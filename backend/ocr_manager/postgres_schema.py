@@ -18,11 +18,13 @@ BASE_PG_SCHEMA_VERSION = 59
 ROUTE_B_PG_SCHEMA_VERSION = 60
 AGENT_SHADOW_PG_SCHEMA_VERSION = 61
 MR_GATE_PG_SCHEMA_VERSION = 62
+LDAP_AUTH_PG_SCHEMA_VERSION = 63
 SUPPORTED_PG_SCHEMA_VERSIONS = frozenset({
     BASE_PG_SCHEMA_VERSION,
     ROUTE_B_PG_SCHEMA_VERSION,
     AGENT_SHADOW_PG_SCHEMA_VERSION,
     MR_GATE_PG_SCHEMA_VERSION,
+    LDAP_AUTH_PG_SCHEMA_VERSION,
 })
 
 SEEDS = """
@@ -39,6 +41,10 @@ INSERT INTO agent_scheme_default VALUES(1,1);
 
 V61_SEEDS = """
 INSERT INTO agent_shadow_settings(id) VALUES(1) ON CONFLICT (id) DO NOTHING;
+"""
+
+V63_SEEDS = """
+INSERT INTO management_ldap_settings(id) VALUES(1) ON CONFLICT (id) DO NOTHING;
 """
 
 
@@ -80,6 +86,7 @@ def install_schema(
     v60_sql = (SQL_DIR / "postgres_v60_multi_worker.sql").read_text(encoding="utf-8")
     v61_sql = (SQL_DIR / "postgres_v61_agent_shadow_evolution.sql").read_text(encoding="utf-8")
     v62_sql = (SQL_DIR / "postgres_v62_mr_gate.sql").read_text(encoding="utf-8")
+    v63_sql = (SQL_DIR / "postgres_v63_ldap_auth.sql").read_text(encoding="utf-8")
     # 迁移角色持有写栅栏，业务进程只检查已登记的版本，不在启动时执行 DDL。
     with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
         if db.info.server_version < 160000:
@@ -109,12 +116,25 @@ def install_schema(
                     ROUTE_B_PG_SCHEMA_VERSION,
                     AGENT_SHADOW_PG_SCHEMA_VERSION,
                 ]
-                and target_version == MR_GATE_PG_SCHEMA_VERSION
+                and target_version >= MR_GATE_PG_SCHEMA_VERSION
             ):
                 db.execute("SET LOCAL search_path TO public")
                 db.execute(v62_sql, prepare=False)
-                return
-            expected = [v for v in (59, 60, 61, 62) if v <= target_version]
+                versions.append(MR_GATE_PG_SCHEMA_VERSION)
+            if (
+                versions
+                == [
+                    BASE_PG_SCHEMA_VERSION,
+                    ROUTE_B_PG_SCHEMA_VERSION,
+                    AGENT_SHADOW_PG_SCHEMA_VERSION,
+                    MR_GATE_PG_SCHEMA_VERSION,
+                ]
+                and target_version >= LDAP_AUTH_PG_SCHEMA_VERSION
+            ):
+                db.execute("SET LOCAL search_path TO public")
+                db.execute(v63_sql, prepare=False)
+                versions.append(LDAP_AUTH_PG_SCHEMA_VERSION)
+            expected = [v for v in (59, 60, 61, 62, 63) if v <= target_version]
             if versions != expected:
                 raise RuntimeError("PostgreSQL 库版本与当前迁移不匹配")
             return
@@ -132,6 +152,8 @@ def install_schema(
             db.execute(v61_sql, prepare=False)
         if target_version >= MR_GATE_PG_SCHEMA_VERSION:
             db.execute(v62_sql, prepare=False)
+        if target_version >= LDAP_AUTH_PG_SCHEMA_VERSION:
+            db.execute(v63_sql, prepare=False)
 
 
 def upgrade_to_v60(dsn: str) -> None:
@@ -225,6 +247,50 @@ def upgrade_to_v62(dsn: str) -> None:
         db.execute(v62_sql, prepare=False)
 
 
+def upgrade_to_v63(dsn: str) -> None:
+    """将已安装的 PostgreSQL v59-v62 库单事务升级至 v63（OpenLDAP 登录与研发角色）。"""
+
+    if not dsn:
+        raise RuntimeError("请配置 OCR_APP_POSTGRES_DSN")
+    v60_sql = (SQL_DIR / "postgres_v60_multi_worker.sql").read_text(encoding="utf-8")
+    v61_sql = (SQL_DIR / "postgres_v61_agent_shadow_evolution.sql").read_text(encoding="utf-8")
+    v62_sql = (SQL_DIR / "postgres_v62_mr_gate.sql").read_text(encoding="utf-8")
+    v63_sql = (SQL_DIR / "postgres_v63_ldap_auth.sql").read_text(encoding="utf-8")
+    with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
+        if db.info.server_version < 160000:
+            raise RuntimeError("PostgreSQL 需要版本 16 或以上")
+        db.execute("SELECT pg_advisory_xact_lock(%s, %s)", WRITER_LOCK)
+        marker = db.execute("SELECT to_regclass('public.ocr_schema_migrations')").fetchone()
+        if not marker or not marker[0]:
+            raise RuntimeError("目标 PostgreSQL 库尚未完成 v59 基线安装")
+        versions = [
+            int(row[0])
+            for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
+        ]
+        if LDAP_AUTH_PG_SCHEMA_VERSION in versions:
+            return
+        if versions not in (
+            [BASE_PG_SCHEMA_VERSION],
+            [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION],
+            [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION, AGENT_SHADOW_PG_SCHEMA_VERSION],
+            [
+                BASE_PG_SCHEMA_VERSION,
+                ROUTE_B_PG_SCHEMA_VERSION,
+                AGENT_SHADOW_PG_SCHEMA_VERSION,
+                MR_GATE_PG_SCHEMA_VERSION,
+            ],
+        ):
+            raise RuntimeError("PostgreSQL 库版本不是可升级的 v59-v62 基线")
+        db.execute("SET LOCAL search_path TO public")
+        if ROUTE_B_PG_SCHEMA_VERSION not in versions:
+            db.execute(v60_sql, prepare=False)
+        if AGENT_SHADOW_PG_SCHEMA_VERSION not in versions:
+            db.execute(v61_sql, prepare=False)
+        if MR_GATE_PG_SCHEMA_VERSION not in versions:
+            db.execute(v62_sql, prepare=False)
+        db.execute(v63_sql, prepare=False)
+
+
 def main() -> None:
     """通过进程私有配置定位 PostgreSQL；错误输出只包含类别。"""
 
@@ -240,9 +306,10 @@ def main() -> None:
             ROUTE_B_PG_SCHEMA_VERSION,
             AGENT_SHADOW_PG_SCHEMA_VERSION,
             MR_GATE_PG_SCHEMA_VERSION,
+            LDAP_AUTH_PG_SCHEMA_VERSION,
         ),
-        default=MR_GATE_PG_SCHEMA_VERSION,
-        help="目标 PostgreSQL schema 版本（59 路线 A，60 多 Worker，61 影子双跑，62 MR 合并门禁）",
+        default=LDAP_AUTH_PG_SCHEMA_VERSION,
+        help="目标 PostgreSQL schema 版本（59-63）",
     )
     parser.add_argument(
         "--upgrade-v60",
@@ -259,10 +326,18 @@ def main() -> None:
         action="store_true",
         help="将已安装的 PostgreSQL v59/v60/v61 升级至 v62（MR 合并门禁与行内过滤）",
     )
+    parser.add_argument(
+        "--upgrade-v63",
+        action="store_true",
+        help="将已安装的 PostgreSQL v59-v62 升级至 v63（OpenLDAP 登录与研发角色）",
+    )
     args = parser.parse_args()
     try:
         dsn = load_settings().postgres_dsn
-        if args.upgrade_v62:
+        if args.upgrade_v63:
+            upgrade_to_v63(dsn)
+            ready_version = LDAP_AUTH_PG_SCHEMA_VERSION
+        elif args.upgrade_v62:
             upgrade_to_v62(dsn)
             ready_version = MR_GATE_PG_SCHEMA_VERSION
         elif args.upgrade_v61:

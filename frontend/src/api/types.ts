@@ -31,6 +31,7 @@ export interface Repository {
 export interface Health {
   status: "ok";
   auth_mode: "dev" | "admin" | "users";
+  ldap_enabled?: boolean;
   worker: "running" | "stopped";
 }
 

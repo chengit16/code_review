@@ -9,10 +9,24 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from cryptography.fernet import InvalidToken
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from ocr_manager.ldap_auth import (
+    LdapRuntimeConfig,
+    LdapTestError,
+    LdapUnavailableError,
+    authenticate_ldap,
+    parse_ldaps_url,
+    test_ldap_connection,
+    validate_ca_cert_path,
+    validate_ldap_attr,
+)
+from ocr_manager.secrets import SecretBox
+
 if TYPE_CHECKING:
+    from ocr_manager.config import Settings
     from ocr_manager.storage import Store
 
 
@@ -56,8 +70,10 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, encoded: str) -> bool:
-    """对登录输入执行恒定时间摘要比较；损坏的历史哈希一律拒绝。"""
+    """对登录输入执行恒定时间摘要比较；空哈希或损坏的历史哈希一律拒绝。"""
 
+    if not encoded or "$" not in encoded:
+        return False
     try:
         algorithm, n, r, p, salt, expected = encoded.split("$")
         if algorithm != "scrypt":
@@ -77,6 +93,68 @@ def users_mode(store: Store) -> bool:
                                ).fetchone()[0])
 
 
+def ldap_enabled(store: Store) -> bool:
+    """判断企业 OpenLDAP 登录是否已配置并启用。"""
+
+    with store.connection() as db:
+        row = db.execute("SELECT enabled FROM management_ldap_settings WHERE id=1").fetchone()
+    return bool(row and row[0])
+
+
+def _read_ldap_row(store: Store) -> dict[str, Any]:
+    """读取单行 OpenLDAP 持久化配置。"""
+
+    with store.connection() as db:
+        row = db.execute("SELECT * FROM management_ldap_settings WHERE id=1").fetchone()
+    if row is None:
+        return {
+            "id": 1,
+            "enabled": 0,
+            "server_url": "",
+            "base_dn": "",
+            "bind_dn": "",
+            "bind_password_ciphertext": "",
+            "user_attr": "uid",
+            "tls_verify": 1,
+            "ca_cert_path": "",
+            "default_role": "reviewer",
+            "timeout_seconds": 5,
+            "updated_at": "",
+        }
+    return dict(row)
+
+
+def _public_ldap_settings(row: dict[str, Any]) -> dict[str, Any]:
+    """对管理台返回脱敏 LDAP 配置，绝不回显 Bind 密码明文或密文。"""
+
+    return {
+        "enabled": bool(row["enabled"]),
+        "server_url": str(row["server_url"] or ""),
+        "base_dn": str(row["base_dn"] or ""),
+        "bind_dn": str(row["bind_dn"] or ""),
+        "has_bind_password": bool(row.get("bind_password_ciphertext")),
+        "user_attr": str(row["user_attr"] or "uid"),
+        "tls_verify": bool(row["tls_verify"]),
+        "ca_cert_path": str(row["ca_cert_path"] or ""),
+        "default_role": str(row["default_role"] or "reviewer"),
+        "timeout_seconds": int(row["timeout_seconds"] or 5),
+        "updated_at": str(row.get("updated_at") or ""),
+    }
+
+
+def _runtime_ldap_config(row: dict[str, Any]) -> LdapRuntimeConfig:
+    return LdapRuntimeConfig(
+        server_url=str(row["server_url"] or ""),
+        base_dn=str(row["base_dn"] or ""),
+        bind_dn=str(row["bind_dn"] or ""),
+        user_attr=str(row["user_attr"] or "uid"),
+        tls_verify=bool(row["tls_verify"]),
+        ca_cert_path=str(row["ca_cert_path"] or ""),
+        timeout_seconds=int(row["timeout_seconds"] or 5),
+        default_role=str(row["default_role"] or "reviewer"),
+    )
+
+
 def session_identity(store: Store, token: str) -> dict[str, Any] | None:
     """只接受未过期、未禁用账号的会话；角色变更立即影响旧会话。"""
 
@@ -91,7 +169,14 @@ def session_identity(store: Store, token: str) -> dict[str, Any] | None:
 def public_user(row: dict[str, Any]) -> dict[str, Any]:
     """管理 API 不返回密码摘要、锁定字段或会话摘要。"""
 
-    return {key: row[key] for key in ("id", "username", "role", "enabled", "created_at")}
+    return {
+        "id": row["id"],
+        "username": row["username"],
+        "role": row["role"],
+        "enabled": row["enabled"],
+        "auth_source": row.get("auth_source", "local"),
+        "created_at": row["created_at"],
+    }
 
 
 class LoginRequest(BaseModel):
@@ -103,19 +188,19 @@ class LoginRequest(BaseModel):
 
 
 class UserCreate(BaseModel):
-    """仅管理员可创建账号；只读角色不能提升自己。"""
+    """仅管理员可创建账号；只读或研发角色不能提升自己。"""
 
     model_config = ConfigDict(extra="forbid")
     username: str = Field(min_length=3, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
     password: str = Field(min_length=12, max_length=128)
-    role: str = Field(pattern=r"^(admin|reader)$")
+    role: str = Field(pattern=r"^(admin|reviewer|reader)$")
 
 
 class UserUpdate(BaseModel):
-    """管理员可调整角色、启停或重置密码，字段缺失表示保留。"""
+    """管理员可调整角色、启停或重置本地账号密码，字段缺失表示保留。"""
 
     model_config = ConfigDict(extra="forbid")
-    role: str | None = Field(default=None, pattern=r"^(admin|reader)$")
+    role: str | None = Field(default=None, pattern=r"^(admin|reviewer|reader)$")
     enabled: bool | None = None
     password: str | None = Field(default=None, min_length=12, max_length=128)
 
@@ -127,12 +212,46 @@ class ModeUpdate(BaseModel):
     users_enabled: bool
 
 
-def register_auth(app: FastAPI, store: Store,
-                  require_access: Callable[[Request], dict[str, Any]]) -> None:
+class LdapSettingsUpdate(BaseModel):
+    """OpenLDAP (ldaps://) 配置；留空密码表示保留已保存密文。"""
+
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+    server_url: str = Field(default="", max_length=300)
+    base_dn: str = Field(default="", max_length=300)
+    bind_dn: str = Field(default="", max_length=300)
+    bind_password: str | None = Field(default=None, max_length=500)
+    user_attr: str = Field(default="uid", max_length=64)
+    tls_verify: bool = True
+    ca_cert_path: str = Field(default="", max_length=500)
+    default_role: str = Field(default="reviewer", pattern=r"^(reviewer|reader)$")
+    timeout_seconds: int = Field(default=5, ge=1, le=30)
+
+
+class LdapTestInput(BaseModel):
+    """支持直接用表单草稿测试，未填密码时复用已保存密文。"""
+
+    model_config = ConfigDict(extra="forbid")
+    server_url: str | None = Field(default=None, max_length=300)
+    base_dn: str | None = Field(default=None, max_length=300)
+    bind_dn: str | None = Field(default=None, max_length=300)
+    bind_password: str | None = Field(default=None, max_length=500)
+    user_attr: str | None = Field(default=None, max_length=64)
+    tls_verify: bool | None = None
+    ca_cert_path: str | None = Field(default=None, max_length=500)
+    timeout_seconds: int | None = Field(default=None, ge=1, le=30)
+
+
+def register_auth(
+    app: FastAPI,
+    store: Store,
+    settings: Settings,
+    require_access: Callable[[Request], dict[str, Any]],
+) -> None:
     """账号路由统一复用服务端身份依赖，用户模式的管理操作只允许管理员。"""
 
     def require_role(request: Request) -> dict[str, Any]:
-        """账号管理始终要求管理员；默认开发模式作为可信本机管理员。"""
+        """账号与 LDAP 管理始终要求管理员；默认开发模式作为可信本机管理员。"""
 
         identity: dict[str, Any] = require_access(request)
         if identity["role"] != "admin":
@@ -141,37 +260,104 @@ def register_auth(app: FastAPI, store: Store,
 
     @app.post("/api/auth/login")
     def login(request: Request, payload: LoginRequest) -> dict[str, Any]:
-        """每账号连续失败五次锁定五分钟；登录成功签发十二小时随机会话。"""
+        """支持本地账号与 OpenLDAP 登录；连续失败五次锁五分钟，成功签发十二小时会话。"""
 
         if not users_mode(store):
             raise HTTPException(409, "账号模式未启用")
+        username = payload.username.strip()
+        if not username:
+            raise HTTPException(401, "用户名或密码无效")
+
+        # 1. 先查本地用户记录与 LDAP 开关（不持有写锁执行外部 LDAP 网络请求）。
+        with store.connection() as db:
+            row_obj = db.execute(
+                "SELECT * FROM management_users WHERE lower(username)=lower(?)", (username,)
+            ).fetchone()
+            existing = dict(row_obj) if row_obj is not None else None
+            ldap_row_obj = db.execute(
+                "SELECT * FROM management_ldap_settings WHERE id=1"
+            ).fetchone()
+            ldap_row = dict(ldap_row_obj) if ldap_row_obj is not None else None
+
+        now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+        if existing is not None:
+            if not existing["enabled"]:
+                raise HTTPException(401, "用户名或密码无效")
+            if existing["locked_until"] and existing["locked_until"] > now:
+                raise HTTPException(401, "用户名或密码无效")
+
+        use_ldap = (
+            existing is None or existing.get("auth_source") == "ldap"
+        ) and bool(ldap_row and ldap_row["enabled"])
+
+        authenticated = False
+        if existing is not None and existing.get("auth_source", "local") == "local":
+            authenticated = verify_password(payload.password, str(existing["password_hash"]))
+        elif use_ldap and ldap_row is not None:
+            try:
+                bind_password = SecretBox(settings.master_key).decrypt(
+                    str(ldap_row["bind_password_ciphertext"])
+                )
+            except (InvalidToken, ValueError):
+                raise HTTPException(503, "企业 LDAP 凭据不可用，请联系管理员核对配置") from None
+            try:
+                authenticated = authenticate_ldap(
+                    _runtime_ldap_config(ldap_row),
+                    bind_password,
+                    username,
+                    payload.password,
+                )
+            except LdapUnavailableError:
+                raise HTTPException(
+                    503, "企业 LDAP 服务暂不可用，请稍后重试或使用本地管理员账号"
+                ) from None
+
+        # 2. 写事务内更新锁定计数或首次自动落库并签发 12 小时会话。
         token: str | None = None
         user: dict[str, Any] | None = None
         with store.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("DELETE FROM management_sessions WHERE expires_at<=CURRENT_TIMESTAMP")
-            row = db.execute("SELECT * FROM management_users WHERE lower(username)=lower(?)",
-                             (payload.username,)).fetchone()
-            now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
-            locked = bool(row and row["locked_until"] and row["locked_until"] > now)
-            valid = bool(row and row["enabled"] and not locked and
-                         verify_password(payload.password, row["password_hash"]))
-            if not valid:
-                if row and not locked:
-                    db.execute("""UPDATE management_users SET failed_attempts=failed_attempts+1,
+            row = db.execute(
+                "SELECT * FROM management_users WHERE lower(username)=lower(?)", (username,)
+            ).fetchone()
+            if not authenticated:
+                if row is not None and not (row["locked_until"] and row["locked_until"] > now):
+                    db.execute(
+                        """UPDATE management_users SET failed_attempts=failed_attempts+1,
                         locked_until=CASE WHEN failed_attempts+1>=5 THEN
-                        datetime('now','+5 minutes') ELSE NULL END WHERE id=?""", (row["id"],))
+                        datetime('now','+5 minutes') ELSE NULL END WHERE id=?""",
+                        (row["id"],),
+                    )
             else:
-                db.execute("""UPDATE management_users SET failed_attempts=0,
-                    locked_until=NULL WHERE id=?""",
-                           (row["id"],))
-                token = secrets.token_urlsafe(32)
-                expires = (datetime.now(UTC) + timedelta(hours=12)).strftime(
-                    "%Y-%m-%d %H:%M:%S")
-                db.execute("""INSERT INTO management_sessions(user_id,token_hash,expires_at)
-                    VALUES(?,?,?)""", (row["id"], hashlib.sha256(token.encode()).hexdigest(),
-                                      expires))
-                user = public_user(dict(row))
+                if row is None and use_ldap and ldap_row is not None:
+                    default_role = str(ldap_row["default_role"] or "reviewer")
+                    if default_role not in {"reviewer", "reader"}:
+                        default_role = "reviewer"
+                    cursor = db.execute(
+                        """INSERT INTO management_users(username,password_hash,role,auth_source)
+                        VALUES(?,'',?,'ldap')""",
+                        (username, default_role),
+                    )
+                    row = db.execute(
+                        "SELECT * FROM management_users WHERE id=?", (cursor.lastrowid,)
+                    ).fetchone()
+                if row is not None and row["enabled"]:
+                    db.execute(
+                        """UPDATE management_users SET failed_attempts=0,
+                        locked_until=NULL WHERE id=?""",
+                        (row["id"],),
+                    )
+                    token = secrets.token_urlsafe(32)
+                    expires = (datetime.now(UTC) + timedelta(hours=12)).strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    )
+                    db.execute(
+                        """INSERT INTO management_sessions(user_id,token_hash,expires_at)
+                        VALUES(?,?,?)""",
+                        (row["id"], hashlib.sha256(token.encode()).hexdigest(), expires),
+                    )
+                    user = public_user(dict(row))
         if token is None or user is None:
             raise HTTPException(401, "用户名或密码无效")
         request.state.identity = user
@@ -262,6 +448,8 @@ def register_auth(app: FastAPI, store: Store,
                     WHERE role='admin' AND enabled=1""").fetchone()[0]
                 if count <= 1:
                     raise HTTPException(409, "不能停用最后一名管理员")
+            if row["auth_source"] == "ldap" and payload.password:
+                raise HTTPException(422, "LDAP 账号密码由企业目录统一管理，不可在本地修改")
             password_hash = (hash_password(payload.password) if payload.password else
                              row["password_hash"])
             db.execute("""UPDATE management_users SET role=?,enabled=?,password_hash=?,
@@ -289,3 +477,134 @@ def register_auth(app: FastAPI, store: Store,
                     raise HTTPException(409, "不能删除最后一名管理员")
             db.execute("DELETE FROM management_users WHERE id=?", (user_id,))
         return {"status": "deleted"}
+
+    @app.get("/api/auth/ldap")
+    def get_ldap_settings(request: Request) -> dict[str, Any]:
+        """仅管理员可查看脱敏后的 OpenLDAP 配置。"""
+
+        require_role(request)
+        return _public_ldap_settings(_read_ldap_row(store))
+
+    @app.put("/api/auth/ldap")
+    def put_ldap_settings(request: Request, payload: LdapSettingsUpdate) -> dict[str, Any]:
+        """保存 OpenLDAP (ldaps://) 配置；Bind 密码密文存储且留空保留原值。"""
+
+        require_role(request)
+        try:
+            user_attr = validate_ldap_attr(payload.user_attr)
+            ca_cert_path = validate_ca_cert_path(payload.ca_cert_path)
+            server_url = payload.server_url.strip()
+            if server_url:
+                _, _, server_url = parse_ldaps_url(server_url)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        base_dn = payload.base_dn.strip()
+        bind_dn = payload.bind_dn.strip()
+
+        with store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current_row = db.execute("SELECT * FROM management_ldap_settings WHERE id=1").fetchone()
+            current_cipher = str(current_row["bind_password_ciphertext"]) if current_row else ""
+            if payload.bind_password:
+                ciphertext = SecretBox(settings.master_key).encrypt(payload.bind_password)
+            else:
+                ciphertext = current_cipher
+            if payload.enabled and (not server_url or not base_dn or not bind_dn or not ciphertext):
+                raise HTTPException(
+                    422, "启用 OpenLDAP 前请填写完整的 ldaps:// 地址、Base DN、Bind DN 与密码"
+                )
+            db.execute(
+                """INSERT INTO management_ldap_settings(
+                    id, enabled, server_url, base_dn, bind_dn, bind_password_ciphertext,
+                    user_attr, tls_verify, ca_cert_path, default_role, timeout_seconds, updated_at
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                ON CONFLICT(id) DO UPDATE SET
+                    enabled=excluded.enabled,
+                    server_url=excluded.server_url,
+                    base_dn=excluded.base_dn,
+                    bind_dn=excluded.bind_dn,
+                    bind_password_ciphertext=excluded.bind_password_ciphertext,
+                    user_attr=excluded.user_attr,
+                    tls_verify=excluded.tls_verify,
+                    ca_cert_path=excluded.ca_cert_path,
+                    default_role=excluded.default_role,
+                    timeout_seconds=excluded.timeout_seconds,
+                    updated_at=CURRENT_TIMESTAMP""",
+                (
+                    1 if payload.enabled else 0,
+                    server_url,
+                    base_dn,
+                    bind_dn,
+                    ciphertext,
+                    user_attr,
+                    1 if payload.tls_verify else 0,
+                    ca_cert_path,
+                    payload.default_role,
+                    payload.timeout_seconds,
+                ),
+            )
+            saved = dict(
+                db.execute("SELECT * FROM management_ldap_settings WHERE id=1").fetchone()
+            )
+        return _public_ldap_settings(saved)
+
+    @app.post("/api/auth/ldap/test")
+    def post_ldap_test(request: Request, payload: LdapTestInput) -> dict[str, Any]:
+        """测试 OpenLDAP (ldaps://) 连接与服务账号绑定；不回显密码或原始异常堆栈。"""
+
+        require_role(request)
+        saved = _read_ldap_row(store)
+        raw_url = payload.server_url if payload.server_url is not None else saved["server_url"]
+        server_url = str(raw_url).strip()
+        raw_base = payload.base_dn if payload.base_dn is not None else saved["base_dn"]
+        base_dn = str(raw_base).strip()
+        raw_bind = payload.bind_dn if payload.bind_dn is not None else saved["bind_dn"]
+        bind_dn = str(raw_bind).strip()
+        user_attr_raw = payload.user_attr if payload.user_attr is not None else saved["user_attr"]
+        tls_verify = (
+            payload.tls_verify if payload.tls_verify is not None else bool(saved["tls_verify"])
+        )
+        ca_cert_raw = (
+            payload.ca_cert_path if payload.ca_cert_path is not None else saved["ca_cert_path"]
+        )
+        timeout_seconds = (
+            payload.timeout_seconds
+            if payload.timeout_seconds is not None
+            else int(saved["timeout_seconds"] or 5)
+        )
+        try:
+            if not server_url:
+                raise ValueError("请填写 ldaps:// 服务器地址")
+            _, _, normalized_url = parse_ldaps_url(server_url)
+            user_attr = validate_ldap_attr(str(user_attr_raw or "uid"))
+            ca_cert_path = validate_ca_cert_path(str(ca_cert_raw or ""))
+        except ValueError as error:
+            return {"ok": False, "message": str(error)}
+
+        if payload.bind_password:
+            bind_password = payload.bind_password
+        elif saved.get("bind_password_ciphertext"):
+            try:
+                bind_password = SecretBox(settings.master_key).decrypt(
+                    str(saved["bind_password_ciphertext"])
+                )
+            except (InvalidToken, ValueError):
+                return {"ok": False, "message": "已保存的服务账号密码无法解密，请重新输入"}
+        else:
+            return {"ok": False, "message": "请填写服务查询账号密码"}
+
+        cfg = LdapRuntimeConfig(
+            server_url=normalized_url,
+            base_dn=base_dn,
+            bind_dn=bind_dn,
+            user_attr=user_attr,
+            tls_verify=tls_verify,
+            ca_cert_path=ca_cert_path,
+            timeout_seconds=timeout_seconds,
+            default_role=str(saved["default_role"] or "reviewer"),
+        )
+        try:
+            message = test_ldap_connection(cfg, bind_password)
+        except LdapTestError as error:
+            return {"ok": False, "message": str(error)}
+        return {"ok": True, "message": message}

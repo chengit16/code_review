@@ -39,8 +39,15 @@ def register_finding_api(app: FastAPI, store: Store, settings: Settings, admin: 
     def apply(job_id: int, finding_id: str, payload: FindingFeedbackVersion,
               verdict: FeedbackChoice | None, request: Request) -> None:
         try:
-            write_feedback(store, job_id, finding_id, payload, verdict,
-                           request.state.identity["username"])
+            write_feedback(
+                store,
+                job_id,
+                finding_id,
+                payload,
+                verdict,
+                request.state.identity["username"],
+                actor_role=request.state.identity["role"],
+            )
         except RecoveryConflict as error:
             raise HTTPException(409, {"code": str(error)}) from error
         except LookupError as error:

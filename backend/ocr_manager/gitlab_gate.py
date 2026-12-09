@@ -576,10 +576,12 @@ def reconcile_gate_after_feedback(db: sqlite3.Connection, job_id: int) -> bool:
 
     blocking_ids = [item.finding_id for item in blocking]
     placeholders = ",".join("?" for _ in blocking_ids)
+    # 仅管理员确认过的反馈计入 MR 门禁自动放行，普通研发反馈正常记录但不绕过门禁。
     marked_rows = db.execute(
         f"""SELECT finding_id FROM review_finding_feedback
             WHERE finding_id IN ({placeholders})
-              AND verdict IN ('helpful', 'false_positive', 'ignored')""",
+              AND verdict IN ('helpful', 'false_positive', 'ignored')
+              AND actor_role='admin'""",
         tuple(blocking_ids),
     ).fetchall()
     marked_ids = {str(row["finding_id"]) for row in marked_rows}

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ocr_manager.artifact_lock import artifact_lock
 from ocr_manager.connection_targets import check_is_current, connection_fingerprint
-from ocr_manager.postgres_schema import MR_GATE_PG_SCHEMA_VERSION
+from ocr_manager.postgres_schema import LDAP_AUTH_PG_SCHEMA_VERSION
 from ocr_manager.repository_branches import branches, normalize_branches
 from ocr_manager.review_failures import attempt_limit
 from ocr_manager.review_issues import capture_findings
@@ -25,7 +25,7 @@ from ocr_manager.task_issue_summary import attach_task_facts
 if TYPE_CHECKING:
     from ocr_manager.config import Settings
 
-SCHEMA_VERSION = MR_GATE_PG_SCHEMA_VERSION
+SCHEMA_VERSION = LDAP_AUTH_PG_SCHEMA_VERSION
 
 
 class Store:
@@ -725,6 +725,7 @@ class Store:
         comment_index: int,
         verdict: str,
         actor: str = "系统",
+        actor_role: str = "admin",
     ) -> None:
         """终态反馈及稳定身份镜像同事务提交；价值反馈不修改共享问题处置。"""
 
@@ -759,7 +760,9 @@ class Store:
             from ocr_manager.gitlab_gate import reconcile_gate_after_feedback
             from ocr_manager.review_finding_feedback import mirror_initial_feedback
 
-            mirror_initial_feedback(db, job_id, row["attempts"], comment_index, verdict, actor)
+            mirror_initial_feedback(
+                db, job_id, row["attempts"], comment_index, verdict, actor, actor_role=actor_role
+            )
             reconcile_gate_after_feedback(db, job_id)
 
     def clear_review_feedback(
@@ -767,6 +770,7 @@ class Store:
         job_id: int,
         comment_index: int,
         actor: str = "系统",
+        actor_role: str = "admin",
     ) -> bool:
         """只撤销价值反馈及镜像；已有问题决定及历史审计不撤销。"""
 
@@ -784,7 +788,9 @@ class Store:
                 from ocr_manager.gitlab_gate import reconcile_gate_after_feedback
                 from ocr_manager.review_finding_feedback import mirror_initial_feedback
 
-                mirror_initial_feedback(db, job_id, row["attempts"], comment_index, None, actor)
+                mirror_initial_feedback(
+                    db, job_id, row["attempts"], comment_index, None, actor, actor_role=actor_role
+                )
                 reconcile_gate_after_feedback(db, job_id)
             return deleted
 

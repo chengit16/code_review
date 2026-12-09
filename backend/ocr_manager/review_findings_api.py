@@ -104,8 +104,15 @@ def register_review_findings(app: FastAPI, store: Store, admin: Any) -> None:
         results = []
         for target in payload.targets:
             try:
-                write_feedback(store, target.job_id, target.finding_id, target,
-                               payload.verdict, request.state.identity["username"])
+                write_feedback(
+                    store,
+                    target.job_id,
+                    target.finding_id,
+                    target,
+                    payload.verdict,
+                    request.state.identity["username"],
+                    actor_role=request.state.identity["role"],
+                )
                 results.append({"finding_id": target.finding_id, "status": "updated"})
             except RecoveryConflict as error:
                 results.append({"finding_id": target.finding_id, "status": "conflict",

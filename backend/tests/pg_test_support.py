@@ -9,10 +9,11 @@ from uuid import uuid4
 
 import psycopg
 from ocr_manager.postgres_schema import (
-    MR_GATE_PG_SCHEMA_VERSION,
+    LDAP_AUTH_PG_SCHEMA_VERSION,
     PG_OPTIONS,
     SEEDS,
     V61_SEEDS,
+    V63_SEEDS,
     install_schema,
 )
 from ocr_manager.postgres_store import close_active_stores
@@ -43,7 +44,7 @@ def database_dsn(dbname: str) -> str:
 
 
 def create_test_database(
-    prefix: str = "suite", *, target_version: int = MR_GATE_PG_SCHEMA_VERSION
+    prefix: str = "suite", *, target_version: int = LDAP_AUTH_PG_SCHEMA_VERSION
 ) -> tuple[str, str]:
     """创建隔离测试库并安装目标版本 PostgreSQL schema。"""
 
@@ -94,11 +95,13 @@ def reset_test_database(dsn: str) -> None:
         db.execute(SEEDS, prepare=False)
         if db.execute("SELECT to_regclass('public.agent_shadow_settings')").fetchone()[0]:
             db.execute(V61_SEEDS, prepare=False)
+        if db.execute("SELECT to_regclass('public.management_ldap_settings')").fetchone()[0]:
+            db.execute(V63_SEEDS, prepare=False)
 
 
 @contextmanager
 def temporary_test_database(
-    prefix: str = "tmp", *, target_version: int = MR_GATE_PG_SCHEMA_VERSION
+    prefix: str = "tmp", *, target_version: int = LDAP_AUTH_PG_SCHEMA_VERSION
 ) -> Iterator[str]:
     """在上下文期间提供干净隔离的 PostgreSQL 测试库，退出时自动销毁。"""
 

@@ -133,4 +133,22 @@ describe("发现价值反馈", () => {
     await userEvent.click(screen.getByRole("button", { name: "收起详细依据" }));
     expect(screen.queryByText("触发条件")).not.toBeInTheDocument();
   });
+
+  it("普通研发可见价值反馈按钮，但不显示管理员专用的沉淀规则入口", () => {
+    render(<DesignProvider><MemoryRouter><FindingsPanel
+      comments={[{ path: "src/app.py", start_line: 10, content: "问题描述：空指针风险" }]}
+      feedback={{ 0: "false_positive" }}
+      status="complete"
+      coverageWaived={false}
+      pending={false}
+      canEdit={false}
+      canFeedback
+      repositoryId={7}
+      onFeedback={vi.fn()}
+    /></MemoryRouter></DesignProvider>);
+    expect(screen.getByRole("button", { name: "有帮助" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "误报" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "忽略" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "沉淀到评审规则 →" })).not.toBeInTheDocument();
+  });
 });
