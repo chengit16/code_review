@@ -442,11 +442,12 @@ def register_premerge(app: FastAPI, store: Store, admin: Any) -> None:
                 (repository_id, enabled, payload.include_description, json.dumps(paths)),
             )
             if changed:
-                # 配置改变后旧结论不再代表当前输入；开启时按原 MR 头重新排队并由 Worker 复核。
+                # 配置改变后旧结论不再代表当前输入；仅对仍未合并/未关闭的 MR 按原头提交重新排队。
                 current = db.execute(
                     """SELECT p.mr_iid,p.commit_sha AS head_sha,p.context_hint,p.target_branch
                     FROM review_jobs p WHERE p.repository_id=?
-                    AND p.source='premerge' AND p.superseded=0""",
+                    AND p.source='premerge' AND p.superseded=0
+                    AND COALESCE(p.mr_state, 'unknown') NOT IN ('merged', 'closed')""",
                     (repository_id,),
                 ).fetchall()
                 for item in current:
@@ -457,30 +458,28 @@ def register_premerge(app: FastAPI, store: Store, admin: Any) -> None:
                     AND status!='superseded'""",
                     (repository_id,),
                 )
-                if enabled:
-                    db.executemany(
-                        """INSERT INTO premerge_reviews
-                        (repository_id,mr_iid,head_sha,context_hint,execution_policy,target_branch)
-                        VALUES(?,?,?,?,?,?)""",
-                        [
+                if enabled and current:
+                    policy = premerge_policy(db, repository_id)
+                    created_ids: list[int] = []
+                    for row in current:
+                        cursor = db.execute(
+                            """INSERT INTO premerge_reviews
+                            (repository_id,mr_iid,head_sha,context_hint,execution_policy,target_branch)
+                            VALUES(?,?,?,?,?,?)""",
                             (
                                 repository_id,
                                 row["mr_iid"],
                                 row["head_sha"],
                                 row["context_hint"],
-                                premerge_policy(db, repository_id),
+                                policy,
                                 row["target_branch"],
-                            )
-                            for row in current
-                        ],
-                    )
-                    for row in db.execute(
-                        "SELECT p.id FROM premerge_reviews p LEFT JOIN review_jobs j "
-                        "ON j.legacy_premerge_id=p.id WHERE p.repository_id=? "
-                        "AND j.id IS NULL",
-                        (repository_id,),
-                    ).fetchall():
-                        attach_premerge(db, row["id"])
+                            ),
+                        )
+                        assert cursor.lastrowid is not None
+                        created_ids.append(int(cursor.lastrowid))
+                    # 仅挂载本次新建的合并前记录，不回扫已删除任务遗留的历史 premerge_reviews 行。
+                    for premerge_id in created_ids:
+                        attach_premerge(db, premerge_id)
         return {
             "enabled": enabled,
             "include_description": payload.include_description,

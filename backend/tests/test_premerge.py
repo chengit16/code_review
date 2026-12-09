@@ -394,3 +394,75 @@ def test_same_sha_description_update_requeues_review(
     rows = client.get("/api/premerge-reviews", headers=ADMIN).json()
     assert [row["status"] for row in rows] == ["queued", "superseded"]
     assert Store.from_settings(settings).get_repository(repo_id) is not None
+
+
+def test_save_premerge_setting_ignores_deleted_legacy_rows_and_merged_mrs(
+    client: TestClient, settings: Settings,
+) -> None:
+    """历史任务被删除后遗留 premerge_reviews 不得导致 500，且已合并 MR 不再重复排队。"""
+
+    repo_id = create_repository(client)
+    endpoint = f"/api/repositories/{repo_id}/premerge"
+    assert client.put(endpoint, headers=ADMIN, json={"enabled": True}).status_code == 200
+    store = Store.from_settings(settings)
+
+    # 1. 创建一个将被删除的历史 MR 任务、一个已合并 MR 任务和一个仍打开的 MR 任务。
+    deleted_legacy = enqueue_premerge(store, repo_id, 701, "1" * 40, None)
+    merged_legacy = enqueue_premerge(store, repo_id, 702, "2" * 40, None)
+    open_legacy = enqueue_premerge(store, repo_id, 703, "3" * 40, None)
+    assert deleted_legacy and merged_legacy and open_legacy
+
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # 模拟管理员删除 MR 701 的终态任务（review_jobs 删除，premerge_reviews 保留）。
+        db.execute(
+            "DELETE FROM review_jobs WHERE repository_id=? AND mr_iid=701",
+            (repo_id,),
+        )
+        db.execute(
+            "UPDATE premerge_reviews SET status='superseded' WHERE repository_id=? AND mr_iid=701",
+            (repo_id,),
+        )
+        # 模拟 MR 702 已完成且已合并，MR 703 已完成但仍处于打开状态。
+        db.execute(
+            "UPDATE review_jobs SET status='complete', mr_state='merged' "
+            "WHERE repository_id=? AND mr_iid=702",
+            (repo_id,),
+        )
+        db.execute(
+            "UPDATE review_jobs SET status='complete', mr_state='opened' "
+            "WHERE repository_id=? AND mr_iid=703",
+            (repo_id,),
+        )
+
+    # 2. 修改合并前背景配置必须返回 200，而不是因重挂 deleted_legacy 触发 23505 唯一冲突。
+    saved = client.put(
+        endpoint,
+        headers=ADMIN,
+        json={"enabled": True, "include_description": True, "context_paths": []},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["include_description"] is True
+
+    # 3. 仅有打开状态的 MR 703 被重新排队；已合并的 MR 702 保持原状、已删除的 MR 701 不被复活。
+    with store.connection() as db:
+        active_mrs = [
+            int(row["mr_iid"])
+            for row in db.execute(
+                """SELECT mr_iid FROM review_jobs
+                WHERE repository_id=? AND source='premerge' AND superseded=0
+                ORDER BY mr_iid""",
+                (repo_id,),
+            ).fetchall()
+        ]
+        queued_mrs = [
+            int(row["mr_iid"])
+            for row in db.execute(
+                """SELECT mr_iid FROM review_jobs
+                WHERE repository_id=? AND source='premerge' AND status='queued'
+                ORDER BY mr_iid""",
+                (repo_id,),
+            ).fetchall()
+        ]
+    assert active_mrs == [702, 703]
+    assert queued_mrs == [703]
