@@ -86,7 +86,6 @@ function ReviewState({ job }: { job: ReviewJob }) {
     {gateBadge && <Tag color={gateBadge.color} className="jobs-gate-tag">{gateBadge.label}</Tag>}
     {job.active_recovery_id ? <small>补审{job.active_recovery_status === "queued" ? "排队中" : "运行中"}</small> : job.effective_conclusion && <small>补审 v{job.effective_conclusion.revision}</small>}
     {(job.effective_status ?? job.status) === "partial" && <small>覆盖不完整</small>}
-    {job.issue_summary?.coverage_limited && <small>有排除或豁免</small>}
   </div>;
 }
 
