@@ -113,4 +113,24 @@ describe("发现价值反馈", () => {
     expect(ruleLink.getAttribute("href")).toContain("repository=7");
     expect(ruleLink.getAttribute("href")).toContain("draft_path=src%2Fapp.py");
   });
+
+  it("发现卡片默认展开详细依据，并支持手动收起", async () => {
+    render(<DesignProvider><MemoryRouter><FindingsPanel
+      comments={[{
+        path: "src/app.ts",
+        content: "问题描述：使用宽松比较\n触发条件：输入为空\n代码依据：a != null\n实际后果：不符合规范\n修复建议：改用 !== null",
+      }]}
+      feedback={{}}
+      status="complete"
+      coverageWaived={false}
+      pending={false}
+      onFeedback={vi.fn()}
+    /></MemoryRouter></DesignProvider>);
+    expect(screen.getByText("触发条件")).toBeVisible();
+    expect(screen.getByText("代码依据")).toBeVisible();
+    expect(screen.getByRole("button", { name: "收起详细依据" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "收起全部依据" })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "收起详细依据" }));
+    expect(screen.queryByText("触发条件")).not.toBeInTheDocument();
+  });
 });

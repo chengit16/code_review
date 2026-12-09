@@ -57,7 +57,7 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
   const [file, setFile] = useState("all");
   const [verdict, setVerdict] = useState("all");
   const [issueState, setIssueState] = useState<string>(initialIssueState);
-  const [expandAll, setExpandAll] = useState(false);
+  const [expandAll, setExpandAll] = useState(true);
   const [expandedOverrides, setExpandedOverrides] = useState<Record<string, boolean>>({});
   const files = [...new Set(comments.map((comment) => comment.path))].sort();
   // 筛选不改变原始索引；发现有反馈即已处理，跟进问题的修复记录不影响此视图。
