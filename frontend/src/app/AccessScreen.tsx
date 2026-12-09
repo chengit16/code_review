@@ -42,7 +42,7 @@ export function AccessScreen({ onAccess, mode, ldapEnabled = false }: {
 
   return <div className="access-screen"><form className="access-form" onSubmit={handleSubmit}>
     <div className="access-symbol"><ShieldCheck size={30} /></div>
-    <p className="eyebrow">运行控制台</p><h1>Code Review 管理台</h1>
+    <p className="eyebrow">运行控制台</p><h1>CR 管理台</h1>
     <p className="access-copy">{mode === "users" ? (ldapEnabled ? "使用企业 LDAP 账号或本地账号登录。" : "使用管理账号登录。") : "请输入此设备的管理口令。"}</p>
     {mode === "users" && <><label htmlFor="username">用户名</label><input id="username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required /></>}
     <label htmlFor="admin-token">{mode === "users" ? "密码" : "管理口令"}</label>

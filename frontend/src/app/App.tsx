@@ -87,7 +87,7 @@ function readCollapsedPreference(): boolean {
 }
 
 function Brand({ collapsed = false }: { collapsed?: boolean }) {
-  return <div className="brand" title="Code Review 管理台"><span className="brand-mark"><ShieldCheck size={20} /></span>{!collapsed && <span className="brand-text">Code Review<strong>管理台</strong></span>}</div>;
+  return <div className="brand" title="CR 管理台"><span className="brand-mark"><ShieldCheck size={20} /></span>{!collapsed && <span className="brand-text">CR<strong>管理台</strong></span>}</div>;
 }
 
 interface SidebarAlertsSummary {
