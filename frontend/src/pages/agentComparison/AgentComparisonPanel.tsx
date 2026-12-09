@@ -28,10 +28,12 @@ function selectedId(raw: string | null) {
 }
 
 /** 提供 OCR 基线、比较选择和明确确认的单侧入队。 */
-export function AgentComparisonPanel({ token, jobId, canEdit, onViewResult }: {
+export function AgentComparisonPanel({ token, jobId, canEdit, canManagePilot = canEdit, onViewResult }: {
   token: string;
   jobId: number;
   canEdit: boolean;
+  /** 仅管理员可启停仓库试点开关，避免普通研发误关全仓配置。 */
+  canManagePilot?: boolean;
   onViewResult?: () => void;
 }) {
   const location = useLocation();
@@ -91,7 +93,7 @@ export function AgentComparisonPanel({ token, jobId, canEdit, onViewResult }: {
             void message.error(error instanceof Error ? error.message : "无法生成本次请求标识");
           }
         }}>{current.previous_id === null ? "运行 Agent" : "重跑 Agent"}</Button>}
-        {current.pilot.manageable && <AgentPilotControl token={token} jobId={jobId} pilot={current.pilot} />}
+        {canManagePilot && current.pilot.manageable && <AgentPilotControl token={token} jobId={jobId} pilot={current.pilot} />}
       </Space>}
     </div>
     {index.isPending && <Skeleton active paragraph={{ rows: 2 }} />}

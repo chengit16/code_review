@@ -32,13 +32,14 @@ import type { FindingFeedbackChoice } from "./FindingActions";
 import { AgentComparisonPanel } from "./agentComparison/AgentComparisonPanel";
 
 /** 按任务重新挂载详情，防止连续导航时沿用旧任务的发现筛选和操作状态。 */
-export function JobDetailPage({ token, canEdit = true, canFeedback = canEdit }: {
+export function JobDetailPage({ token, canEdit = true, canOperate = canEdit, canFeedback = canOperate }: {
   /** 内存中的管理口令。 */ token: string;
-  /** 只控制管理员修改动作界面；服务端仍执行角色授权。 */ canEdit?: boolean;
-  /** 控制发现价值反馈按钮显隐；普通研发可反馈但不可强制放行或改配置。 */ canFeedback?: boolean;
+  /** 管理员专属高危/配置操作（删除任务、强制放行、撤销放行、仓库试点、沉淀规则）。 */ canEdit?: boolean;
+  /** 评审任务内常规操作（重审、停止、重发通知、门禁重同步、补审、行内发布、运行 Agent）。 */ canOperate?: boolean;
+  /** 控制发现价值反馈按钮显隐；默认跟随 canOperate。 */ canFeedback?: boolean;
 }) {
   const { id } = useParams();
-  return <JobDetail key={id} token={token} canEdit={canEdit} canFeedback={canFeedback} />;
+  return <JobDetail key={id} token={token} canEdit={canEdit} canOperate={canOperate} canFeedback={canFeedback} />;
 }
 
 type JobDetailTab = "result" | "comparison" | "execution" | "history";
@@ -66,9 +67,10 @@ function resolveInitialTab(hash: string, search: string): JobDetailTab {
   return "result";
 }
 
-function JobDetail({ token, canEdit, canFeedback }: {
+function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   token: string;
   canEdit: boolean;
+  canOperate: boolean;
   canFeedback: boolean;
 }) {
   const { id } = useParams();
@@ -176,7 +178,7 @@ function JobDetail({ token, canEdit, canFeedback }: {
       </span> : "逐提交评审详情"}
       actions={job && <div className="job-header-actions">
         <Button icon={<Download size={15} />} title="下载脱敏报告" aria-label="下载脱敏报告" loading={download.isPending} onClick={() => download.mutate()}>下载报告</Button>
-        {canEdit && ["complete", "partial", "failed", "skipped"].includes(job.status) && <>
+        {canOperate && ["complete", "partial", "failed", "skipped"].includes(job.status) && <>
           <Button icon={<Send size={15} />} disabled={resend.isPending || !["failed", "sent"].includes(job.delivery?.status ?? "")} onClick={() => resend.mutate()}>重发通知</Button>
           <Button icon={<RotateCcw size={15} />} disabled={retry.isPending || Boolean(job.active_recovery_id)} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }}>重新评审</Button>
         </>}
@@ -230,10 +232,10 @@ function JobDetail({ token, canEdit, canFeedback }: {
           </div>
         </div>
       </section>
-      {(canEdit && (["queued", "running", "cancelled"].includes(job.status)) || job.failure_stage) && <div className="job-action-row">
+      {(canOperate && (["queued", "running", "cancelled"].includes(job.status)) || job.failure_stage) && <div className="job-action-row">
         <div className="job-state-actions">
-          {canEdit && <TaskStop token={token} id={job.id} status={job.status} stopping={Boolean(job.cancel_requested)} />}
-          {canEdit && job.status === "cancelled" && <Button icon={<RotateCcw size={15} />} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }} disabled={retry.isPending || Boolean(job.active_recovery_id)}>重新评审</Button>}
+          {canOperate && <TaskStop token={token} id={job.id} status={job.status} stopping={Boolean(job.cancel_requested)} />}
+          {canOperate && job.status === "cancelled" && <Button icon={<RotateCcw size={15} />} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }} disabled={retry.isPending || Boolean(job.active_recovery_id)}>重新评审</Button>}
           {job.failure_stage && <p className="detail-line">{job.status === "running" ? "当前阶段" : "失败阶段"}：{({ configuration: "配置校验", git: "Git 拉取与提交准备", ocr_configuration: "OCR 模型配置", preflight: "固定范围预检", preview: "范围预览", review: "模型评审", validation: "结果校验" } as Record<string, string>)[job.failure_stage] ?? job.failure_stage}</p>}
         </div>
       </div>}
@@ -255,19 +257,19 @@ function JobDetail({ token, canEdit, canFeedback }: {
       {download.error && <p className="form-error" role="alert">{download.error.message}</p>}
       {job.error && <div className="detail-error" role="alert">{job.error}<p>{["configuration", "ocr_configuration"].includes(job.failure_stage ?? "") ? <Link to="/settings?tab=model">检查模型配置 →</Link> : <Link to="/repositories">打开项目配置，查看接入诊断 →</Link>}</p></div>}
       {activeTab === "result" && <div id="job-panel-result" role="tabpanel" aria-labelledby="job-tab-result" className="job-tab-panel">
-        <GitLabGatePanel token={token} job={job} canEdit={canEdit} />
+        <GitLabGatePanel token={token} job={job} canEdit={canEdit} canResync={canOperate} />
         <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
           {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts })} />}
         </section>
-        {canEdit && !job.effective_document && <GitLabPublications token={token} job={job} />}
+        {canOperate && !job.effective_document && <GitLabPublications token={token} job={job} />}
       </div>}
       {activeTab === "comparison" && <div id="job-panel-comparison" role="tabpanel" aria-labelledby="job-tab-comparison" className="job-tab-panel">
-        <AgentComparisonPanel token={token} jobId={job.id} canEdit={canEdit} onViewResult={() => selectTab("result")} />
+        <AgentComparisonPanel token={token} jobId={job.id} canEdit={canOperate} canManagePilot={canEdit} onViewResult={() => selectTab("result")} />
       </div>}
       {activeTab === "execution" && <div id="job-panel-execution" role="tabpanel" aria-labelledby="job-tab-execution" className="job-tab-panel">
         {job.result?.summary?.budget_exceeded && <p className="form-error">Token 预算已用尽，本次结果为部分覆盖</p>}
-        <JobDiagnosticSections token={token} job={job} canEdit={canEdit} section="execution" />
-        <JobDiagnosticSections token={token} job={job} canEdit={canEdit} section="cost" />
+        <JobDiagnosticSections token={token} job={job} canEdit={canOperate} section="execution" />
+        <JobDiagnosticSections token={token} job={job} canEdit={canOperate} section="cost" />
         <div id="job-notifications" className="job-footer-grid job-detail-region">
           <section className="section delivery-card"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
           <AttemptTimeline job={job} />

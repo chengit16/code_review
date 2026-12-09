@@ -77,3 +77,14 @@ it.each([true, false])("列表按编辑权限展示删除入口：%s", (canEdit)
   if (canEdit) expect(screen.getByRole("button", { name: "删除任务 487" })).toBeEnabled();
   else expect(screen.queryByRole("button", { name: "删除任务 487" })).not.toBeInTheDocument();
 });
+
+it("普通研发可见批量选择框但隐藏删除按钮", () => {
+  const client = new QueryClient();
+  const item: ReviewJob = { ...target, repository_id: 1, event_id: 1, mr_iid: 7,
+    commit_sha: "a".repeat(40), ordinal: 0, error: null, created_at: "2026-11-13 00:00:00" };
+  render(<DesignProvider><QueryClientProvider client={client}><MemoryRouter><JobsTable token="" items={[item]} canEdit canDelete={false}
+    selectable={[487]} targets={[]} disabled={false} onSelect={() => {}} detailPath={(id) => `/jobs/${id}`}
+    loading={false} failed={false} /></MemoryRouter></QueryClientProvider></DesignProvider>);
+  expect(screen.getByRole("checkbox", { name: "选择任务 487" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "删除任务 487" })).not.toBeInTheDocument();
+});

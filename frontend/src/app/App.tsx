@@ -221,12 +221,12 @@ export function Workspace({ token, role, username, authMode, worker, onLogout }:
             <Route path="/webhooks" element={<Navigate to="/repositories" replace />} />
             <Route path="/feishu" element={role === "admin" ? <Navigate to="/settings?tab=feishu" replace /> : <Navigate to="/" replace />} />
             <Route path="/events" element={<EventCenterPage token={token} canEdit={role === "admin"} />} />
-            <Route path="/jobs" element={<JobsPage token={token} canEdit={role === "admin"} />} />
+            <Route path="/jobs" element={<JobsPage token={token} canEdit={role === "admin" || role === "reviewer"} canDelete={role === "admin"} />} />
             <Route path="/findings" element={<ReviewFindingsPage token={token} canEdit={role === "admin" || role === "reviewer"} />} />
             <Route path="/issues" element={<ReviewIssuesPage token={token} canEdit={role === "admin"} />} />
             <Route path="/effectiveness" element={<Navigate to={{ pathname: "/", search: location.search }} replace />} />
             <Route path="/premerge" element={<PremergePage token={token} />} />
-            <Route path="/jobs/:id" element={<JobDetailPage token={token} canEdit={role === "admin"} canFeedback={role === "admin" || role === "reviewer"} />} />
+            <Route path="/jobs/:id" element={<JobDetailPage token={token} canEdit={role === "admin"} canOperate={role === "admin" || role === "reviewer"} canFeedback={role === "admin" || role === "reviewer"} />} />
             <Route path="/operations" element={role === "admin" ? <OperationsPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/improvements/*" element={<Navigate to={role === "admin" ? "/operations" : "/"} replace />} />
             <Route path="/settings" element={role === "admin" ? <SystemSettingsPage token={token} /> : <Navigate to="/" replace />} />

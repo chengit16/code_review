@@ -528,26 +528,51 @@ def create_app(
                 raise HTTPException(status_code=401, detail="管理口令无效")
             identity = {"id": None, "username": "共享管理员", "role": "admin"}
         request.state.identity = identity
-        is_feedback_write = (
-            request.method in {"PUT", "DELETE"}
-            and (
-                re.fullmatch(r"/api/jobs/\d+/feedback/\d+", request.url.path) is not None
-                or re.fullmatch(r"/api/jobs/\d+/finding-feedback/[^/]+", request.url.path)
-                is not None
+        path = request.url.path
+        method = request.method
+        is_reviewer_allowed = (
+            (
+                method in {"PUT", "DELETE"}
+                and (
+                    re.fullmatch(r"/api/jobs/\d+/feedback/\d+", path) is not None
+                    or re.fullmatch(r"/api/jobs/\d+/finding-feedback/[^/]+", path) is not None
+                )
             )
-        ) or (
-            request.method == "POST"
-            and request.url.path == "/api/review-findings/batch-feedback"
+            or (
+                method == "POST"
+                and (
+                    path in {"/api/review-findings/batch-feedback", "/api/jobs/batch-retry"}
+                    or re.fullmatch(
+                        r"/api/jobs/\d+/(?:retry|cancel|notification/retry"
+                        r"|gitlab-gate/resync|recoveries|gitlab-publications/prepare"
+                        r"|agent-comparisons)",
+                        path,
+                    )
+                    is not None
+                    or re.fullmatch(r"/api/repositories/\d+/mrs/backfill", path) is not None
+                    or re.fullmatch(r"/api/review-recoveries/\d+/cancel", path) is not None
+                    or re.fullmatch(r"/api/recovery-deliveries/\d+/retry", path) is not None
+                    or re.fullmatch(r"/api/gitlab-publications/\d+/retry", path) is not None
+                )
+            )
+            or (
+                method == "PUT"
+                and (
+                    re.fullmatch(r"/api/jobs/\d+/recovery-budget", path) is not None
+                    or re.fullmatch(r"/api/jobs/\d+/agent-comparisons/\d+/curation", path)
+                    is not None
+                )
+            )
         )
         if (
             identity["role"] != "admin"
-            and request.method not in {"GET", "HEAD"}
-            and request.url.path != "/api/auth/logout"
-            and not (identity["role"] == "reviewer" and is_feedback_write)
+            and method not in {"GET", "HEAD"}
+            and path != "/api/auth/logout"
+            and not (identity["role"] == "reviewer" and is_reviewer_allowed)
         ):
             raise HTTPException(
                 status_code=403,
-                detail="普通研发仅可查看评审与提交发现反馈，不能修改配置、任务或强制放行"
+                detail="普通研发不可执行强制放行、删除任务或修改系统配置"
                 if identity["role"] == "reviewer"
                 else "只读用户不能修改配置或任务",
             )

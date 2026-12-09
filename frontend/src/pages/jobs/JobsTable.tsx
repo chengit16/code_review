@@ -13,10 +13,11 @@ import { TaskDelete } from "../TaskDelete";
 import { IssueSummary } from "./TaskIssueSummary";
 
 /** 使用同一份服务端事实构造桌面和窄屏，不把费用或缺失耗时改写为零。 */
-export function JobsTable({ token, items, canEdit, selectable, targets, disabled, onSelect, detailPath, loading, failed }: {
+export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectable, targets, disabled, onSelect, detailPath, loading, failed }: {
   /** 内存管理凭据，仅由删除 Service 发送同源请求。 */ token: string;
   /** 当前页任务。 */ items: ReviewJob[];
-  /** 仅控制选择界面，服务端仍负责授权。 */ canEdit: boolean;
+  /** 控制批量选择与操作列显隐，服务端仍负责授权。 */ canEdit: boolean;
+  /** 控制删除按钮显隐；默认跟随 canEdit。 */ canDelete?: boolean;
   /** 本页允许重审的终态编号。 */ selectable: number[];
   /** 当前显式勾选与允许集合的交集。 */ targets: number[];
   /** 查询或确认期间冻结选择。 */ disabled: boolean;
@@ -54,14 +55,14 @@ export function JobsTable({ token, items, canEdit, selectable, targets, disabled
   const mobile: TableColumnsType<ReviewJob> = [{ title: "任务与评审摘要", key: "summary", render: (_, job) => <div className="task-mobile-summary jobs-mobile-summary">
     <div className="jobs-mobile-heading"><Link aria-label={`查看任务 ${job.id}`} to={detailPath(job.id)}>任务 #{job.id} · {job.repository_name}</Link><ReviewState job={job} /></div>
     <IssueSummary job={job} /><details><summary>提交、耗时与通知</summary><span>提交人：{job.commit_author?.trim() || "未记录"}</span><JobTimeFacts job={job} compact /><span>创建：{formatTime(job.created_at)}</span><Notification job={job} /></details>
-    {canEdit && <div className="row-actions"><Link to={detailPath(job.id)}>查看详情</Link>{deleteAction(job)}</div>}
+    {canEdit && <div className="row-actions"><Link to={detailPath(job.id)}>查看详情</Link>{canDelete && deleteAction(job)}</div>}
   </div> }];
   const selection: TableColumnsType<ReviewJob> = canEdit ? [{ key: "selection", width: compact ? 40 : 42,
     title: <Checkbox aria-label="全选本页可重审任务" checked={targets.length > 0 && targets.length === selectable.length} indeterminate={targets.length > 0 && targets.length < selectable.length} disabled={disabled || !selectable.length} onChange={(event) => onSelect(event.target.checked ? selectable : [])} />,
     render: (_, job) => <Checkbox aria-label={`选择任务 ${job.id}`} checked={targets.includes(job.id)} disabled={disabled || !selectable.includes(job.id)} onChange={(event) => onSelect(event.target.checked ? [...targets, job.id] : targets.filter((id) => id !== job.id))} />,
   }] : [];
-  const actions: TableColumnsType<ReviewJob> = canEdit && !compact ? [{ title: "操作", key: "actions", width: 110,
-    fixed: "right", render: (_, job) => <div className="row-actions jobs-row-actions"><Link to={detailPath(job.id)} onClick={(event) => event.stopPropagation()}>详情</Link><Divider type="vertical" />{deleteAction(job)}</div> }] : [];
+  const actions: TableColumnsType<ReviewJob> = canEdit && !compact ? [{ title: "操作", key: "actions", width: canDelete ? 110 : 72,
+    fixed: "right", render: (_, job) => <div className="row-actions jobs-row-actions"><Link to={detailPath(job.id)} onClick={(event) => event.stopPropagation()}>详情</Link>{canDelete && <><Divider type="vertical" />{deleteAction(job)}</>}</div> }] : [];
   return <section aria-label="评审任务列表" className="jobs-table"><Table<ReviewJob> rowKey="id" columns={[...selection, ...(compact ? mobile : desktop), ...actions]}
     onRow={(job) => detailRowProps(() => navigate(detailPath(job.id)), `查看任务 ${job.id}`)}
     dataSource={items} loading={loading} pagination={false} size="small" tableLayout="fixed" scroll={compact ? undefined : { x: 1040 }}

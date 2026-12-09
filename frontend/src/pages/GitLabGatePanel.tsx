@@ -47,12 +47,14 @@ export interface GitLabGatePanelProps {
   token: string;
   /** 已加载的任务详情。 */
   job: ReviewJobDetail;
-  /** 是否显示管理员操作按钮，仅控制界面，服务端仍独立鉴权。 */
+  /** 控制管理员强制放行与撤销放行按钮显隐，服务端仍独立鉴权。 */
   canEdit: boolean;
+  /** 控制重新同步门禁状态按钮显隐；默认跟随 canEdit。 */
+  canResync?: boolean;
 }
 
 /** 展示 MR 合并门禁状态，并在阻断时为管理员提供带原因的强制放行与重同步入口。 */
-export function GitLabGatePanel({ token, job, canEdit }: GitLabGatePanelProps) {
+export function GitLabGatePanel({ token, job, canEdit, canResync = canEdit }: GitLabGatePanelProps) {
   const gate = job.gitlab_gate;
   const client = useQueryClient();
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -103,8 +105,8 @@ export function GitLabGatePanel({ token, job, canEdit }: GitLabGatePanelProps) {
   const isCurrent = !job.superseded && gate.decision !== "superseded";
   const canOverride = canEdit && isCurrent && BLOCKING_DECISIONS.has(gate.decision);
   const canRevoke = canEdit && isCurrent && gate.decision === "overridden";
-  const canResync =
-    canEdit &&
+  const canResyncAction =
+    canResync &&
     isCurrent &&
     (gate.sync_status === "failed" ||
       gate.sync_status === "skipped" ||
@@ -123,7 +125,7 @@ export function GitLabGatePanel({ token, job, canEdit }: GitLabGatePanelProps) {
           {gate.pipeline_id != null && <Tag>Pipeline #{gate.pipeline_id}</Tag>}
         </Space>
         <Space size="small" wrap>
-          {canResync && (
+          {canResyncAction && (
             <Button size="small" disabled={resync.isPending} loading={resync.isPending} onClick={() => resync.mutate()}>
               重新同步状态
             </Button>

@@ -19,15 +19,16 @@ import { JobsPagination } from "./jobs/JobsPagination";
 import { JobsTable } from "./jobs/JobsTable";
 
 /** URL 变化重建选择，浏览器前后退不会恢复旧勾选；只读用户不展示写入入口。 */
-export function JobsPage({ token, canEdit = true }: {
+export function JobsPage({ token, canEdit = true, canDelete = canEdit }: {
   /** 内存中的管理口令。 */ token: string;
-  /** 仅控制修改动作界面，服务端仍校验角色。 */ canEdit?: boolean;
+  /** 控制任务操作界面（补触发、批量重审）；服务端仍校验角色。 */ canEdit?: boolean;
+  /** 控制删除任务按钮显隐；普通研发不可删除任务。 */ canDelete?: boolean;
 }) {
   const [params] = useSearchParams();
-  return <JobsContent key={params.toString()} token={token} canEdit={canEdit} />;
+  return <JobsContent key={params.toString()} token={token} canEdit={canEdit} canDelete={canDelete} />;
 }
 
-function JobsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
+function JobsContent({ token, canEdit, canDelete }: { token: string; canEdit: boolean; canDelete: boolean }) {
   const [params, setParams] = useSearchParams();
   const [batchPending, setBatchPending] = useState(false);
   const [selected, setSelected] = useState<number[]>([]);
@@ -94,7 +95,7 @@ function JobsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
       <ReadFeedback name="项目筛选" loading={repositories.isPending} error={repositories.error} onRetry={() => void repositories.refetch()} />
     <ReadFeedback name="任务" loading={false} error={jobs.error} onRetry={() => void jobs.refetch()} />
     {canEdit && <TaskSelectionBar token={token} ids={targets} disabled={jobs.isFetching || Boolean(jobs.error)} onClear={() => setSelected([])} onAccepted={(accepted) => setSelected((current) => current.filter((id) => !accepted.includes(id)))} onPendingChange={setBatchPending} />}
-    <JobsTable token={token} items={items} canEdit={canEdit} selectable={selectable} targets={targets} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onSelect={setSelected} detailPath={detailPath} loading={jobs.isPending} failed={Boolean(jobs.error)} />
+    <JobsTable token={token} items={items} canEdit={canEdit} canDelete={canDelete} selectable={selectable} targets={targets} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onSelect={setSelected} detailPath={detailPath} loading={jobs.isPending} failed={Boolean(jobs.error)} />
     <JobsPagination total={jobs.isSuccess ? jobs.data.total : undefined} page={page} pageSize={pageSize} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onPage={changePage} onPageSize={(size) => { const next = new URLSearchParams(params); next.set("page_size", String(size)); next.delete("page"); applyFilters(next); }} />
     </Card>
     {canEdit && <Drawer open={mrDrawerOpen} title="补触发已合并 MR" width={580} onClose={() => setMrDrawerOpen(false)} destroyOnHidden>

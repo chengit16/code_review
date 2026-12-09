@@ -277,16 +277,26 @@ def test_reviewer_rbac_and_admin_only_mr_gate_auto_pass(
         f"/api/jobs/{job_id}/gitlab-gate/override", headers=reader_auth, json={"reason": "尝试放行"}
     ).status_code == 403
 
-    # 2. 普通研发不能强制放行、删除任务、重跑、改配置或查看 Webhook Token。
+    # 2. 普通研发不能强制放行、撤销放行、删除任务、改配置或查看 Webhook Token。
     assert client.post(
         f"/api/jobs/{job_id}/gitlab-gate/override", headers=dev_auth, json={"reason": "尝试放行"}
     ).status_code == 403
+    assert client.post(
+        f"/api/jobs/{job_id}/gitlab-gate/revoke-override", headers=dev_auth
+    ).status_code == 403
     assert client.delete(f"/api/jobs/{job_id}", headers=dev_auth).status_code == 403
-    assert client.post(f"/api/jobs/{job_id}/retry", headers=dev_auth).status_code == 403
     assert client.get("/api/auth/users", headers=dev_auth).status_code == 403
     assert client.get(
         f"/api/repositories/{repository_id}/webhook-token", headers=dev_auth
     ).status_code == 403
+
+    # 2b. 普通研发可以执行任务内常规操作（门禁重新同步、重新评审等）。
+    assert client.post(
+        f"/api/jobs/{job_id}/gitlab-gate/resync", headers=dev_auth
+    ).status_code == 200
+    assert client.post(
+        "/api/jobs/batch-retry", headers=dev_auth, json={"ids": []}
+    ).status_code in {200, 422}
 
     # 3. 普通研发可以正常标记反馈，但 MR 合并门禁必须保持阻断（不自动放行）。
     fb_resp = client.put(
