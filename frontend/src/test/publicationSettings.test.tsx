@@ -1,6 +1,6 @@
 /** @description 保护发布审查的独立保存、失败恢复与接入说明；接口仅使用合成响应。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 
@@ -55,13 +55,8 @@ it("合并前说明展示已保存目标分支，切到诊断不提交草稿", a
   expect(globalThis.fetch).toHaveBeenCalledOnce();
 });
 
-it("行内发布失败保留服务端开关，保存期间冻结且不重复提交，确认后更新缓存", async () => {
-  let enabled = false;
-  let minimum_severity = "medium";
-  let fail = true;
-  let writes = 0;
-  let finish: (() => void) | undefined;
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+it("结果发布页签不展示 GitLab 行内评论配置，保留 MR 合并门禁与飞书通知摘要", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
     if (String(url).includes("/review-feedback/summary")) {
       return new Response("[]");
     }
@@ -74,37 +69,15 @@ it("行内发布失败保留服务端开关，保存期间冻结且不重复提�
         }),
       );
     }
-    if (options?.method === "PUT") {
-      writes += 1;
-      if (fail) return new Response(JSON.stringify({ detail: "合成保存冲突" }), { status: 409 });
-      await new Promise<void>((resolve) => { finish = resolve; });
-      const body = JSON.parse(String(options.body));
-      enabled = body.enabled;
-      if (body.minimum_severity) minimum_severity = body.minimum_severity;
-    }
-    return new Response(JSON.stringify({ enabled, minimum_severity }));
+    return new Response("{}");
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const onStatusChange = vi.fn();
-  render(<QueryClientProvider client={client}><GitLabPublicationSetting token="" repositoryId={1} onStatusChange={onStatusChange} /></QueryClientProvider>);
-  const user = userEvent.setup();
-  const toggle = screen.getByRole("switch", { name: "向 MR 发布可定位的评审发现" });
-  await waitFor(() => expect(toggle).toBeEnabled());
-  await user.click(toggle);
-  expect(await screen.findByRole("alert")).toHaveTextContent("合成保存冲突");
-  expect(toggle).not.toBeChecked();
-  fail = false;
-  await user.click(toggle);
-  await waitFor(() => expect(finish).toBeTypeOf("function"));
-  expect(toggle).toBeDisabled();
-  expect(onStatusChange).toHaveBeenLastCalledWith({ dirty: false, pending: true });
-  await user.click(toggle);
-  expect(writes).toBe(2);
-  await act(async () => { finish?.(); });
-  expect(await screen.findByText("行内评论配置已保存")).toBeVisible();
-  expect(toggle).toBeChecked();
-  expect(client.getQueryData(["gitlab-publication", 1])).toEqual({ enabled: true, minimum_severity: "medium" });
-  expect(onStatusChange).toHaveBeenLastCalledWith({ dirty: false, pending: false });
+  render(<QueryClientProvider client={client}><GitLabPublicationSetting token="" repositoryId={1} /></QueryClientProvider>);
+  const gateToggle = await screen.findByRole("switch", { name: "启用 MR 合并门禁" });
+  await waitFor(() => expect(gateToggle).toBeEnabled());
+  expect(screen.getByText("飞书通知摘要")).toBeVisible();
+  expect(screen.queryByText("GitLab 行内评论")).not.toBeInTheDocument();
+  expect(screen.queryByRole("switch", { name: "向 MR 发布可定位的评审发现" })).not.toBeInTheDocument();
 });
 
 it("MR 合并门禁可勾选阻断级别并显式保存，未选级别阻止保存", async () => {

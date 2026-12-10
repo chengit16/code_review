@@ -1,7 +1,6 @@
-/** @description 验证同 MR 历史版本默认折叠、勾选历史开关展开以及详情页版本切换条渲染。 */
+/** @description 验证任务列表仅正常展示最新版本（无历史版本开关与版次徽标），详情页不展示版本切换条与 GitLab 行内评论。 */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -37,33 +36,17 @@ const LATEST_JOB = {
   gate_decision: "pass",
 };
 
-const OLD_JOB = {
-  ...LATEST_JOB,
-  id: 1148,
-  event_id: 1228,
-  superseded: 1,
-  commit_sha: "aaa1111111111111111111111111111111111111",
-  created_at: "2026-12-10 07:08:00",
-  finished_at: "2026-12-10 07:10:00",
-  finding_count: 1,
-  gate_decision: "superseded",
-};
-
-describe("同 MR 历史评审版本折叠与切换", () => {
-  it("任务列表展示共 2 版徽标，勾选显示历史版本后传入 include_superseded=true 并展示已替代记录", async () => {
-    const requestedUrls: string[] = [];
+describe("精简同 MR 最新版本展示与隐藏行内评论", () => {
+  it("任务列表正常展示最新一版，不展示共 N 版徽标与显示历史版本勾选框", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      requestedUrls.push(url);
       if (url.includes("/api/task-search")) {
-        const includeHistory = url.includes("include_superseded=true");
-        const items = includeHistory ? [LATEST_JOB, OLD_JOB] : [LATEST_JOB];
         return new Response(JSON.stringify({
-          items,
-          total: items.length,
+          items: [LATEST_JOB],
+          total: 1,
           page: 1,
           page_size: 25,
-          status_counts: { total: items.length, complete: items.length },
+          status_counts: { total: 1, complete: 1 },
           feedback_counts: { pending: 0, handled: 0 },
           gate_blocked_count: 0,
         }), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -87,20 +70,12 @@ describe("同 MR 历史评审版本折叠与切换", () => {
       </DesignProvider>,
     );
 
-    expect(await screen.findByText("共 2 版")).toBeInTheDocument();
-    expect(screen.queryByText("#1148")).not.toBeInTheDocument();
-
-    const user = userEvent.setup();
-    const toggle = screen.getByRole("checkbox", { name: "显示历史版本" });
-    await user.click(toggle);
-
-    expect(await screen.findByText("已替代")).toBeInTheDocument();
-    await waitFor(() => {
-      expect(requestedUrls.some((url) => url.includes("include_superseded=true"))).toBe(true);
-    });
+    expect(await screen.findByText(/digitizing_web/)).toBeInTheDocument();
+    expect(screen.queryByText("共 2 版")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "显示历史版本" })).not.toBeInTheDocument();
   });
 
-  it("任务详情页展示同 MR 评审版本切换条，标注最新与已替代并高亮当前版本", async () => {
+  it("任务详情页正常展示当前版本，不展示同 MR 评审版本切换条和 GitLab 行内评论", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/api/jobs/1150")) {
@@ -110,27 +85,10 @@ describe("同 MR 历史评审版本折叠与切换", () => {
           issue_ids: {},
           issue_statuses: {},
           result: { comments: [] },
+          publications: [{ id: 1, comment_index: 0, attempt_number: 1, status: "failed", attempts: 5, error: "GitLab HTTP 500", discussion_id: null }],
           mr_revisions: [
-            {
-              id: 1150,
-              commit_sha: LATEST_JOB.commit_sha,
-              status: "complete",
-              superseded: 0,
-              created_at: LATEST_JOB.created_at,
-              finished_at: LATEST_JOB.finished_at,
-              finding_count: 0,
-              gate_decision: "pass",
-            },
-            {
-              id: 1148,
-              commit_sha: OLD_JOB.commit_sha,
-              status: "complete",
-              superseded: 1,
-              created_at: OLD_JOB.created_at,
-              finished_at: OLD_JOB.finished_at,
-              finding_count: 1,
-              gate_decision: "superseded",
-            },
+            { id: 1150, commit_sha: LATEST_JOB.commit_sha, status: "complete", superseded: 0, created_at: LATEST_JOB.created_at, finished_at: LATEST_JOB.finished_at, finding_count: 0, gate_decision: "pass" },
+            { id: 1148, commit_sha: "aaa1111111111111111111111111111111111111", status: "complete", superseded: 1, created_at: "2026-12-10 07:08:00", finished_at: "2026-12-10 07:10:00", finding_count: 1, gate_decision: "superseded" },
           ],
         }), { status: 200, headers: { "Content-Type": "application/json" } });
       }
@@ -152,19 +110,15 @@ describe("同 MR 历史评审版本折叠与切换", () => {
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={["/jobs/1150"]}>
             <Routes>
-              <Route path="/jobs/:id" element={<JobDetailPage token="" canEdit={false} canOperate={false} canFeedback={false} />} />
+              <Route path="/jobs/:id" element={<JobDetailPage token="" canEdit canOperate canFeedback />} />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>
       </DesignProvider>,
     );
 
-    expect(await screen.findByText("同 MR 评审版本 · !7175（共 2 版）")).toBeInTheDocument();
-    const currentLink = screen.getByRole("link", { name: /#1150/ });
-    expect(currentLink).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("link", { name: /#1148/ })).toHaveAttribute("href", "/jobs/1148");
-    expect(screen.getByText("最新")).toBeInTheDocument();
-    expect(screen.getByText("已替代")).toBeInTheDocument();
-    expect(screen.getByText("1 条发现")).toBeInTheDocument();
+    expect(await screen.findByText(/任务 #1150/)).toBeInTheDocument();
+    expect(screen.queryByText(/同 MR 评审版本/)).not.toBeInTheDocument();
+    expect(screen.queryByText("GitLab 行内评论")).not.toBeInTheDocument();
   });
 });

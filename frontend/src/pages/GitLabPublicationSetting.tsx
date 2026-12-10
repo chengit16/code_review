@@ -1,8 +1,8 @@
 /**
- * @description 项目级 GitLab MR 合并门禁与行内评论配置
+ * @description 项目级 GitLab MR 合并门禁与飞书通知配置
  *
- * 负责读取并保存 MR Commit Status 强门禁策略、汇总评论开关及行内评论最低级别；
- * 不修改飞书通知，不自动修改远端 GitLab 项目的合并检查开关。
+ * 负责读取并保存 MR Commit Status 强门禁策略、汇总评论开关及飞书通知摘要级别；
+ * 不自动修改远端 GitLab 项目的合并检查开关。
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Checkbox, Collapse, Select, Switch, Tag } from "antd";
@@ -11,7 +11,6 @@ import { useId, useState } from "react";
 import { apiRequest } from "../api/client";
 import type {
   GitLabGateSetting,
-  GitLabPublicationSettingData,
   ReviewFeedbackSummary,
   SeverityLevel,
 } from "../api/types";
@@ -24,13 +23,6 @@ const SEVERITY_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
   { label: "高危", value: "high" },
   { label: "中危", value: "medium" },
   { label: "低危", value: "low" },
-];
-
-const INLINE_MIN_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
-  { label: "仅严重（critical）", value: "critical" },
-  { label: "高危及以上（high+）", value: "high" },
-  { label: "中危及以上（推荐）", value: "medium" },
-  { label: "全部级别（含低危）", value: "low" },
 ];
 
 const FEISHU_MIN_OPTIONS: Array<{ label: string; value: SeverityLevel }> = [
@@ -54,27 +46,16 @@ export interface GitLabPublicationSettingProps {
   onStatusChange?: (status: DraftStatus) => void;
 }
 
-/** 项目编辑「结果发布」页签：集中配置 MR 合并门禁与行内评论过滤。 */
+/** 项目编辑「结果发布」页签：集中配置 MR 合并门禁与飞书通知摘要。 */
 export function GitLabPublicationSetting({
   token,
   repositoryId,
   onStatusChange,
 }: GitLabPublicationSettingProps) {
   const client = useQueryClient();
-  const fieldId = useId();
   const gateId = useId();
   const summaryId = useId();
-  const minSevId = useId();
   const feishuSevId = useId();
-
-  const query = useQuery({
-    queryKey: ["gitlab-publication", repositoryId],
-    queryFn: () =>
-      apiRequest<GitLabPublicationSettingData>(
-        token,
-        `/api/repositories/${repositoryId}/gitlab-publication`,
-      ),
-  });
 
   const gateQuery = useQuery({
     queryKey: ["gitlab-gate", repositoryId],
@@ -108,20 +89,6 @@ export function GitLabPublicationSetting({
     summary_comment_enabled: boolean;
   } | null>(null);
   const [gateSavedNotice, setGateSavedNotice] = useState(false);
-
-  const save = useMutation({
-    mutationFn: (payload: { enabled: boolean; minimum_severity?: SeverityLevel }) =>
-      apiRequest<GitLabPublicationSettingData>(
-        token,
-        `/api/repositories/${repositoryId}/gitlab-publication`,
-        { method: "PUT", body: JSON.stringify(payload) },
-      ),
-    onSuccess: (result) => {
-      // 服务端确认后立即更新显示，避免异步重取期间开关短暂回弹。
-      client.setQueryData(["gitlab-publication", repositoryId], result);
-      void client.invalidateQueries({ queryKey: ["gitlab-publication", repositoryId] });
-    },
-  });
 
   const saveGate = useMutation({
     mutationFn: (payload: {
@@ -170,7 +137,7 @@ export function GitLabPublicationSetting({
 
   useDraftStatus(
     gateDirty,
-    save.isPending || saveGate.isPending || saveFeishuSeverity.isPending,
+    saveGate.isPending || saveFeishuSeverity.isPending,
     onStatusChange,
   );
 
@@ -187,81 +154,6 @@ export function GitLabPublicationSetting({
 
   return (
     <div className="publication-sections-stack">
-      <section className="section repository-publication-setting publication-card">
-        <div className="publication-section-heading publication-card-head">
-          <div className="publication-card-head-left">
-            <h3>GitLab 行内评论</h3>
-          </div>
-        </div>
-        <p className="publication-section-description">
-          将可定位的新增行发现发布到 MR，需项目令牌具备创建 discussion 的权限。
-        </p>
-        <QueryState
-          loading={query.isLoading}
-          error={query.error}
-          onRetry={() => void query.refetch()}
-        />
-        <div className="publication-fields">
-          <div className="publication-toggle-row">
-            <div>
-              <label htmlFor={fieldId}>向 MR 发布可定位的评审发现</label>
-              <p id={`${fieldId}-help`}>合并前与合并后 MR 均可按严重度门槛发布行内评论。</p>
-            </div>
-            <Switch
-              id={fieldId}
-              aria-label="向 MR 发布可定位的评审发现"
-              aria-describedby={`${fieldId}-help`}
-              checked={query.data?.enabled ?? false}
-              disabled={save.isPending || !query.data}
-              loading={save.isPending}
-              onChange={(enabled) =>
-                save.mutate({
-                  enabled,
-                  ...(query.data?.minimum_severity
-                    ? { minimum_severity: query.data.minimum_severity }
-                    : {}),
-                })
-              }
-            />
-          </div>
-          <div className="publication-toggle-row publication-row-divider">
-            <div>
-              <label htmlFor={minSevId}>行内评论最低级别</label>
-              <p>低于此级别的发现不发至代码行，仅保留在报告与 MR 汇总评论中。</p>
-            </div>
-            <Select<SeverityLevel>
-              id={minSevId}
-              aria-label="行内评论最低级别"
-              value={query.data?.minimum_severity ?? "medium"}
-              options={INLINE_MIN_OPTIONS}
-              disabled={save.isPending || !query.data}
-              style={{ width: 248 }}
-              onChange={(minimum_severity) =>
-                save.mutate({ enabled: query.data?.enabled ?? false, minimum_severity })
-              }
-            />
-          </div>
-        </div>
-        {save.isPending && (
-          <p className="publication-save-status" role="status">
-            正在保存行内评论配置…
-          </p>
-        )}
-        {save.error && (
-          <Alert
-            type="error"
-            showIcon
-            title={`保存失败：${save.error.message}`}
-            description="配置未确认更新，请重新操作开关。"
-          />
-        )}
-        {save.isSuccess && (
-          <p className="publication-save-status" role="status">
-            行内评论配置已保存
-          </p>
-        )}
-      </section>
-
       <section className="section repository-publication-setting publication-card">
         <div className="publication-section-heading publication-card-head">
           <div className="publication-card-head-left">

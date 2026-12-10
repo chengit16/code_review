@@ -21,7 +21,6 @@ import { AttemptReports } from "./AttemptReports";
 import { EffectiveReview } from "./EffectiveReview";
 import { FindingsPanel } from "./FindingsPanel";
 import { GitLabGatePanel } from "./GitLabGatePanel";
-import { GitLabPublications } from "./GitLabPublications";
 import { JobDiagnosticSections } from "./JobDiagnosticSections";
 import { AttemptTimeline, secondsText } from "./JobExecution";
 import { JobFiles } from "./JobFiles";
@@ -160,9 +159,7 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
     return !best || (severityRank[sev] ?? 0) > (severityRank[best] ?? 0) ? sev : best;
   }, job?.highest_severity ?? null);
   const topSeverityColor: Record<string, string> = { critical: "red", high: "red", medium: "orange", low: "blue" };
-  const mrRevisions = job?.mr_revisions && job.mr_revisions.length > 1 ? job.mr_revisions : null;
-  const revisionSearch = listParams.size ? `?${listParams}` : "";
-  const showTriggerHistory = Boolean(job && (((job.event_links?.length ?? 0) > 1) || (job.superseded && !mrRevisions)));
+  const showTriggerHistory = Boolean(job && (job.superseded || (job.event_links?.length ?? 0) > 1));
   const singleEvent = job?.event_links?.length === 1 ? job.event_links[0] : null;
   const fileCount = useMemo(() => {
     if (!job) return 0;
@@ -211,34 +208,6 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
     {(retry.error || resend.error || feedback.error) && <p className="form-error" role="alert">{(retry.error || resend.error || feedback.error)?.message}</p>}
     {feedback.error && <p role="alert">反馈未保存，请刷新核对后重新选择。<Button size="small" onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></p>}
     {job && <>
-      {mrRevisions && <section className="section job-mr-revisions" aria-label="同 MR 评审版本">
-        <div className="job-mr-revisions-head">
-          <span className="job-mr-revisions-title">同 MR 评审版本 · !{job.mr_iid}（共 {mrRevisions.length} 版）</span>
-          {Boolean(job.superseded) && <Tag color="orange">此版本已失效，保留历史</Tag>}
-        </div>
-        <div className="job-mr-revisions-list">
-          {mrRevisions.map((rev) => {
-            const isCurrent = rev.id === job.id;
-            const statusText = rev.finding_count > 0
-              ? `${rev.finding_count} 条发现`
-              : rev.status === "complete"
-                ? "无发现"
-                : ({ queued: "排队中", running: "运行中", partial: "部分完成", failed: "失败", skipped: "已跳过", cancelled: "已取消" } as Record<string, string>)[rev.status] ?? rev.status;
-            return <Link
-              key={rev.id}
-              to={`/jobs/${rev.id}${revisionSearch}`}
-              state={{ back }}
-              aria-current={isCurrent ? "page" : undefined}
-              className={`job-mr-revision-pill${isCurrent ? " is-current" : ""}${rev.superseded ? " is-superseded" : ""}`}
-            >
-              <span className="mono job-mr-revision-id">#{rev.id}</span>
-              <code className="mono job-mr-revision-sha">{shortSha(rev.commit_sha)}</code>
-              {!rev.superseded ? <Tag color="blue" className="job-mr-revision-badge">最新</Tag> : <Tag className="job-mr-revision-badge">已替代</Tag>}
-              <span className="job-mr-revision-meta">{statusText}</span>
-            </Link>;
-          })}
-        </div>
-      </section>}
       {showTriggerHistory && <section className="section job-trigger-history">
         <div className="section-head"><h2>版本与触发记录</h2>{job.superseded && <Tag color="orange">此版本已失效，保留历史</Tag>}</div>
         <ol>{job.event_links?.map((event) => <li key={event.id}>{formatTime(event.created_at)} · {event.source === "premerge" ? "合并前触发" : event.source === "push" ? "目标分支 Push" : "MR 合并事件"} · {event.relation === "reused" ? "已关联原任务，未重复评审" : "创建本任务"} · 事件 #{event.id}</li>)}</ol>
@@ -321,7 +290,6 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
         <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
           {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
         </section>
-        {canOperate && !job.effective_document && <GitLabPublications token={token} job={job} />}
       </div>}
       {activeTab === "comparison" && <div id="job-panel-comparison" role="tabpanel" aria-labelledby="job-tab-comparison" className="job-tab-panel">
         <AgentComparisonPanel token={token} jobId={job.id} canEdit={canOperate} canManagePilot={canEdit} onViewResult={() => selectTab("result")} />
