@@ -49,7 +49,7 @@ export function OperationsPage({ token }: { /** 内存管理会话，服务端�
     } />
     <Tabs size="small" tabBarGutter={12} activeKey={active} destroyOnHidden={false} onChange={(key) => { const next = new URLSearchParams(params); next.set("tab", key); setParams(next); }} items={[
       { key: "runtime", label: "运行与并发", children: <>{state}<OperationsRuntime data={metrics.data} token={token} active={active === "runtime"} /></> },
-      { key: "performance", label: "性能分析", children: <>{state}{metrics.data && <Suspense fallback={<QueryState loading error={null} />}><ReviewPerformance groups={metrics.data.performance_7d} repositories={repositories.data ?? []} /></Suspense>}</> },
+      { key: "performance", label: "耗时与费用", children: <>{state}{metrics.data && <Suspense fallback={<QueryState loading error={null} />}><ReviewPerformance groups={metrics.data.performance_7d} repositories={repositories.data ?? []} /></Suspense>}</> },
       { key: "alerts", label: "告警与通知", children: <Suspense fallback={<QueryState loading error={null} />}><AlertsPanel token={token} active={active === "alerts"} /></Suspense> },
       { key: "maintenance", label: "维护与审计", children: <>{state}<Suspense fallback={<QueryState loading error={null} />}><OperationsMaintenance token={token} data={metrics.data} active={active === "maintenance"} /></Suspense></> },
     ]} />
