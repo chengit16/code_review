@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from cryptography.fernet import InvalidToken
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ocr_manager.audit_logs import format_role_label
@@ -156,6 +156,26 @@ def _runtime_ldap_config(row: dict[str, Any]) -> LdapRuntimeConfig:
     )
 
 
+SESSION_COOKIE_NAME = "ocr_session"
+SESSION_MAX_AGE_SECONDS = 12 * 3600
+
+
+def _is_https_request(request: Request) -> bool:
+    """仅在实际经由 HTTPS 访问时启用 Secure 标记，兼容内网 HTTP 与反代 HTTPS。"""
+
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or forwarded_proto == "https"
+
+
+def extract_session_token(request: Request) -> str:
+    """优先读取 Bearer 会话头，未携带时回退同源 HttpOnly 会话 Cookie。"""
+
+    header = request.headers.get("authorization", "")
+    if header.startswith("Bearer "):
+        return header.removeprefix("Bearer ").strip()
+    return str(request.cookies.get(SESSION_COOKIE_NAME, "")).strip()
+
+
 def session_identity(store: Store, token: str) -> dict[str, Any] | None:
     """只接受未过期、未禁用账号的会话；角色变更立即影响旧会话。"""
 
@@ -260,7 +280,7 @@ def register_auth(
         return identity
 
     @app.post("/api/auth/login")
-    def login(request: Request, payload: LoginRequest) -> dict[str, Any]:
+    def login(request: Request, response: Response, payload: LoginRequest) -> dict[str, Any]:
         """支持本地账号与 OpenLDAP 登录；连续失败五次锁五分钟，成功签发十二小时会话。"""
 
         if not users_mode(store):
@@ -377,6 +397,15 @@ def register_auth(
         request.state.audit_summary = (
             "企业 LDAP 登录成功" if user.get("auth_source") == "ldap" else "本地账号登录成功"
         )
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=token,
+            httponly=True,
+            samesite="lax",
+            secure=_is_https_request(request),
+            max_age=SESSION_MAX_AGE_SECONDS,
+            path="/",
+        )
         return {"token": token, "user": user}
 
     @app.get("/api/auth/me")
@@ -386,16 +415,19 @@ def register_auth(
         return require_access(request)
 
     @app.post("/api/auth/logout")
-    def logout(request: Request) -> dict[str, str]:
-        """删除当前会话；默认开发和共享口令模式不保存会话。"""
+    def logout(request: Request, response: Response) -> dict[str, str]:
+        """删除当前会话并清除 HttpOnly Cookie；默认开发和共享口令模式不保存会话。"""
 
         identity = require_access(request)
         if identity["id"] is not None:
-            header = request.headers.get("authorization", "")
-            token = header.removeprefix("Bearer ")
-            with store.connection() as db:
-                db.execute("DELETE FROM management_sessions WHERE token_hash=?",
-                           (hashlib.sha256(token.encode()).hexdigest(),))
+            token = extract_session_token(request)
+            if token:
+                with store.connection() as db:
+                    db.execute(
+                        "DELETE FROM management_sessions WHERE token_hash=?",
+                        (hashlib.sha256(token.encode()).hexdigest(),),
+                    )
+        response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
         request.state.audit_summary = "主动退出登录"
         return {"status": "ok"}
 

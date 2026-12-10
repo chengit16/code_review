@@ -262,10 +262,13 @@ export function App() {
     // 瞬断时加快探活频率以便自动恢复，正常时每 30 秒检查一次。
     refetchInterval: (query) => (query.state.status === "error" ? 5000 : 30000),
   });
+  const isDevMode = access.data?.auth_mode === "dev";
+  const isUsersMode = access.data?.auth_mode === "users";
   const identity = useQuery({
     queryKey: ["auth-me", token],
     queryFn: () => apiRequest<{ id: number | null; username: string; role: "admin" | "reviewer" | "reader" }>(token, "/api/auth/me"),
-    enabled: access.data?.auth_mode === "dev" || Boolean(token),
+    // 账号模式首次加载即携带同源 HttpOnly Cookie 探测已登录会话，刷新或改 URL 无需重登。
+    enabled: Boolean(access.data) && (isDevMode || isUsersMode || Boolean(token)),
     // 只有非 401 的临时网络/网关抖动才短重试；401 说明会话失效，立刻退回登录页。
     retry: (failureCount, error) => !isUnauthorizedError(error) && failureCount < 2,
     retryDelay: 800,
@@ -280,16 +283,27 @@ export function App() {
     <button className="button button-primary" type="button" onClick={() => void access.refetch()}><RefreshCw size={17} />重新连接</button>
   </div></div>;
   const sessionExpired = isUnauthorizedError(identity.error);
-  const needsAccess = access.data?.auth_mode !== "dev"
-    && (!token || sessionExpired || (identity.isError && !identity.data));
-  if (needsAccess) return <AccessScreen mode={access.data?.auth_mode === "users" ? "users" : "admin"} ldapEnabled={Boolean(access.data?.ldap_enabled)} onAccess={setToken} />;
+  const needsAccess = !isDevMode && (
+    isUsersMode
+      ? (sessionExpired || (!identity.isLoading && !identity.data))
+      : (!token || sessionExpired || (identity.isError && !identity.data))
+  );
+  if (needsAccess) return <AccessScreen mode={isUsersMode ? "users" : "admin"} ldapEnabled={Boolean(access.data?.ldap_enabled)} onAccess={setToken} />;
   if (identity.isLoading && !identity.data) return <div className="access-screen"><p className="query-state">正在验证管理会话…</p></div>;
 
   const reconnecting = access.isError || (identity.isError && !sessionExpired);
 
   function handleLogout() {
     if (!window.dispatchEvent(new Event("workspace-before-logout", { cancelable: true }))) return;
-    if (token.startsWith("session:")) void apiRequest(token, "/api/auth/logout", { method: "POST" }).catch(() => undefined);
+    if (isUsersMode || token.startsWith("session:")) {
+      void apiRequest(token, "/api/auth/logout", { method: "POST" })
+        .catch(() => undefined)
+        .finally(() => {
+          queryClient.clear();
+          setToken("");
+        });
+      return;
+    }
     queryClient.clear();
     setToken("");
   }

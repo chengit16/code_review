@@ -51,10 +51,12 @@ export interface GitLabGatePanelProps {
   canEdit: boolean;
   /** 控制重新同步门禁状态按钮显隐；默认跟随 canEdit。 */
   canResync?: boolean;
+  /** 管理员强制放行成功后通知外层弹出跳转 GitLab 合并页确认框。 */
+  onGateOverridden?: (updated: GitLabGateState) => void;
 }
 
 /** 展示 MR 合并门禁状态，并在阻断时为管理员提供带原因的强制放行与重同步入口。 */
-export function GitLabGatePanel({ token, job, canEdit, canResync = canEdit }: GitLabGatePanelProps) {
+export function GitLabGatePanel({ token, job, canEdit, canResync = canEdit, onGateOverridden }: GitLabGatePanelProps) {
   const gate = job.gitlab_gate;
   const client = useQueryClient();
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -68,10 +70,11 @@ export function GitLabGatePanel({ token, job, canEdit, canResync = canEdit }: Gi
         method: "POST",
         body: JSON.stringify({ reason: overrideReason }),
       }),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       setOverrideOpen(false);
       setReason("");
       refresh();
+      onGateOverridden?.(updated);
     },
   });
 

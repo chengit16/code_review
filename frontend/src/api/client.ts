@@ -28,6 +28,7 @@ export async function apiRequest<T>(
   try {
     const response = await fetch(path, {
       ...options,
+      credentials: "same-origin",
       signal: request.signal,
       headers: {
         ...(token.startsWith("session:") ? { Authorization: `Bearer ${token.slice(8)}` } :

@@ -34,7 +34,13 @@ from ocr_manager.agent_shadow_settings import register_agent_shadow_api
 from ocr_manager.alerts_api import register_alerts
 from ocr_manager.api_metrics import record_api_latency
 from ocr_manager.audit_logs import extract_client_ip
-from ocr_manager.auth import ldap_enabled, register_auth, session_identity, users_mode
+from ocr_manager.auth import (
+    extract_session_token,
+    ldap_enabled,
+    register_auth,
+    session_identity,
+    users_mode,
+)
 from ocr_manager.config import Settings, load_settings
 from ocr_manager.event_search import register_event_search
 from ocr_manager.gitlab import project_web_url
@@ -549,8 +555,7 @@ def create_app(
         """账号模式按角色授权；默认模式兼容本机开发与共享口令。"""
 
         if users_mode(store):
-            header = request.headers.get("authorization", "")
-            token = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
+            token = extract_session_token(request)
             identity = session_identity(store, token) if token else None
             if identity is None:
                 raise HTTPException(status_code=401, detail="管理会话无效或已过期")

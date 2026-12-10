@@ -1,6 +1,6 @@
 /** @description 展示单次 OCR 评审的覆盖、发现和可重跑状态。 */
 
-import { Button, Divider, Tag } from "antd";
+import { Button, Divider, Modal, Tag } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, ExternalLink, RotateCcw, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -67,6 +67,8 @@ function resolveInitialTab(hash: string, search: string): JobDetailTab {
   return "result";
 }
 
+const BLOCKING_GATE_DECISIONS = new Set(["blocked_findings", "blocked_partial", "blocked_failed"]);
+
 function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   token: string;
   canEdit: boolean;
@@ -77,6 +79,7 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   const navigate = useNavigate();
   const location = useLocation();
   const [activeTab, setActiveTab] = useState<JobDetailTab>(() => resolveInitialTab(location.hash, location.search));
+  const [gateMergePrompt, setGateMergePrompt] = useState<"pass" | "overridden" | null>(null);
   function selectTab(tab: JobDetailTab, hashOverride?: string) {
     setActiveTab(tab);
     const targetHash = hashOverride ?? TAB_HASH[tab];
@@ -105,12 +108,29 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   }, [location.hash]);
   const retry = useMutation({ mutationFn: () => apiRequest<{ job_id: number }>(token, `/api/jobs/${id}/retry`, { method: "POST" }), onSuccess: (result) => { void queryClient.invalidateQueries({ queryKey: ["job", id] }); void queryClient.invalidateQueries({ queryKey: ["jobs"] }); void queryClient.invalidateQueries({ queryKey: ["overview"] }); void queryClient.invalidateQueries({ queryKey: ["job-neighbors"] }); if (result.job_id !== Number(id)) navigate(`/jobs/${result.job_id}${back.startsWith("/jobs?") ? back.slice(5) : ""}`, { state: { back } }); } });
   const resend = useMutation({ mutationFn: () => apiRequest<unknown>(token, `/api/jobs/${id}/notification/retry`, { method: "POST" }), onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["job", id] }) });
+  async function checkGateTransition(previousDecision: string | undefined) {
+    if (!previousDecision || !BLOCKING_GATE_DECISIONS.has(previousDecision)) return;
+    const latest = await queryClient.fetchQuery({
+      queryKey: ["job", id],
+      queryFn: ({ signal }) => apiRequest<ReviewJobDetail>(token, `/api/jobs/${id}`, { signal }),
+    });
+    const nextDecision = latest.gitlab_gate?.decision;
+    if (
+      latest.mr_url
+      && !latest.superseded
+      && latest.mr_state !== "merged"
+      && (nextDecision === "pass" || nextDecision === "overridden")
+    ) {
+      setGateMergePrompt(nextDecision);
+    }
+  }
   const feedback = useMutation({
-    mutationFn: ({ index, verdict, sourceAttempt }: { index: number; verdict: FindingFeedbackChoice | null; sourceAttempt: number }) => setFindingFeedback(token, Number(id), `j${id}:a${sourceAttempt}:c${index}`, { source_attempt: sourceAttempt, revision: 0 }, verdict),
-    onSuccess: async () => {
+    mutationFn: ({ index, verdict, sourceAttempt }: { index: number; verdict: FindingFeedbackChoice | null; sourceAttempt: number; previousDecision?: string }) => setFindingFeedback(token, Number(id), `j${id}:a${sourceAttempt}:c${index}`, { source_attempt: sourceAttempt, revision: 0 }, verdict),
+    onSuccess: async (_data, variables) => {
       // 反馈不改变问题处置；刷新发现评价及同源统计，避免旧评价留在缓存。
       await Promise.all(["jobs", "job-neighbors", "job", "review-feedback-summary", "review-issues", "review-issue", "review-effectiveness", "overview", "review-findings", "review-finding"].map((key) =>
         queryClient.invalidateQueries({ queryKey: [key] })));
+      await checkGateTransition(variables.previousDecision);
     },
   });
   const job = query.data;
@@ -257,9 +277,19 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
       {download.error && <p className="form-error" role="alert">{download.error.message}</p>}
       {job.error && <div className="detail-error" role="alert">{job.error}<p>{["configuration", "ocr_configuration"].includes(job.failure_stage ?? "") ? <Link to="/settings?tab=model">检查模型配置 →</Link> : <Link to="/repositories">打开项目配置，查看接入诊断 →</Link>}</p></div>}
       {activeTab === "result" && <div id="job-panel-result" role="tabpanel" aria-labelledby="job-tab-result" className="job-tab-panel">
-        <GitLabGatePanel token={token} job={job} canEdit={canEdit} canResync={canOperate} />
+        <GitLabGatePanel
+          token={token}
+          job={job}
+          canEdit={canEdit}
+          canResync={canOperate}
+          onGateOverridden={(updated) => {
+            if (updated.decision === "overridden" && job.mr_url && !job.superseded && job.mr_state !== "merged") {
+              setGateMergePrompt("overridden");
+            }
+          }}
+        />
         <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
-          {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts })} />}
+          {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
         </section>
         {canOperate && !job.effective_document && <GitLabPublications token={token} job={job} />}
       </div>}
@@ -287,5 +317,22 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
         </div>
       </div>}
     </>}
+    <Modal
+      open={Boolean(gateMergePrompt && job?.mr_url)}
+      title={gateMergePrompt === "overridden" ? "已强制放行 MR 门禁" : "MR 门禁已放行"}
+      okText="前往 GitLab 合并"
+      cancelText="留在当前页"
+      onCancel={() => setGateMergePrompt(null)}
+      onOk={() => {
+        if (job?.mr_url) window.open(job.mr_url, "_blank", "noopener,noreferrer");
+        setGateMergePrompt(null);
+      }}
+    >
+      <p style={{ margin: 0 }}>
+        {gateMergePrompt === "overridden"
+          ? "当前提交已人工放行，门禁状态正在同步至 GitLab，确定新开页面前往 GitLab 合并页吗？"
+          : "当前提交的阻断项已全部处理完成，门禁状态正在同步至 GitLab，确定新开页面前往 GitLab 合并页吗？"}
+      </p>
+    </Modal>
   </div>;
 }
