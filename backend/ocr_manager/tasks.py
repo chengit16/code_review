@@ -52,6 +52,12 @@ def _job_filters(filters: dict[str, Any]) -> tuple[list[str], list[Any]]:
     view = task_view_clause(filters.get("view"))
     if view:
         clauses.append(f"({view})")
+    # 默认按 MR 收口仅展示当前有效版本，避免同一 MR 多次推送刷屏；查历史或按 SHA 精查时放开。
+    if not filters.get("include_superseded") and not filters.get("sha"):
+        if filters.get("view") not in {
+            "active", "notification_failed", "attention", "gate_blocked",
+        }:
+            clauses.append("j.superseded=0")
     for field in ("repository_id", "status", "target_branch", "mr_iid", "source"):
         if filters.get(field) is not None:
             clauses.append(f"{'f.list_status' if field == 'status' else f'j.{field}'}=?")
@@ -171,7 +177,11 @@ def search_jobs(store: Store, filters: dict[str, Any], page: int, page_size: int
             (SELECT g.decision FROM gitlab_gate_states g WHERE g.job_id=j.id)
               AS gate_decision,
             (SELECT g.sync_status FROM gitlab_gate_states g WHERE g.job_id=j.id)
-              AS gate_sync_status FROM review_jobs j
+              AS gate_sync_status,
+            CASE WHEN j.source='premerge' AND j.mr_iid>0 THEN
+              (SELECT COUNT(*) FROM review_jobs m WHERE m.repository_id=j.repository_id
+                AND m.mr_iid=j.mr_iid AND m.source='premerge')
+            ELSE 1 END AS mr_revision_count FROM review_jobs j
             JOIN repositories r ON r.id=j.repository_id{facts_join}{where}
             ORDER BY j.id DESC LIMIT ? OFFSET ?""",
             [*values, page_size, (page - 1) * page_size],

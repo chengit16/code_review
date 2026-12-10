@@ -125,10 +125,61 @@ def test_superseded_job_retains_feedback_summary_in_task_list(
                 (index, verdict),
             )
     headers = {"X-Admin-Token": settings.admin_token}
-    listing = client.get("/api/task-search", headers=headers).json()["items"][0]
+    # 默认列表折叠已替代版本，显式传入 include_superseded=true 时仍保留真实反馈统计。
+    assert client.get("/api/task-search", headers=headers).json()["total"] == 0
+    listing = client.get(
+        "/api/task-search?include_superseded=true", headers=headers
+    ).json()["items"][0]
     detail = client.get("/api/jobs/1", headers=headers).json()
     expected = {
         "available": True, "total": 3, "helpful": 2, "false_positive": 1,
         "ignored": 0, "unmarked": 0,
     }
     assert listing["feedback_summary"] == detail["feedback_summary"] == expected
+
+
+def test_premerge_mr_revisions_collapsed_by_default_and_listed_in_detail(
+    client: TestClient, settings: Settings,
+) -> None:
+    """同一合并前 MR 的多次提交默认在列表收口为最新版本，详情页返回完整版本列表。"""
+
+    store, _ = populate(client, settings, 2)
+    _seed(store, 1, [{"path": "a.py", "content": "旧提交发现"}])
+    _seed(store, 2, [])
+    with store.connection() as db:
+        db.execute(
+            """UPDATE review_jobs
+               SET source='premerge', mr_iid=7175, commit_sha=?, superseded=1
+               WHERE id=1""",
+            ("aaa1111111111111111111111111111111111111",),
+        )
+        db.execute(
+            """UPDATE review_jobs
+               SET source='premerge', mr_iid=7175, commit_sha=?, superseded=0
+               WHERE id=2""",
+            ("bbb2222222222222222222222222222222222222",),
+        )
+    headers = {"X-Admin-Token": settings.admin_token}
+
+    default_list = client.get("/api/task-search", headers=headers).json()
+    assert default_list["total"] == 1
+    assert [item["id"] for item in default_list["items"]] == [2]
+    assert default_list["items"][0]["mr_revision_count"] == 2
+
+    with_history = client.get(
+        "/api/task-search?include_superseded=true", headers=headers
+    ).json()
+    assert with_history["total"] == 2
+    assert [item["id"] for item in with_history["items"]] == [2, 1]
+    assert all(item["mr_revision_count"] == 2 for item in with_history["items"])
+
+    by_old_sha = client.get("/api/task-search?sha=aaa1111", headers=headers).json()
+    assert by_old_sha["total"] == 1
+    assert by_old_sha["items"][0]["id"] == 1
+
+    detail = client.get("/api/jobs/2", headers=headers).json()
+    assert detail["mr_revision_count"] == 2
+    revisions = detail["mr_revisions"]
+    assert [rev["id"] for rev in revisions] == [2, 1]
+    assert revisions[0]["superseded"] == 0 and revisions[0]["finding_count"] == 0
+    assert revisions[1]["superseded"] == 1 and revisions[1]["finding_count"] == 1

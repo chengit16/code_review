@@ -90,6 +90,9 @@ class TaskExecutionResponse(BaseModel):
         None, description="受控历史诊断导入时间；导入不修改初审结果或触发模型")
     gate_decision: str | None = Field(None, description="MR 合并门禁决策状态，未启用时为空")
     gate_sync_status: str | None = Field(None, description="MR 合并门禁同步状态")
+    mr_revision_count: int = Field(1, description="同一合并前 MR 在本仓库的评审版本总数")
+    mr_revisions: list[dict[str, Any]] | None = Field(
+        None, description="详情页展示的同 MR 历史评审版本清单，列表省略")
     timing: ReviewTiming
     reason: ReviewReason
     cumulative_usage: CumulativeUsage

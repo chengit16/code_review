@@ -37,11 +37,16 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
   const cell = (label: string) => ({ className: "jobs-fact-cell", "data-label": label });
   const desktop: TableColumnsType<ReviewJob> = [
     {
-      title: "任务 / 项目", key: "source", width: 200, onCell: () => cell("任务 / 项目"),
+      title: "任务 / 项目", key: "source", width: 236, onCell: () => cell("任务 / 项目"),
       render: (_, job) => <div className="jobs-source">
         <div className="jobs-source-heading">
           <Link aria-label={`查看任务 ${job.id}`} title={`${job.repository_name} #${job.id}`} to={detailPath(job.id)}>{job.repository_name || `任务 #${job.id}`}</Link>
           <span className="jobs-id-badge mono">#{job.id}</span>
+          {job.superseded ? (
+            <Tag className="jobs-revision-tag" title="已被同一 MR 的新提交替代">已替代</Tag>
+          ) : (job.mr_revision_count ?? 1) > 1 ? (
+            <Tag color="blue" className="jobs-revision-tag" title={`同一 MR !${job.mr_iid} 共有 ${job.mr_revision_count} 次评审，点详情可查看历史`}>共 {job.mr_revision_count} 版</Tag>
+          ) : null}
         </div>
       </div>,
     },
@@ -53,7 +58,13 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
     { title: "创建时间", key: "created", width: 96, onCell: () => cell("创建时间"), render: (_, job) => <time title={formatTime(job.created_at)}>{shortCreatedAt(job.created_at)}</time> },
   ];
   const mobile: TableColumnsType<ReviewJob> = [{ title: "任务与评审摘要", key: "summary", render: (_, job) => <div className="task-mobile-summary jobs-mobile-summary">
-    <div className="jobs-mobile-heading"><Link aria-label={`查看任务 ${job.id}`} to={detailPath(job.id)}>任务 #{job.id} · {job.repository_name}</Link><ReviewState job={job} /></div>
+    <div className="jobs-mobile-heading">
+      <span className="jobs-source-heading">
+        <Link aria-label={`查看任务 ${job.id}`} to={detailPath(job.id)}>任务 #{job.id} · {job.repository_name}</Link>
+        {job.superseded ? <Tag className="jobs-revision-tag">已替代</Tag> : (job.mr_revision_count ?? 1) > 1 ? <Tag color="blue" className="jobs-revision-tag">共 {job.mr_revision_count} 版</Tag> : null}
+      </span>
+      <ReviewState job={job} />
+    </div>
     <IssueSummary job={job} /><details><summary>提交、耗时与通知</summary><span>提交人：{job.commit_author?.trim() || "未记录"}</span><JobTimeFacts job={job} compact /><span>创建：{formatTime(job.created_at)}</span><Notification job={job} /></details>
     {canEdit && <div className="row-actions"><Link to={detailPath(job.id)}>查看详情</Link>{canDelete && deleteAction(job)}</div>}
   </div> }];
@@ -65,7 +76,7 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
     fixed: "right", render: (_, job) => <div className="row-actions jobs-row-actions"><Link to={detailPath(job.id)} onClick={(event) => event.stopPropagation()}>详情</Link>{canDelete && <><Divider type="vertical" />{deleteAction(job)}</>}</div> }] : [];
   return <section aria-label="评审任务列表" className="jobs-table"><Table<ReviewJob> rowKey="id" columns={[...selection, ...(compact ? mobile : desktop), ...actions]}
     onRow={(job) => detailRowProps(() => navigate(detailPath(job.id)), `查看任务 ${job.id}`)}
-    dataSource={items} loading={loading} pagination={false} size="small" tableLayout="fixed" scroll={compact ? undefined : { x: 1040 }}
+    dataSource={items} loading={loading} pagination={false} size="small" tableLayout="fixed" scroll={compact ? undefined : { x: 1080 }}
     locale={{ emptyText: loading ? "正在读取任务…" : failed ? "任务读取失败，请重新读取，不能据此判断没有任务。" : "当前筛选下没有任务，可清空筛选或检查项目接入。" }} /></section>;
 }
 function Notification({ job }: { job: ReviewJob }) {

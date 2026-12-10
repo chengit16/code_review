@@ -1455,6 +1455,23 @@ def create_app(
             attempt.pop("result_path", None)
             attempt.pop("config_snapshot", None)
             attempt.pop("historical_failure_analysis", None)
+        if job.get("source") == "premerge" and int(job.get("mr_iid") or 0) > 0:
+            with store.connection() as db:
+                rev_rows = db.execute(
+                    """SELECT j.id, j.commit_sha, j.status, j.superseded,
+                              j.created_at, j.finished_at,
+                              (SELECT COUNT(*) FROM review_issue_occurrences o
+                               WHERE o.job_id=j.id AND o.attempt_number=j.attempts
+                                 AND o.recovery_id IS NULL) AS finding_count,
+                              (SELECT g.decision FROM gitlab_gate_states g
+                               WHERE g.job_id=j.id) AS gate_decision
+                       FROM review_jobs j
+                       WHERE j.repository_id=? AND j.mr_iid=? AND j.source='premerge'
+                       ORDER BY j.id DESC LIMIT 30""",
+                    (job["repository_id"], job["mr_iid"]),
+                ).fetchall()
+            job["mr_revision_count"] = len(rev_rows)
+            job["mr_revisions"] = [dict(row) for row in rev_rows]
         job.pop("config_snapshot", None)
         return job
 

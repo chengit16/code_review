@@ -49,6 +49,7 @@ def task_filters(
     source: Literal["premerge","mr","push"] | None = None,
     commit_author: str | None = Query(None, max_length=200, description="Git 提交人姓名片段"),
     author: str | None = Query(None, min_length=1, description="Git 提交人全名"),
+    include_superseded: bool = False,
 ) -> dict[str, Any]:
     """列表和相邻任务统一校验条件；时间按 UTC 比较，无时区输入默认 UTC。"""
 
@@ -71,6 +72,7 @@ def task_filters(
         "notification_failed": notification_failed, "source": source,
         "commit_author": commit_author,
         "author": author,
+        "include_superseded": include_superseded,
     }
 
 

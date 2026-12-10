@@ -1,6 +1,6 @@
 /** @description 评审任务页编排查询、URL 与当前页选择；不实现 HTTP、调度或服务端授权。 */
 import { useQuery } from "@tanstack/react-query";
-import { Button, Card, Drawer, Dropdown } from "antd";
+import { Button, Card, Checkbox, Drawer, Dropdown } from "antd";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -89,6 +89,20 @@ function JobsContent({ token, canEdit, canDelete }: { token: string; canEdit: bo
             const count = jobs.isSuccess ? jobs.data.feedback_counts?.[value] : undefined;
             return <Button key={value} size="small" type={active ? "primary" : "default"} aria-pressed={active} title={value === "pending" ? "仍有发现未反馈的任务，包含部分已反馈" : "当前发现已全部反馈的任务"} disabled={batchPending} onClick={() => quickFeedback(value)}>{label} <span className="jobs-status-count">{count ?? "—"}</span></Button>;
           })}
+          <Checkbox
+            className="jobs-history-toggle"
+            checked={params.get("include_superseded") === "true"}
+            disabled={batchPending}
+            onChange={(event) => {
+              const next = new URLSearchParams(params);
+              next.delete("page");
+              if (event.target.checked) next.set("include_superseded", "true");
+              else next.delete("include_superseded");
+              applyFilters(next);
+            }}
+          >
+            显示历史版本
+          </Checkbox>
         </div>
       </div>
       <TaskFilters token={token} params={params} repositories={repositories.data ?? []} repositoriesKnown={repositories.isSuccess} disabled={batchPending} onApply={applyFilters} />

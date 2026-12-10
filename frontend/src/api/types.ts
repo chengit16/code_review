@@ -220,6 +220,7 @@ export interface ReviewJob {
   /** 飞书发送状态，与评审状态相互独立。 */ delivery_status?: string | null;
   /** MR 合并门禁决策状态，未启用时为空。 */ gate_decision?: string | null;
   /** MR 合并门禁同步状态。 */ gate_sync_status?: string | null;
+  /** 同一合并前 MR 在本仓库的评审版本总数。 */ mr_revision_count?: number;
   /** 当前有效发现的价值反馈条数；缺失不回退问题处置，历史修复归未评价。 */ feedback_summary?: {
     available: boolean; total: number | null; helpful: number; false_positive: number;
     ignored: number; unmarked: number;
@@ -348,8 +349,22 @@ export interface GitLabGateState {
   updated_at: string | null;
 }
 
+/** 同一合并前 MR 的单次历史评审版本摘要。 */
+export interface MrRevisionSummary {
+  id: number;
+  commit_sha: string;
+  status: string;
+  superseded: number;
+  created_at: string;
+  finished_at: string | null;
+  finding_count: number;
+  gate_decision: string | null;
+}
+
 /** 评审详情包含 OCR 的机器可读发现与覆盖情况。 */
 export interface ReviewJobDetail extends ReviewJob {
+  /** 同 MR 历史评审版本清单，按任务编号倒序。 */
+  mr_revisions?: MrRevisionSummary[];
   /** 合并前 MR 门禁状态与管理员放行事实。 */
   gitlab_gate?: GitLabGateState | null;
   /** 当前有效发现解析到最终合并目标，缺失项保持未知，不由反馈推断。 */ resolved_finding_issues?: Record<string, { id: number; status: "open" | "fixed" | "ignored" | "false_positive" }>;
