@@ -576,3 +576,61 @@ def test_feedback_auto_passes_and_reblocks_mr_gate(
     gate2 = client.get(f"/api/jobs/{job2['id']}", headers=ADMIN).json()["gitlab_gate"]
     assert gate2["decision"] == "blocked_partial"
     assert gate2["desired_state"] == "failed"
+
+
+def test_resync_and_startup_reconcile_unblock_historical_reviewer_feedback(
+    client: TestClient, settings: Settings
+) -> None:
+    """历史已由普通研发完成反馈但仍停留在 blocked_findings 的任务，启动校准或重同步均应自动放行。"""
+
+    from ocr_manager.gitlab_gate import reconcile_blocked_gates
+
+    store, repository_id = _setup_premerge_repo(client, settings)
+    for idx, (mr_iid, sha) in enumerate(((46, SHA_1), (47, SHA_2))):
+        assert enqueue_premerge(store, repository_id, mr_iid, sha) is True
+        job = store.next_job()
+        assert job is not None
+        store.finish_job(
+            job["id"],
+            "complete",
+            None,
+            {
+                "comments": [
+                    {"path": "x.py", "start_line": 9, "severity": "high", "content": "问题"}
+                ]
+            },
+            None,
+        )
+        detail = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()
+        att = int(detail["attempts"])
+        fid = f"j{job['id']}:a{att}:c0"
+        # 模拟旧版本下普通研发已写反馈，但门禁仍停在 blocked_findings 且已同步 failed。
+        with store.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                """INSERT INTO review_finding_feedback(finding_id, verdict, actor, actor_role)
+                VALUES (?, 'false_positive', 'dev1', 'reviewer')""",
+                (fid,),
+            )
+            db.execute(
+                """UPDATE gitlab_gate_states
+                SET decision='blocked_findings', desired_state='failed',
+                    synced_revision=desired_revision, sync_status='synced'
+                WHERE job_id=?""",
+                (job["id"],),
+            )
+        if idx == 0:
+            # 第 1 条验证 resync 接口会先复核反馈再同步。
+            resp = client.post(f"/api/jobs/{job['id']}/gitlab-gate/resync", headers=ADMIN)
+            assert resp.status_code == 200
+            assert resp.json()["decision"] == "pass"
+            assert resp.json()["desired_state"] == "success"
+            assert resp.json()["sync_status"] == "pending"
+        else:
+            # 第 2 条验证 Worker 启动批量校准自动放行。
+            assert reconcile_blocked_gates(store) == 1
+            after = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()["gitlab_gate"]
+            assert after["decision"] == "pass"
+            assert after["desired_state"] == "success"
+            assert after["sync_status"] == "pending"
+            assert reconcile_blocked_gates(store) == 0

@@ -576,12 +576,11 @@ def reconcile_gate_after_feedback(db: sqlite3.Connection, job_id: int) -> bool:
 
     blocking_ids = [item.finding_id for item in blocking]
     placeholders = ",".join("?" for _ in blocking_ids)
-    # 仅管理员确认过的反馈计入 MR 门禁自动放行，普通研发反馈正常记录但不绕过门禁。
+    # 管理员与普通研发（reviewer）确认过的有效反馈均计入 MR 门禁自动放行。
     marked_rows = db.execute(
         f"""SELECT finding_id FROM review_finding_feedback
             WHERE finding_id IN ({placeholders})
-              AND verdict IN ('helpful', 'false_positive', 'ignored')
-              AND actor_role='admin'""",
+              AND verdict IN ('helpful', 'false_positive', 'ignored')""",
         tuple(blocking_ids),
     ).fetchall()
     marked_ids = {str(row["finding_id"]) for row in marked_rows}
@@ -639,6 +638,27 @@ def reconcile_gate_after_feedback(db: sqlite3.Connection, job_id: int) -> bool:
         ),
     )
     return True
+
+
+def reconcile_blocked_gates(store: Any) -> int:
+    """启动时校准所有未失效的阻断中门禁，确保已全部反馈的历史任务自动进入放行同步队列。"""
+
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        rows = db.execute(
+            """SELECT g.job_id
+            FROM gitlab_gate_states g
+            JOIN review_jobs j ON j.id=g.job_id
+            WHERE g.base_decision='blocked_findings'
+              AND g.decision='blocked_findings'
+              AND j.superseded=0
+              AND j.cancel_requested=0"""
+        ).fetchall()
+        updated = 0
+        for row in rows:
+            if reconcile_gate_after_feedback(db, int(row["job_id"])):
+                updated += 1
+        return updated
 
 
 def supersede_gate(db: sqlite3.Connection, repository_id: int, mr_iid: int) -> None:

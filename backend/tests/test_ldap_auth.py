@@ -225,10 +225,10 @@ def test_ldap_login_auto_provisions_reviewer_and_preserves_local_admin(
     assert local_ok.status_code == 200
 
 
-def test_reviewer_rbac_and_admin_only_mr_gate_auto_pass(
+def test_reviewer_rbac_and_feedback_auto_pass_mr_gate(
     client: TestClient, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """普通研发可提交发现反馈但不能强制放行/删任务/改配置，且研发反馈不触发门禁自动放行。"""
+    """普通研发不能强制放行/删任务/改配置，但标记全部阻断项反馈后可自动放行门禁，撤销后恢复阻断。"""
 
     store, repository_id = _setup_premerge_repo(client, settings)
     assert enqueue_premerge(store, repository_id, 55, SHA_1) is True
@@ -298,18 +298,29 @@ def test_reviewer_rbac_and_admin_only_mr_gate_auto_pass(
         "/api/jobs/batch-retry", headers=dev_auth, json={"ids": []}
     ).status_code in {200, 422}
 
-    # 3. 普通研发可以正常标记反馈，但 MR 合并门禁必须保持阻断（不自动放行）。
+    # 3. 普通研发标记全部阻断项反馈后，MR 合并门禁立即自动放行。
     fb_resp = client.put(
         f"/api/jobs/{job_id}/feedback/0", headers=dev_auth, json={"verdict": "false_positive"}
     )
     assert fb_resp.status_code == 200
     detail_after_dev = client.get(f"/api/jobs/{job_id}", headers=dev_auth).json()
     assert detail_after_dev["feedback"]["0"] == "false_positive"
-    assert detail_after_dev["gitlab_gate"]["decision"] == "blocked_findings"
-    assert detail_after_dev["gitlab_gate"]["desired_state"] == "failed"
+    assert detail_after_dev["gitlab_gate"]["decision"] == "pass"
+    assert detail_after_dev["gitlab_gate"]["desired_state"] == "success"
+    assert detail_after_dev["gitlab_gate"]["sync_status"] == "pending"
 
-    # 4. 管理员确认同一阻断项反馈后，MR 合并门禁自动放行。
+    # 4. 撤销反馈后，MR 合并门禁立即恢复阻断；随后通过管理员确认同样可再次自动放行。
     att = int(detail_after_dev["attempts"])
+    revoke_fb = client.delete(
+        f"/api/jobs/{job_id}/finding-feedback/j{job_id}:a{att}:c0",
+        headers=dev_auth,
+        params={"source_attempt": att, "revision": 0},
+    )
+    assert revoke_fb.status_code == 200
+    detail_after_revoke = client.get(f"/api/jobs/{job_id}", headers=dev_auth).json()
+    assert detail_after_revoke["gitlab_gate"]["decision"] == "blocked_findings"
+    assert detail_after_revoke["gitlab_gate"]["desired_state"] == "failed"
+
     admin_fb = client.put(
         f"/api/jobs/{job_id}/finding-feedback/j{job_id}:a{att}:c0",
         headers=admin_auth,

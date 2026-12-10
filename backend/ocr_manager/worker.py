@@ -1096,6 +1096,14 @@ def main() -> None:
         LOGGER.warning("Agent 影子评审未启用：%s", settings.agent_review_error)
     with worker_lock(settings.data_dir), closing(Store.from_settings(settings)) as store:
         store.migrate()
+        try:
+            from ocr_manager.gitlab_gate import reconcile_blocked_gates
+
+            reconciled = reconcile_blocked_gates(store)
+            if reconciled:
+                LOGGER.info("启动门禁反馈校准完成：自动更新 %d 条任务门禁状态", reconciled)
+        except Exception:
+            LOGGER.exception("启动门禁反馈校准失败，将继续正常启动 Worker")
         if settings.worker_mode == "multi":
             from ocr_manager.multi_worker_scheduler import MultiWorkerScheduler
             from ocr_manager.postgres_store import PostgresStore

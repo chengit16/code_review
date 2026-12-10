@@ -22,6 +22,7 @@ from ocr_manager.gitlab_gate import (
     parse_block_severities,
     read_gate_setting,
     read_gate_state,
+    reconcile_gate_after_feedback,
     render_summary_markdown,
 )
 from ocr_manager.secrets import SecretBox
@@ -545,6 +546,8 @@ def resync_gate(store: Store, job_id: int) -> dict[str, Any]:
         gate = db.execute("SELECT * FROM gitlab_gate_states WHERE job_id=?", (job_id,)).fetchone()
         if gate is None:
             raise HTTPException(409, "当前任务暂无门禁记录")
+        # 重新同步前先按最新有效反馈复核一次门禁决策，避免旧阻断态被重复推送。
+        reconcile_gate_after_feedback(db, job_id)
         db.execute(
             """UPDATE gitlab_gate_states
             SET desired_revision=CASE WHEN desired_revision<=synced_revision
