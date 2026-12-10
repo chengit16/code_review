@@ -208,10 +208,10 @@ it("有效发现反馈使用稳定身份，独立忽略使用已解析问题而�
   } };
   const client = new QueryClient();
   render(<MemoryRouter><QueryClientProvider client={client}><DesignProvider><EffectiveReview token="" job={current} canEdit /></DesignProvider></QueryClientProvider></MemoryRouter>);
-  await userEvent.click(screen.getByRole("button", { name: "有帮助" }));
-  await waitFor(() => expect(write).toHaveBeenCalledWith("", 1, "j1:a1:r7:c0", { source_attempt: 1, revision: 2 }, "helpful"));
+  await userEvent.click(screen.getByRole("button", { name: "已采纳" }));
+  await waitFor(() => expect(write).toHaveBeenCalledWith("", 1, "j1:a1:r7:c0", { source_attempt: 1, revision: 2 }, "helpful", undefined));
   expect(screen.getByText(/补审 #7 · 原始发现 1/)).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "忽略" }));
-  await waitFor(() => expect(write).toHaveBeenLastCalledWith("", 1, "j1:a1:r7:c0", { source_attempt: 1, revision: 2 }, "ignored"));
+  await userEvent.click(screen.getByRole("button", { name: "暂不处理" }));
+  await waitFor(() => expect(write).toHaveBeenLastCalledWith("", 1, "j1:a1:r7:c0", { source_attempt: 1, revision: 2 }, "ignored", undefined));
   expect(ignore).not.toHaveBeenCalled();
 });

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ocr_manager.artifact_lock import artifact_lock
 from ocr_manager.connection_targets import check_is_current, connection_fingerprint
-from ocr_manager.postgres_schema import AUDIT_LOGS_PG_SCHEMA_VERSION
+from ocr_manager.postgres_schema import FEEDBACK_REASON_PG_SCHEMA_VERSION
 from ocr_manager.repository_branches import branches, normalize_branches
 from ocr_manager.review_failures import attempt_limit
 from ocr_manager.review_issues import capture_findings
@@ -25,7 +25,7 @@ from ocr_manager.task_issue_summary import attach_task_facts
 if TYPE_CHECKING:
     from ocr_manager.config import Settings
 
-SCHEMA_VERSION = AUDIT_LOGS_PG_SCHEMA_VERSION
+SCHEMA_VERSION = FEEDBACK_REASON_PG_SCHEMA_VERSION
 
 
 class Store:
@@ -748,11 +748,13 @@ class Store:
         verdict: str,
         actor: str = "系统",
         actor_role: str = "admin",
+        reason: str = "",
     ) -> None:
         """终态反馈及稳定身份镜像同事务提交；价值反馈不修改共享问题处置。"""
 
         if verdict not in {"helpful", "false_positive", "ignored"}:
             raise ValueError("反馈类型无效")
+        normalized_reason = reason.strip() if verdict == "false_positive" else ""
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute(
@@ -774,16 +776,23 @@ class Store:
             ):
                 raise ValueError("发现序号无效")
             db.execute(
-                """INSERT INTO review_feedback(job_id, comment_index, verdict)
-                VALUES (?, ?, ?) ON CONFLICT(job_id, comment_index) DO UPDATE SET
-                verdict=excluded.verdict, updated_at=CURRENT_TIMESTAMP""",
-                (job_id, comment_index, verdict),
+                """INSERT INTO review_feedback(job_id, comment_index, verdict, reason)
+                VALUES (?, ?, ?, ?) ON CONFLICT(job_id, comment_index) DO UPDATE SET
+                verdict=excluded.verdict, reason=excluded.reason, updated_at=CURRENT_TIMESTAMP""",
+                (job_id, comment_index, verdict, normalized_reason),
             )
             from ocr_manager.gitlab_gate import reconcile_gate_after_feedback
             from ocr_manager.review_finding_feedback import mirror_initial_feedback
 
             mirror_initial_feedback(
-                db, job_id, row["attempts"], comment_index, verdict, actor, actor_role=actor_role
+                db,
+                job_id,
+                row["attempts"],
+                comment_index,
+                verdict,
+                actor,
+                actor_role=actor_role,
+                reason=normalized_reason,
             )
             reconcile_gate_after_feedback(db, job_id)
 
@@ -1545,11 +1554,18 @@ class Store:
                     "SELECT * FROM review_attempts WHERE job_id=? ORDER BY id DESC", (job_id,)
                 )
             ]
+            feedback_rows = db.execute(
+                "SELECT comment_index, verdict, reason FROM review_feedback WHERE job_id=?",
+                (job_id,),
+            ).fetchall()
             result["feedback"] = {
                 int(feedback["comment_index"]): str(feedback["verdict"])
-                for feedback in db.execute(
-                    "SELECT comment_index, verdict FROM review_feedback WHERE job_id=?", (job_id,)
-                )
+                for feedback in feedback_rows
+            }
+            result["feedback_reasons"] = {
+                int(feedback["comment_index"]): str(feedback["reason"])
+                for feedback in feedback_rows
+                if feedback["reason"]
             }
             delivery = db.execute(
                 """SELECT id, correlation_id, status, attempts, error, sent_at

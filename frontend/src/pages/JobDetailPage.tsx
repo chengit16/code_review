@@ -124,7 +124,7 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
     }
   }
   const feedback = useMutation({
-    mutationFn: ({ index, verdict, sourceAttempt }: { index: number; verdict: FindingFeedbackChoice | null; sourceAttempt: number; previousDecision?: string }) => setFindingFeedback(token, Number(id), `j${id}:a${sourceAttempt}:c${index}`, { source_attempt: sourceAttempt, revision: 0 }, verdict),
+    mutationFn: ({ index, verdict, reason, sourceAttempt }: { index: number; verdict: FindingFeedbackChoice | null; reason?: string; sourceAttempt: number; previousDecision?: string }) => setFindingFeedback(token, Number(id), `j${id}:a${sourceAttempt}:c${index}`, { source_attempt: sourceAttempt, revision: 0 }, verdict, reason),
     onSuccess: async (_data, variables) => {
       // 反馈不改变问题处置；刷新发现评价及同源统计，避免旧评价留在缓存。
       await Promise.all(["jobs", "job-neighbors", "job", "review-feedback-summary", "review-issues", "review-issue", "review-effectiveness", "overview", "review-findings", "review-finding"].map((key) =>
@@ -288,7 +288,7 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
           }}
         />
         <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
-          {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict) => feedback.mutate({ index, verdict, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
+          {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} feedbackReasons={job.feedback_reasons} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict, reason) => feedback.mutate({ index, verdict, reason, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
         </section>
       </div>}
       {activeTab === "comparison" && <div id="job-panel-comparison" role="tabpanel" aria-labelledby="job-tab-comparison" className="job-tab-panel">

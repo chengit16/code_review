@@ -369,6 +369,7 @@ export interface ReviewJobDetail extends ReviewJob {
   gitlab_gate?: GitLabGateState | null;
   /** 当前有效发现解析到最终合并目标，缺失项保持未知，不由反馈推断。 */ resolved_finding_issues?: Record<string, { id: number; status: "open" | "fixed" | "ignored" | "false_positive" }>;
   /** 稳定主身份的当前人工反馈。 */ finding_feedback?: Record<string, "helpful" | "false_positive" | "ignored" | "fixed">;
+  /** 稳定主身份的反馈理由（仅在填写时返回）。 */ finding_feedback_reasons?: Record<string, string>;
   /** 稳定主身份的问题关联，不与初审下标混用。 */ finding_issues?: Record<string, { id: number; status: "open" | "fixed" | "ignored" | "false_positive" | "merged" }>;
   /** 与飞书通知相互独立的 MR 行内发布记录。 */
   publications?: Array<{ id: number; comment_index: number; attempt_number: number; status: string; attempts: number; error: string | null; discussion_id: string | null }>;
@@ -403,6 +404,8 @@ export interface ReviewJobDetail extends ReviewJob {
   result_path: string | null;
   notification_min_severity: "critical" | "high" | "medium" | "low";
   feedback: Record<number, "helpful" | "false_positive" | "ignored" | "fixed">;
+  /** 当前尝试中已填写的反馈理由（如误报说明）。 */
+  feedback_reasons?: Record<number, string>;
   /** 当前尝试中每条发现关联的跨评审问题。 */
   issue_ids: Record<number, number>;
   /** 关联问题的持久化处理状态，不由反馈标记推断。 */

@@ -10,6 +10,7 @@ from ocr_manager.review_finding_feedback import (
     FindingFeedbackRecord,
     FindingFeedbackVersion,
     FindingFeedbackWrite,
+    format_feedback_audit_summary,
     read_feedback,
     write_feedback,
 )
@@ -36,8 +37,14 @@ def register_finding_api(app: FastAPI, store: Store, settings: Settings, admin: 
         except LookupError as error:
             raise HTTPException(404, {"code": "conclusion_not_found"}) from error
 
-    def apply(job_id: int, finding_id: str, payload: FindingFeedbackVersion,
-              verdict: FeedbackChoice | None, request: Request) -> None:
+    def apply(
+        job_id: int,
+        finding_id: str,
+        payload: FindingFeedbackVersion,
+        verdict: FeedbackChoice | None,
+        request: Request,
+        reason: str = "",
+    ) -> None:
         try:
             write_feedback(
                 store,
@@ -47,6 +54,7 @@ def register_finding_api(app: FastAPI, store: Store, settings: Settings, admin: 
                 verdict,
                 request.state.identity["username"],
                 actor_role=request.state.identity["role"],
+                reason=reason,
             )
         except RecoveryConflict as error:
             raise HTTPException(409, {"code": str(error)}) from error
@@ -58,11 +66,10 @@ def register_finding_api(app: FastAPI, store: Store, settings: Settings, admin: 
             request: Request) -> dict[str, str]:
         """提交主身份反馈，要求当前源尝试和最新候选版本，操作者由鉴权上下文注入。"""
 
-        apply(job_id, finding_id, payload, payload.verdict, request)
-        verdict_label = {"helpful": "有帮助", "false_positive": "误报", "ignored": "忽略"}.get(
-            payload.verdict, payload.verdict
+        apply(job_id, finding_id, payload, payload.verdict, request, reason=payload.reason)
+        request.state.audit_summary = format_feedback_audit_summary(
+            f"任务 #{job_id} 发现反馈标记为", payload.verdict, payload.reason
         )
-        request.state.audit_summary = f"任务 #{job_id} 发现反馈标记为{verdict_label}"
         return {"verdict": payload.verdict}
 
     @app.delete("/api/jobs/{job_id}/finding-feedback/{finding_id}", dependencies=[admin])

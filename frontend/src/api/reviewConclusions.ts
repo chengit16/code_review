@@ -74,6 +74,7 @@ export interface FindingFeedbackVersion {
 /** 新反馈入口要求最新版本，不能用聚合数组下标调用旧接口。 */
 export interface FindingFeedbackWrite extends FindingFeedbackVersion {
   verdict: "helpful" | "false_positive" | "ignored";
+  reason?: string;
 }
 
 /** 根尝试和补审反馈按同一身份读取；历史可读但不接受旧版本写入。 */
@@ -82,10 +83,23 @@ export interface FindingFeedbackRecord {
   verdict: "helpful" | "false_positive" | "ignored" | "fixed";
   actor: string;
   updated_at: string;
+  reason?: string;
 }
 
 /** 按稳定主身份写反馈；删除同样要求源版本，不接受聚合数组下标。 */
-export function setFindingFeedback(token: string, jobId: number, findingId: string, version: FindingFeedbackVersion, verdict: FindingFeedbackWrite["verdict"] | null) {
+export function setFindingFeedback(
+  token: string,
+  jobId: number,
+  findingId: string,
+  version: FindingFeedbackVersion,
+  verdict: FindingFeedbackWrite["verdict"] | null,
+  reason?: string,
+) {
   const identifier = encodeURIComponent(findingId);
-  return apiRequest(token, `/api/jobs/${jobId}/finding-feedback/${identifier}${verdict ? "" : `?source_attempt=${version.source_attempt}&revision=${version.revision}`}`, verdict ? { method: "PUT", body: JSON.stringify({ ...version, verdict }) } : { method: "DELETE" });
+  const body = verdict ? { ...version, verdict, ...(reason ? { reason } : {}) } : null;
+  return apiRequest(
+    token,
+    `/api/jobs/${jobId}/finding-feedback/${identifier}${verdict ? "" : `?source_attempt=${version.source_attempt}&revision=${version.revision}`}`,
+    body ? { method: "PUT", body: JSON.stringify(body) } : { method: "DELETE" },
+  );
 }

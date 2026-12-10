@@ -23,12 +23,12 @@ export function QualityBreakdown({ quality }: {
       { title: mode === "category" ? "类别" : "项目", key: "name", width: 160, render: (_, row) => mode === "category" ? formatCategory(row.name) : row.name },
       { title: "样本", key: "action", render: (_, row) => <Link to={qualitySampleHref(params, quality, { category: mode === "category" ? row.name : undefined, repositoryId: row.id })}>查看样本</Link> },
       { title: "发现", dataIndex: "total", key: "total" },
-      { title: "有帮助", dataIndex: "helpful", key: "helpful" },
+      { title: "已采纳", dataIndex: "helpful", key: "helpful" },
       { title: "误报", dataIndex: "false_positive", key: "false_positive" },
-      { title: "忽略", dataIndex: "ignored", key: "ignored" },
+      { title: "暂不处理", dataIndex: "ignored", key: "ignored" },
       { title: "未评价", dataIndex: "unmarked", key: "unmarked" },
       { title: "误报占比", key: "rate", render: (_, row) => qualityRatio(row.false_positive, row.helpful + row.false_positive, 5) },
     ]} />}
-    <Collapse ghost size="small" items={[{ key: "method", label: "分组统计口径", children: <p>按误报条数排序，不按小样本比例评优劣。忽略与未评价不参与误报比例分母；旧版修复标记按未评价处理。</p> }]} />
+    <Collapse ghost size="small" items={[{ key: "method", label: "分组统计口径", children: <p>按误报条数排序，不按小样本比例评优劣。暂不处理与未评价不参与误报比例分母；旧版修复标记按未评价处理。</p> }]} />
   </section>;
 }

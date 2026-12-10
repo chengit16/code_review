@@ -9,9 +9,9 @@ export const dispositionSeries = [
 
 /** 图表、文字和表格共用的反馈语义与颜色。 */
 export const feedbackSeries: Array<{ key: keyof Omit<QualityCounts, "total">; label: string; feedback: FeedbackKind }> = [
-  { key: "helpful", label: "有帮助", feedback: "helpful" },
+  { key: "helpful", label: "已采纳", feedback: "helpful" },
   { key: "false_positive", label: "误报", feedback: "false_positive" },
-  { key: "ignored", label: "忽略", feedback: "ignored" },
+  { key: "ignored", label: "暂不处理", feedback: "ignored" },
   { key: "unmarked", label: "未评价", feedback: "unmarked" },
 ];
 

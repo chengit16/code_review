@@ -4,17 +4,24 @@ from __future__ import annotations
 
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from typing import Any
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from ocr_manager.api import create_app
 from ocr_manager.config import Settings
+from ocr_manager.postgres_schema import (
+    AUDIT_LOGS_PG_SCHEMA_VERSION,
+    FEEDBACK_REASON_PG_SCHEMA_VERSION,
+    upgrade_to_v65,
+)
 from ocr_manager.review_finding_feedback import FindingFeedbackVersion, write_feedback
 from ocr_manager.review_recovery_domain import RecoveryConflict
 from ocr_manager.review_recovery_store import cancel, claim, enqueue, finish
 from ocr_manager.storage import Store
-from pg_test_support import pg_fault_trigger
+from pg_test_support import pg_fault_trigger, temporary_test_database
 from test_auth import create_user, enable_users, login
 from test_review_conclusions import recovered as recovered
 from test_review_recovery import ADMIN, child_result, command, make_source
@@ -301,3 +308,78 @@ def test_occurrence_foreign_key_binds_recovery_to_original_attempt(
     with pytest.raises(RecoveryConflict, match="feedback_version_changed"):
         write_feedback(store, 1, CHILD, FindingFeedbackVersion(source_attempt=1, revision=1),
                        "ignored", "合成管理员")
+
+
+def test_v64_to_v65_upgrade_is_idempotent(settings: Settings) -> None:
+    """隔离 PostgreSQL v64 库单事务升级至 v65 且重复执行幂等。"""
+
+    with temporary_test_database("v65upg", target_version=AUDIT_LOGS_PG_SCHEMA_VERSION) as dsn:
+        upgrade_to_v65(dsn)
+        upgrade_to_v65(dsn)
+        with psycopg.connect(dsn) as db:
+            versions = [
+                int(row[0])
+                for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
+            ]
+            assert versions == [59, 60, 61, 62, 63, 64, FEEDBACK_REASON_PG_SCHEMA_VERSION]
+            for table in ("review_finding_feedback", "review_feedback"):
+                cols = {
+                    row[0]
+                    for row in db.execute(
+                        """SELECT column_name FROM information_schema.columns
+                        WHERE table_schema='public' AND table_name=%s""",
+                        (table,),
+                    )
+                }
+                assert "reason" in cols
+        with Store.from_settings(replace(settings, postgres_dsn=dsn)) as store:
+            store.migrate()
+            assert store.schema_version == FEEDBACK_REASON_PG_SCHEMA_VERSION
+
+
+def test_false_positive_reason_persists_returns_and_clears_on_verdict_change(
+    recovered: tuple[Store, Settings, dict[str, Any]],
+) -> None:
+    """误报理由随反馈持久化并在任务详情、发现列表与审计日志中返回；切换为已采纳后清空理由。"""
+
+    _, settings, _ = recovered
+    with TestClient(create_app(settings)) as api:
+        # 1. 补审发现与根发现分别带理由标记误报
+        assert api.put(
+            f"{BASE}/{CHILD}",
+            headers=ADMIN,
+            json=VERSION | {"verdict": "false_positive", "reason": "  业务兜底已拦截  "},
+        ).status_code == 200
+        assert api.put(
+            f"{BASE}/j1:a1:c0",
+            headers=ADMIN,
+            json=VERSION | {"verdict": "false_positive", "reason": "框架自动判空"},
+        ).status_code == 200
+
+        detail = api.get("/api/jobs/1", headers=ADMIN).json()
+        assert detail["feedback_reasons"] == {"0": "框架自动判空"}
+        assert detail["finding_feedback_reasons"][CHILD] == "业务兜底已拦截"
+
+        history = api.get(BASE, headers=ADMIN, params=VERSION).json()
+        by_id = {item["finding_id"]: item for item in history}
+        assert by_id[CHILD]["reason"] == "业务兜底已拦截"
+        assert by_id["j1:a1:c0"]["reason"] == "框架自动判空"
+
+        finding_detail = api.get(f"/api/review-findings/{CHILD}", headers=ADMIN).json()
+        assert finding_detail["feedback_reason"] == "业务兜底已拦截"
+
+        # 2. 审计日志使用新文案并记录误报理由
+        logs = api.get("/api/audit-logs", headers=ADMIN).json()["items"]
+        summaries = [item["summary"] for item in logs]
+        assert any("标记为误报（理由：业务兜底已拦截）" in text for text in summaries)
+
+        # 3. 改标为已采纳后自动清空旧误报理由
+        assert api.put(
+            f"{BASE}/j1:a1:c0",
+            headers=ADMIN,
+            json=VERSION | {"verdict": "helpful", "reason": "不应保留"},
+        ).status_code == 200
+        detail_after = api.get("/api/jobs/1", headers=ADMIN).json()
+        assert detail_after["feedback_reasons"] == {}
+        logs_after = api.get("/api/audit-logs", headers=ADMIN).json()["items"]
+        assert any("标记为已采纳" in item["summary"] for item in logs_after)

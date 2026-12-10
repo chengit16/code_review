@@ -67,6 +67,10 @@
 .finding-actions .finding-action-btn.is-selected-ignored { border-color: #cbd5e1; background: #f1f5f9; color: #334155; font-weight: 600; }
 .finding-actions .finding-action-btn.is-selected-ignored:hover:not(:disabled) { border-color: #94a3b8; background: #e2e8f0; color: #1e293b; }
 .finding-feedback-legacy { color: var(--color-muted); line-height: 1.7; }
+.finding-feedback-reason { margin: 10px 0 0; padding: 8px 12px; border: 1px solid #ffccc7; border-left: 3px solid #cf1322; border-radius: 6px; background: #fff2f0; color: var(--color-ink); font-size: 13px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.finding-feedback-reason strong { color: #a8071a; font-weight: 600; }
+.finding-reason-modal { display: grid; gap: 8px; margin-top: 8px; }
+.finding-reason-error { margin: 0; font-size: 12.5px; }
 .finding-note-field { display: grid; gap: var(--space-2); margin-block: var(--space-4); }
 @media (max-width: 1000px) {
   .findings-head { align-items: flex-start; flex-direction: column; }

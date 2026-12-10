@@ -37,7 +37,7 @@ it("反馈与已处理明细入口保留 UTC 窗口和项目", async () => {
   show(<QualityOverview data={data} days={7} repositoryId="1" />);
   expect(screen.queryByRole("radio", { name: "反馈价值" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "已处理 5 条" })).toHaveAttribute("href", expect.stringContaining("handling=handled"));
-  const helpful = screen.getByRole("link", { name: "查看有帮助 4 条发现" });
+  const helpful = screen.getByRole("link", { name: "查看已采纳 4 条发现" });
   expect(helpful.getAttribute("href")).toContain("/findings?");
   expect(helpful.getAttribute("href")).toContain("feedback=helpful");
   expect(helpful.getAttribute("href")).toContain("since=2026-11-02");
@@ -55,7 +55,7 @@ it("反馈与已处理明细入口保留 UTC 窗口和项目", async () => {
 it("旧接口明确缺失，不以历史处置补反馈计数", () => {
   show(<QualityOverview data={{ ...data, quality: undefined }} days={7} repositoryId="" />);
   expect(screen.getByText(/缺失不代表零反馈/)).toBeVisible();
-  expect(screen.queryByRole("link", { name: /查看有帮助/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /查看已采纳/ })).not.toBeInTheDocument();
   expect(screen.queryByText("问题状态")).not.toBeInTheDocument();
 });
 

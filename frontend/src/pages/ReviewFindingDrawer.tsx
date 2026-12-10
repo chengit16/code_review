@@ -24,11 +24,12 @@ export function ReviewFindingDrawer({ token, findingId, canEdit, onClose }: {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["review-finding", findingId], queryFn: ({ signal }) => getReviewFinding(token, findingId, signal) });
   const feedback = useMutation({
-    mutationFn: ({ verdict, source_attempt, revision, job_id }: { verdict: FindingFeedbackChoice | null; source_attempt: number; revision: number; job_id: number }) => setFindingFeedback(token, job_id, findingId, { source_attempt, revision }, verdict),
+    mutationFn: ({ verdict, reason, source_attempt, revision, job_id }: { verdict: FindingFeedbackChoice | null; reason?: string; source_attempt: number; revision: number; job_id: number }) => setFindingFeedback(token, job_id, findingId, { source_attempt, revision }, verdict, reason),
     // 保存后刷新所有同源视图；失败不替换冻结的输入或自动重试。
     onSuccess: async () => { await Promise.all(feedbackCacheKeys.map((key) => client.invalidateQueries({ queryKey: [key] }))); },
   });
   const finding = query.data;
+  const savedReason = finding?.feedback_reason?.trim() ?? "";
   return <Drawer open title="评审发现详情" size={800} onClose={feedback.isPending ? undefined : onClose} closable={!feedback.isPending} mask={{ closable: !feedback.isPending }}>
     <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     {feedback.error && <div role="alert"><p>{feedback.error.message}，请刷新后重试。</p><Button size="small" onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></div>}
@@ -36,7 +37,8 @@ export function ReviewFindingDrawer({ token, findingId, canEdit, onClose }: {
       <p><Tag>{formatSeverity(finding.severity)}</Tag><Tag color={finding.handling === "handled" ? "green" : "orange"}>{finding.handling === "handled" ? "已处理" : "待处理"}</Tag></p>
       <p className="mono file-path">{finding.path}{finding.start_line ? `:${finding.start_line}` : ""}</p>
       <FindingDescription content={finding.content} />
-      {canEdit && <FindingActions index={0} marked={finding.feedback === "unmarked" ? undefined : finding.feedback} canSubmit={!feedback.isPending && !feedback.error && !query.isFetching && !query.error} onFeedback={(_, verdict) => feedback.mutate({ ...finding, verdict })} />}
+      {finding.feedback === "false_positive" && savedReason && <p className="finding-feedback-reason"><strong>误报理由：</strong><span>{savedReason}</span></p>}
+      {canEdit && <FindingActions index={0} marked={finding.feedback === "unmarked" ? undefined : finding.feedback} reason={savedReason} canSubmit={!feedback.isPending && !feedback.error && !query.isFetching && !query.error} onFeedback={(_, verdict, reason) => feedback.mutate({ ...finding, verdict, reason })} />}
       {finding.issue_id && <p><Link to={`/issues?issue=${finding.issue_id}&status=all`}>查看原问题 #{finding.issue_id} 的修复记录与跨任务历史</Link></p>}
     </>}
   </Drawer>;

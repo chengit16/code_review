@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ocr_manager.review_finding_feedback import (
     FeedbackChoice,
     FindingFeedbackVersion,
+    format_feedback_audit_summary,
     write_feedback,
 )
 from ocr_manager.review_quality import FeedbackFilter, quality_findings
@@ -29,6 +30,7 @@ class BatchFeedback(BaseModel):
     model_config = ConfigDict(extra="forbid")
     targets: list[FeedbackTarget] = Field(min_length=1, max_length=100)
     verdict: FeedbackChoice
+    reason: str = Field(default="", max_length=500)
 
     @model_validator(mode="after")
     def unique_targets(self) -> "BatchFeedback":
@@ -112,6 +114,7 @@ def register_review_findings(app: FastAPI, store: Store, admin: Any) -> None:
                     payload.verdict,
                     request.state.identity["username"],
                     actor_role=request.state.identity["role"],
+                    reason=payload.reason,
                 )
                 results.append({"finding_id": target.finding_id, "status": "updated"})
             except RecoveryConflict as error:
@@ -121,10 +124,9 @@ def register_review_findings(app: FastAPI, store: Store, admin: Any) -> None:
                 results.append({"finding_id": target.finding_id, "status": "not_found",
                                 "code": "finding_or_feedback_not_found"})
         updated_count = sum(row["status"] == "updated" for row in results)
-        verdict_label = {"helpful": "有帮助", "false_positive": "误报", "ignored": "忽略"}.get(
-            payload.verdict, payload.verdict
-        )
-        request.state.audit_summary = (
-            f"批量标记 {updated_count}/{len(payload.targets)} 条发现为{verdict_label}"
+        request.state.audit_summary = format_feedback_audit_summary(
+            f"批量标记 {updated_count}/{len(payload.targets)} 条发现为",
+            payload.verdict,
+            payload.reason,
         )
         return {"results": results, "updated": updated_count}

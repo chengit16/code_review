@@ -1,6 +1,6 @@
 /** @description 当前有效发现主列表；URL 保存服务端筛选，选择冻结版本，批量写入继承服务端授权。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Input, Segmented, Select, Space, Tag } from "antd";
+import { Button, Input, Modal, Segmented, Select, Space, Tag, Tooltip } from "antd";
 import { RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -17,7 +17,11 @@ import { QueryState } from "../ui/QueryState";
 import { RouteButton } from "../ui/RouteButton";
 import { formatSeverity } from "../ui/format";
 
-import { findingFeedbackOptions } from "./FindingActions";
+import {
+  FALSE_POSITIVE_REASON_MAX_LENGTH,
+  FALSE_POSITIVE_REASON_MIN_LENGTH,
+  findingFeedbackOptions,
+} from "./FindingActions";
 import type { FindingFeedbackChoice } from "./FindingActions";
 import { ReviewFindingDrawer } from "./ReviewFindingDrawer";
 import { feedbackCacheKeys } from "./findingFeedbackCache";
@@ -42,12 +46,13 @@ export function ReviewFindingsPage({ token, canEdit }: {
 
 function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }) {
   const [params, setParams] = useSearchParams();
-  const { modal } = App.useApp();
   const client = useQueryClient();
   const [targets, setTargets] = useState<ReviewFinding[]>([]);
   const [keyword, setKeyword] = useState(params.get("q") ?? "");
   const [verdict, setVerdict] = useState<FindingFeedbackChoice>("helpful");
-  const [confirming, setConfirming] = useState(false);
+  const [confirmTargets, setConfirmTargets] = useState<ReviewFinding[] | null>(null);
+  const [batchReason, setBatchReason] = useState("");
+  const [batchReasonError, setBatchReasonError] = useState("");
   const [needsReview, setNeedsReview] = useState(false);
   const query = new URLSearchParams(params);
   query.delete("finding");
@@ -57,7 +62,8 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
   const findings = useQuery({ queryKey: ["review-findings", query.toString()], queryFn: ({ signal }) => getReviewFindings(token, query.toString(), signal), refetchInterval: targets.length ? false : 15000 });
   const repositories = useQuery({ queryKey: ["repositories"], queryFn: ({ signal }) => apiRequest<Repository[]>(token, "/api/repositories", { signal }) });
   const batch = useMutation({
-    mutationFn: (frozen: ReviewFinding[]) => batchFindingFeedback(token, frozen.map(({ job_id, finding_id, source_attempt, revision }) => ({ job_id, finding_id, source_attempt, revision })), verdict),
+    mutationFn: ({ frozen, reason }: { frozen: ReviewFinding[]; reason?: string }) =>
+      batchFindingFeedback(token, frozen.map(({ job_id, finding_id, source_attempt, revision }) => ({ job_id, finding_id, source_attempt, revision })), verdict, reason),
     onSuccess: async (result) => {
       // 仅移除明确成功项；失败身份和版本保持原样，须显式重新核对后才能提交。
       setTargets((current) => current.filter((item) => !result.results.some((row) => row.finding_id === item.finding_id && row.status === "updated")));
@@ -66,6 +72,7 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
     },
     onError: () => setNeedsReview(true),
   });
+  const confirming = confirmTargets !== null;
   const locked = batch.isPending || confirming;
   function applyFilters(filters: Record<string, string>) {
     if (locked) return;
@@ -83,15 +90,25 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
     setParams(next);
   }
   function submit() {
-    const frozen = targets.map((item) => ({ ...item }));
-    setConfirming(true);
-    modal.confirm({ title: `确认将 ${frozen.length} 条发现反馈为“${findingFeedbackOptions.find((item) => item.value === verdict)?.label}”？`,
-      content: <><p>仅更新所选发现的价值反馈。</p><ul>{frozen.map((item) => <li key={item.finding_id}>{item.repository_name} · 任务 #{item.job_id} · {item.path}</li>)}</ul></>,
-      okText: "确认反馈", cancelText: "返回核对", onOk: async () => {
-        try { await batch.mutateAsync(frozen); }
-        catch { /* Mutation 已保留失败与冻结目标，在列表中继续核对，不留可重复提交的旧确认框。 */ }
-        finally { setConfirming(false); }
-      }, onCancel: () => setConfirming(false), afterClose: () => setConfirming(false) });
+    setBatchReason("");
+    setBatchReasonError("");
+    setConfirmTargets(targets.map((item) => ({ ...item })));
+  }
+  async function confirmBatchSubmit() {
+    if (!confirmTargets) return;
+    const trimmedReason = batchReason.trim();
+    if (verdict === "false_positive" && trimmedReason.length < FALSE_POSITIVE_REASON_MIN_LENGTH) {
+      setBatchReasonError(`请至少填写 ${FALSE_POSITIVE_REASON_MIN_LENGTH} 个字的误报理由`);
+      return;
+    }
+    const frozen = confirmTargets;
+    setConfirmTargets(null);
+    setBatchReasonError("");
+    try {
+      await batch.mutateAsync({ frozen, reason: verdict === "false_positive" ? trimmedReason : undefined });
+    } catch {
+      /* Mutation 已保留失败与冻结目标，在列表中继续核对，不留可重复提交的旧确认框。 */
+    }
   }
   return <div className="page"><PageHeader title="评审发现" actions={<div className="row-actions"><RouteButton to="/issues?status=all">历史问题与修复记录</RouteButton><Button aria-label="刷新发现" icon={<RefreshCw size={16} />} disabled={locked} loading={findings.isFetching} onClick={() => void findings.refetch()}>刷新</Button></div>} />
     <section className="list-surface">
@@ -117,7 +134,7 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
       </Space>
       {(params.has("since") || params.get("category") || params.get("issue_id")) && <p className="list-secondary">{params.has("since") ? `时间范围：${params.get("since")} 至 ${params.get("until")}` : "全部时间"}{params.get("category") && ` · 类别 ${params.get("category")}`}{params.get("issue_id") && ` · 关联问题 #${params.get("issue_id")}`}</p>}
       <QueryState loading={findings.isLoading} error={findings.error || repositories.error} onRetry={() => void findings.refetch()} />
-      {targets.length > 0 && <div className="finding-list-batch"><Space wrap><strong>已选 {targets.length} 条</strong><Select aria-label="批量价值反馈" disabled={locked || needsReview} value={verdict} onChange={setVerdict} options={findingFeedbackOptions.map(({ value, label }) => ({ value, label }))} /><Button type="primary" disabled={locked || needsReview || findings.isFetching || Boolean(findings.error)} onClick={submit}>批量反馈</Button><Button disabled={locked} onClick={() => { setTargets([]); setNeedsReview(false); batch.reset(); }}>清除选择</Button></Space></div>}
+      {targets.length > 0 && <div className="finding-list-batch"><Space wrap><strong>已选 {targets.length} 条</strong><Select virtual={false} aria-label="批量价值反馈" disabled={locked || needsReview} value={verdict} onChange={setVerdict} options={findingFeedbackOptions.map(({ value, label }) => ({ value, label }))} /><Button type="primary" disabled={locked || needsReview || findings.isFetching || Boolean(findings.error)} onClick={submit}>批量反馈</Button><Button disabled={locked} onClick={() => { setTargets([]); setNeedsReview(false); batch.reset(); }}>清除选择</Button></Space></div>}
       {(batch.error || needsReview) && <div role="alert"><p>{batch.error?.message ?? "部分发现未写入，失败项与原版本已保留。"}请核对失败目标，刷新并重新勾选后提交。</p><ul>{targets.map((item) => <li key={item.finding_id}>{item.finding_id} · 版本 {item.source_attempt}/{item.revision}</li>)}</ul><Button disabled={locked} onClick={async () => { await findings.refetch(); setTargets([]); setNeedsReview(false); batch.reset(); }}>刷新并重新选择</Button></div>}
       {batch.data && <p role="status">批量反馈成功 {batch.data.updated} 条，失败 {batch.data.results.length - batch.data.updated} 条。</p>}
       <ListTable rowKey="finding_id" dataSource={findings.data?.items ?? []} loading={findings.isFetching} onOpenRow={(item) => selectDetail(item.finding_id)} rowLabel={(item) => `查看发现 ${item.finding_id}`} scroll={{ x: 960 }} locale={{ emptyText: "当前条件没有评审发现" }} rowSelection={canEdit ? { selectedRowKeys: targets.map((item) => item.finding_id), preserveSelectedRowKeys: true, getCheckboxProps: () => ({ disabled: locked || needsReview || findings.isFetching || Boolean(findings.error) }), onChange: (_, rows) => setTargets((current) => rows.map((item) => current.find((target) => target.finding_id === item.finding_id) ?? { ...item })) } : undefined}
@@ -128,12 +145,46 @@ function FindingsContent({ token, canEdit }: { token: string; canEdit: boolean }
           { title: "严重级别", dataIndex: "severity", width: 84, render: (value: string) => <Tag color={severityColors[value]}>{formatSeverity(value)}</Tag> },
           { title: "反馈状态", key: "feedback", width: 108, render: (_, item) => {
             const option = findingFeedbackOptions.find((entry) => entry.value === item.feedback);
-            if (option) return <Tag color={feedbackColors[option.value]}>{option.label}</Tag>;
+            if (option) {
+              const tag = <Tag color={feedbackColors[option.value]}>{option.label}</Tag>;
+              const reason = item.feedback === "false_positive" ? item.feedback_reason?.trim() : "";
+              return reason ? <Tooltip title={`误报理由：${reason}`}>{tag}</Tooltip> : tag;
+            }
             return item.handling === "handled" ? <Tag color="green">已处理</Tag> : <span className="finding-pending-state"><i aria-hidden="true" />待反馈</span>;
           } },
           { title: "发现时间", dataIndex: "generated_at", width: 120, render: (value: string) => <ListTime value={value} /> },
         ]} />
     </section>
+    <Modal
+      open={confirmTargets !== null}
+      title={`确认将 ${confirmTargets?.length ?? 0} 条发现反馈为“${findingFeedbackOptions.find((item) => item.value === verdict)?.label}”？`}
+      okText="确认反馈"
+      cancelText="返回核对"
+      destroyOnHidden
+      onCancel={() => { setConfirmTargets(null); setBatchReasonError(""); }}
+      onOk={() => void confirmBatchSubmit()}
+    >
+      <p>仅更新所选发现的价值反馈。</p>
+      <ul>{confirmTargets?.map((item) => <li key={item.finding_id}>{item.repository_name} · 任务 #{item.job_id} · {item.path}</li>)}</ul>
+      {verdict === "false_positive" && <div className="finding-reason-modal">
+        <Input.TextArea
+          aria-label="误报理由"
+          placeholder="请说明批量误报的统一理由（至少 2 个字）"
+          value={batchReason}
+          autoSize={{ minRows: 3, maxRows: 5 }}
+          maxLength={FALSE_POSITIVE_REASON_MAX_LENGTH}
+          showCount
+          status={batchReasonError ? "error" : undefined}
+          onChange={(event) => {
+            setBatchReason(event.target.value);
+            if (batchReasonError && event.target.value.trim().length >= FALSE_POSITIVE_REASON_MIN_LENGTH) {
+              setBatchReasonError("");
+            }
+          }}
+        />
+        {batchReasonError && <p className="form-error finding-reason-error" role="alert">{batchReasonError}</p>}
+      </div>}
+    </Modal>
     {params.get("finding") && <ReviewFindingDrawer key={params.get("finding")} token={token} findingId={params.get("finding") ?? ""} canEdit={canEdit} onClose={() => selectDetail(null)} />}
   </div>;
 }

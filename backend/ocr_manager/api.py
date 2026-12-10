@@ -155,6 +155,7 @@ class ReviewFeedbackInput(BaseModel):
     """新人工反馈只表达价值；历史修复值仅可读取，不再接受新写入。"""
 
     verdict: Literal["helpful", "false_positive", "ignored"]
+    reason: str = Field(default="", max_length=500)
 
     model_config = {"extra": "forbid"}
 
@@ -1491,16 +1492,18 @@ def create_app(
                 payload.verdict,
                 request.state.identity["username"],
                 actor_role=request.state.identity["role"],
+                reason=payload.reason,
             )
         except LookupError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
         except ValueError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
-        verdict_label = {"helpful": "有帮助", "false_positive": "误报", "ignored": "忽略"}.get(
-            payload.verdict, payload.verdict
-        )
-        request.state.audit_summary = (
-            f"任务 #{job_id} 发现 #{comment_index + 1} 标记为{verdict_label}"
+        from ocr_manager.review_finding_feedback import format_feedback_audit_summary
+
+        request.state.audit_summary = format_feedback_audit_summary(
+            f"任务 #{job_id} 发现 #{comment_index + 1} 标记为",
+            payload.verdict,
+            payload.reason,
         )
         return {"verdict": payload.verdict}
 

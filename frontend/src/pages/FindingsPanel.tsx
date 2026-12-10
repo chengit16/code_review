@@ -25,8 +25,13 @@ function buildFileLineUrl(commitUrl?: string, commitSha?: string, path?: string,
   return `${projectBase}/-/blob/${encodeURIComponent(commitSha)}/${encodedPath}${anchor}`;
 }
 
-/** 从误报发现正文中提炼初始评审规则草稿文案，供管理员进一步调整。 */
-function buildRuleDraftText(content: string): string {
+/** 从误报理由或发现正文中提炼初始评审规则草稿文案，供管理员进一步调整。 */
+function buildRuleDraftText(content: string, reason?: string): string {
+  const trimmedReason = (reason ?? "").trim();
+  if (trimmedReason) {
+    const conciseReason = trimmedReason.length > 100 ? `${trimmedReason.slice(0, 100)}…` : trimmedReason;
+    return `避免以下误报：${conciseReason}`;
+  }
   const firstLine = content
     .split(/\r?\n/)
     .map((line) => line.replace(/^\s*(?:\*{0,2})?(?:问题描述|标题)[：:]\s*(?:\*{0,2})?/, "").trim())
@@ -36,16 +41,17 @@ function buildRuleDraftText(content: string): string {
 }
 
 /** 文件、级别和反馈筛选只改变视图，服务端继续校验原始发现索引。 */
-export function FindingsPanel({ comments, findingIds, findingSources, feedback, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, canFeedback = canEdit, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
+export function FindingsPanel({ comments, findingIds, findingSources, feedback, feedbackReasons = {}, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, canFeedback = canEdit, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
   /** OCR 发现原始顺序。 */ comments: ReviewComment[];
   /** 聚合后的稳定来源身份，不作为旧接口索引。 */ findingIds?: string[];
   /** 每条发现的可读来源。 */ findingSources?: string[];
   /** 原始索引对应的人工标记。 */ feedback: Record<number, FindingVerdict>;
+  /** 原始索引对应的误报理由说明。 */ feedbackReasons?: Record<number, string>;
   /** 当前尝试中原始发现索引对应的待跟进问题。 */ issueIds?: Record<number, number>;
   /** 关联问题的处置状态；仅对已人工处置的问题保留详情卡片上的历史入口，不参与发现反馈筛选。 */ issueStatuses?: ReviewJobDetail["issue_statuses"];
   /** 任务当前状态。 */ status: string;
   /** 是否有未审核豁免文件。 */ coverageWaived: boolean;
-  /** 发送原始索引及新标记。 */ onFeedback: (index: number, verdict: FindingFeedbackChoice | null) => void;
+  /** 发送原始索引、新标记及可选误报理由。 */ onFeedback: (index: number, verdict: FindingFeedbackChoice | null, reason?: string) => void;
   /** 保存期间禁止重复触发。 */ pending: boolean;
   /** 控制管理员快捷入口（如沉淀到评审规则）。 */ canEdit?: boolean;
   /** 控制发现价值反馈按钮显隐；默认与 canEdit 相同。 */ canFeedback?: boolean;
@@ -105,12 +111,17 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
       const fileLineUrl = buildFileLineUrl(commitUrl, commitSha, comment.path, comment.start_line);
       const showRuleShortcut = Boolean(canEdit && repositoryId != null && feedback[index] === "false_positive");
       const showIssueLink = Boolean(issueIds[index] && issueStatuses[index] && issueStatuses[index] !== "open");
+      const savedReason = feedbackReasons[index]?.trim() ?? "";
       return <article className="finding finding-card" aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={cardKey}>
         <div className="finding-head">
           <div className="finding-meta"><strong>发现 {index + 1}</strong><Tag color={severityColors[comment.severity ?? ""]}>{formatSeverity(comment.severity)}</Tag><Tag>{formatCategory(comment.category)}</Tag><Tag color={handled ? "green" : "orange"} aria-label={`发现 ${index + 1} 的处理状态`}>{handled ? "已处理" : "待处理"}</Tag></div>
           {fileLineUrl ? <a className="mono finding-path finding-path-link" href={fileLineUrl} target="_blank" rel="noreferrer" title={`在 GitLab 查看 ${locationText}`}><span>{locationText}</span><ExternalLink size={12} aria-hidden="true" /></a> : <span className="mono finding-path" title={locationText}>{locationText}</span>}
         </div>
-        <div className="finding-body">{findingSources?.[index] && <small className="finding-source">{findingSources[index]}</small>}<FindingDescription content={comment.content} compact={!isExpanded} onToggleExpand={() => toggleCardEvidence(cardKey)} expandDisabled={filtersLocked} /></div>
+        <div className="finding-body">
+          {findingSources?.[index] && <small className="finding-source">{findingSources[index]}</small>}
+          <FindingDescription content={comment.content} compact={!isExpanded} onToggleExpand={() => toggleCardEvidence(cardKey)} expandDisabled={filtersLocked} />
+          {feedback[index] === "false_positive" && savedReason && <p className="finding-feedback-reason"><strong>误报理由：</strong><span>{savedReason}</span></p>}
+        </div>
         <div className="finding-footer">
           <div className="finding-footer-links">
             {showIssueLink && <Link className="finding-issue-link" to={`/issues?issue=${issueIds[index]}`}>
@@ -119,12 +130,12 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
             {showRuleShortcut && <Link className="finding-rule-link" to={`/review-rules?${new URLSearchParams({
               repository: String(repositoryId),
               draft_path: comment.path,
-              draft_rule: buildRuleDraftText(comment.content),
+              draft_rule: buildRuleDraftText(comment.content, savedReason),
             })}`}>
               沉淀到评审规则 →
             </Link>}
           </div>
-          {canFeedback && <FindingActions index={index} marked={feedback[index]}
+          {canFeedback && <FindingActions index={index} marked={feedback[index]} reason={savedReason}
             canSubmit={canSubmit} onFeedback={onFeedback} />}
         </div>
       </article>;

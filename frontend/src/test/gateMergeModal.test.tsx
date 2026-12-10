@@ -109,7 +109,7 @@ describe("门禁放行后弹窗跳转 GitLab 合并页", () => {
     );
 
     const user = userEvent.setup();
-    const ignoreButton = await screen.findByRole("button", { name: "忽略" });
+    const ignoreButton = await screen.findByRole("button", { name: "暂不处理" });
     await user.click(ignoreButton);
 
     expect(await screen.findByText("MR 门禁已放行")).toBeInTheDocument();

@@ -100,11 +100,24 @@ def attach_effective(db: sqlite3.Connection, jobs: list[dict[str, Any]], *,
                 document.role = "effective"
                 job["effective_document"] = document.model_dump()
                 identities = {item.finding_id for item in document.findings}
-                job["finding_feedback"] = {item["finding_id"]: item["verdict"] for item in
-                    db.execute("""SELECT f.* FROM review_finding_feedback f
-                    JOIN review_issue_occurrences o ON o.finding_id=f.finding_id
-                    WHERE o.job_id=? AND o.attempt_number=?""",
-                    (job["id"], version["source_attempt"])) if item["finding_id"] in identities}
+                feedback_rows = [
+                    item
+                    for item in db.execute(
+                        """SELECT f.* FROM review_finding_feedback f
+                        JOIN review_issue_occurrences o ON o.finding_id=f.finding_id
+                        WHERE o.job_id=? AND o.attempt_number=?""",
+                        (job["id"], version["source_attempt"]),
+                    )
+                    if item["finding_id"] in identities
+                ]
+                job["finding_feedback"] = {
+                    item["finding_id"]: item["verdict"] for item in feedback_rows
+                }
+                job["finding_feedback_reasons"] = {
+                    item["finding_id"]: str(item["reason"])
+                    for item in feedback_rows
+                    if item["reason"]
+                }
                 job["finding_issues"] = {item["finding_id"]: {
                     "id": item["issue_id"], "status": item["status"]} for item in db.execute("""
                     SELECT o.finding_id,o.issue_id,i.status FROM review_issue_occurrences o

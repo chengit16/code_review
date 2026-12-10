@@ -36,8 +36,8 @@ function feedbackProgress(summary: ReviewJob["feedback_summary"], findingCount: 
     || ![summary.total, summary.helpful, summary.false_positive, summary.ignored, summary.unmarked].every(isCount)) return null;
   const marked = summary.helpful + summary.false_positive + summary.ignored;
   if (marked + summary.unmarked !== findingCount) return null;
-  const detail = marked > 0 ? `有帮助 ${summary.helpful} · 误报 ${summary.false_positive} · 忽略 ${summary.ignored}` : undefined;
-  const title = "按当前发现逐条统计，有帮助、误报和忽略均表示已反馈、已处理；历史修复反馈仍按未评价处理。";
+  const detail = marked > 0 ? `已采纳 ${summary.helpful} · 误报 ${summary.false_positive} · 暂不处理 ${summary.ignored}` : undefined;
+  const title = "按当前发现逐条统计，已采纳、误报和暂不处理均表示已反馈、已处理；历史修复反馈仍按未评价处理。";
   if (summary.unmarked === 0) return { text: `反馈完成 ${marked}/${findingCount}`, color: "green", title, detail };
   if (marked === 0) return { text: `待反馈 · 剩 ${summary.unmarked} 条`, color: "orange", title, detail };
   return { text: `反馈中 ${marked}/${findingCount} · 剩 ${summary.unmarked} 条`, color: "blue", title, detail };

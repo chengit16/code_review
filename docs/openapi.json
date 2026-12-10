@@ -336,6 +336,12 @@
         "additionalProperties": false,
         "description": "限定批量大小与唯一目标；逐项提交，冲突项保留原记录，不自动重试。",
         "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          },
           "targets": {
             "items": {
               "$ref": "#/components/schemas/FeedbackTarget"
@@ -2624,6 +2630,11 @@
             "title": "Finding Id",
             "type": "string"
           },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          },
           "updated_at": {
             "title": "Updated At",
             "type": "string"
@@ -2659,6 +2670,12 @@
         "additionalProperties": false,
         "description": "操作者只从服务端鉴权身份取得，不接收客户端提供的作者。",
         "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          },
           "revision": {
             "minimum": 0.0,
             "title": "Revision",
@@ -3042,6 +3059,185 @@
           "total"
         ],
         "title": "KnownCost",
+        "type": "object"
+      },
+      "LdapSettingsUpdate": {
+        "additionalProperties": false,
+        "description": "OpenLDAP (ldaps://) 配置；留空密码表示保留已保存密文。",
+        "properties": {
+          "base_dn": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Base Dn",
+            "type": "string"
+          },
+          "bind_dn": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Bind Dn",
+            "type": "string"
+          },
+          "bind_password": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bind Password"
+          },
+          "ca_cert_path": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Ca Cert Path",
+            "type": "string"
+          },
+          "default_role": {
+            "default": "reviewer",
+            "pattern": "^(reviewer|reader)$",
+            "title": "Default Role",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "server_url": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Server Url",
+            "type": "string"
+          },
+          "timeout_seconds": {
+            "default": 5,
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Timeout Seconds",
+            "type": "integer"
+          },
+          "tls_verify": {
+            "default": true,
+            "title": "Tls Verify",
+            "type": "boolean"
+          },
+          "user_attr": {
+            "default": "uid",
+            "maxLength": 64,
+            "title": "User Attr",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "LdapSettingsUpdate",
+        "type": "object"
+      },
+      "LdapTestInput": {
+        "additionalProperties": false,
+        "description": "支持直接用表单草稿测试，未填密码时复用已保存密文。",
+        "properties": {
+          "base_dn": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Dn"
+          },
+          "bind_dn": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bind Dn"
+          },
+          "bind_password": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bind Password"
+          },
+          "ca_cert_path": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ca Cert Path"
+          },
+          "server_url": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Url"
+          },
+          "timeout_seconds": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Seconds"
+          },
+          "tls_verify": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tls Verify"
+          },
+          "user_attr": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Attr"
+          }
+        },
+        "title": "LdapTestInput",
         "type": "object"
       },
       "LoginRequest": {
@@ -5162,6 +5358,12 @@
         "additionalProperties": false,
         "description": "新人工反馈只表达价值；历史修复值仅可读取，不再接受新写入。",
         "properties": {
+          "reason": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          },
           "verdict": {
             "enum": [
               "helpful",
@@ -6168,6 +6370,28 @@
             "description": "活动补审优先，其次为当前有效评审状态",
             "title": "List Status"
           },
+          "mr_revision_count": {
+            "default": 1,
+            "description": "同一合并前 MR 在本仓库的评审版本总数",
+            "title": "Mr Revision Count",
+            "type": "integer"
+          },
+          "mr_revisions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "详情页展示的同 MR 历史评审版本清单，列表省略",
+            "title": "Mr Revisions"
+          },
           "reason": {
             "$ref": "#/components/schemas/ReviewReason"
           },
@@ -6391,7 +6615,7 @@
       },
       "UserCreate": {
         "additionalProperties": false,
-        "description": "仅管理员可创建账号；只读角色不能提升自己。",
+        "description": "仅管理员可创建账号；只读或研发角色不能提升自己。",
         "properties": {
           "password": {
             "maxLength": 128,
@@ -6400,7 +6624,7 @@
             "type": "string"
           },
           "role": {
-            "pattern": "^(admin|reader)$",
+            "pattern": "^(admin|reviewer|reader)$",
             "title": "Role",
             "type": "string"
           },
@@ -6422,7 +6646,7 @@
       },
       "UserUpdate": {
         "additionalProperties": false,
-        "description": "管理员可调整角色、启停或重置密码，字段缺失表示保留。",
+        "description": "管理员可调整角色、启停或重置本地账号密码，字段缺失表示保留。",
         "properties": {
           "enabled": {
             "anyOf": [
@@ -6451,7 +6675,7 @@
           "role": {
             "anyOf": [
               {
-                "pattern": "^(admin|reader)$",
+                "pattern": "^(admin|reviewer|reader)$",
                 "type": "string"
               },
               {
@@ -7602,7 +7826,7 @@
     },
     "/api/audit-logs": {
       "get": {
-        "description": "分页展示管理写操作及 HTTP 结果，不返回请求内容。",
+        "description": "仅管理员可分页检索操作日志，不返回请求内容或凭据。",
         "operationId": "list_audit_logs_api_audit_logs_get",
         "parameters": [
           {
@@ -7638,6 +7862,61 @@
               "title": "Page Size",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "actor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 120,
+              "title": "Actor",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 40,
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 40,
+              "title": "Outcome",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 32,
+              "title": "Since",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 32,
+              "title": "Until",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7667,9 +7946,110 @@
         "summary": "List Audit Logs"
       }
     },
+    "/api/auth/ldap": {
+      "get": {
+        "description": "仅管理员可查看脱敏后的 OpenLDAP 配置。",
+        "operationId": "get_ldap_settings_api_auth_ldap_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Ldap Settings Api Auth Ldap Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Ldap Settings"
+      },
+      "put": {
+        "description": "保存 OpenLDAP (ldaps://) 配置；Bind 密码密文存储且留空保留原值。",
+        "operationId": "put_ldap_settings_api_auth_ldap_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LdapSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Ldap Settings Api Auth Ldap Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Ldap Settings"
+      }
+    },
+    "/api/auth/ldap/test": {
+      "post": {
+        "description": "测试 OpenLDAP (ldaps://) 连接与服务账号绑定；不回显密码或原始异常堆栈。",
+        "operationId": "post_ldap_test_api_auth_ldap_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LdapTestInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Post Ldap Test Api Auth Ldap Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Post Ldap Test"
+      }
+    },
     "/api/auth/login": {
       "post": {
-        "description": "每账号连续失败五次锁定五分钟；登录成功签发十二小时随机会话。",
+        "description": "支持本地账号与 OpenLDAP 登录；连续失败五次锁五分钟，成功签发十二小时会话。",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {
@@ -7710,7 +8090,7 @@
     },
     "/api/auth/logout": {
       "post": {
-        "description": "删除当前会话；默认开发和共享口令模式不保存会话。",
+        "description": "删除当前会话并清除 HttpOnly Cookie；默认开发和共享口令模式不保存会话。",
         "operationId": "logout_api_auth_logout_post",
         "responses": {
           "200": {
@@ -8731,9 +9111,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
+                  "additionalProperties": true,
                   "title": "Response Health Api Health Get",
                   "type": "object"
                 }
@@ -10148,6 +10526,16 @@
               "description": "Git 提交人全名",
               "title": "Author"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_superseded",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Superseded",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -11369,6 +11757,54 @@
           }
         },
         "summary": "Operations"
+      }
+    },
+    "/api/operations/performance": {
+      "get": {
+        "description": "仅管理员可查看端到端耗时、阶段拆解、最慢任务榜与系统健康快照。",
+        "operationId": "operations_performance_api_operations_performance_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "enum": [
+                "24h",
+                "7d",
+                "30d"
+              ],
+              "title": "Window",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Operations Performance Api Operations Performance Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Operations Performance"
       }
     },
     "/api/overview": {
@@ -15244,6 +15680,16 @@
               ],
               "description": "Git 提交人全名",
               "title": "Author"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_superseded",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Superseded",
+              "type": "boolean"
             }
           }
         ],

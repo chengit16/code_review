@@ -61,14 +61,31 @@ describe("发现价值反馈", () => {
     expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });
 
-  it("新反馈只提交价值选择，不改变已处置问题入口", async () => {
+  it("新反馈只提交价值选择，不改变已处置问题入口；误报需通过弹窗填写理由", async () => {
     const onFeedback = renderFindings({}, { 0: "ignored" });
     const user = userEvent.setup();
-    for (const [label, verdict] of [["有帮助", "helpful"], ["误报", "false_positive"], ["忽略", "ignored"]]) {
+    for (const [label, verdict] of [["已采纳", "helpful"], ["暂不处理", "ignored"]]) {
       await user.click(screen.getByRole("button", { name: label }));
       expect(onFeedback).toHaveBeenLastCalledWith(0, verdict);
       expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
     }
+    // 点击误报打开弹窗，空理由或过短理由阻止提交
+    await user.click(screen.getByRole("button", { name: "误报" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("标记为误报");
+    await user.click(within(dialog).getByRole("button", { name: "确认误报" }));
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("请至少填写 2 个字的误报理由");
+    expect(onFeedback).toHaveBeenCalledTimes(2);
+    // 取消不提交
+    await user.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(onFeedback).toHaveBeenCalledTimes(2);
+    // 填写理由后确认提交
+    await user.click(screen.getByRole("button", { name: "误报" }));
+    const dialog2 = await screen.findByRole("dialog");
+    await user.type(within(dialog2).getByRole("textbox", { name: "误报理由" }), "  上下文已做空值校验  ");
+    await user.click(within(dialog2).getByRole("button", { name: "确认误报" }));
+    expect(onFeedback).toHaveBeenLastCalledWith(0, "false_positive", "上下文已做空值校验");
+    expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });
 
   it("历史修复标记不作为价值反馈选中，并归入未评价筛选", async () => {
@@ -93,10 +110,11 @@ describe("发现价值反馈", () => {
     expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });
 
-  it("误报反馈提供沉淀到评审规则入口，且发现路径直达 GitLab 精确代码行", () => {
+  it("误报反馈提供沉淀到评审规则入口，展示已存误报理由并优先带入规则草稿", () => {
     render(<DesignProvider><MemoryRouter><FindingsPanel
       comments={[{ path: "src/app.py", start_line: 42, content: "问题描述：误判空指针" }]}
       feedback={{ 0: "false_positive" }}
+      feedbackReasons={{ 0: "上游网关已保证非空" }}
       status="complete"
       coverageWaived={false}
       pending={false}
@@ -106,12 +124,14 @@ describe("发现价值反馈", () => {
       commitSha="abcdef123456"
       onFeedback={vi.fn()}
     /></MemoryRouter></DesignProvider>);
+    expect(screen.getByText("上游网关已保证非空")).toBeVisible();
     const codeLink = screen.getByRole("link", { name: "src/app.py:42" });
     expect(codeLink).toHaveAttribute("href", "https://gitlab.example.com/team/repo/-/blob/abcdef123456/src/app.py#L42");
     const ruleLink = screen.getByRole("link", { name: "沉淀到评审规则 →" });
     expect(ruleLink.getAttribute("href")).toContain("/review-rules?");
     expect(ruleLink.getAttribute("href")).toContain("repository=7");
     expect(ruleLink.getAttribute("href")).toContain("draft_path=src%2Fapp.py");
+    expect(ruleLink.getAttribute("href")).toContain(encodeURIComponent("避免以下误报：上游网关已保证非空"));
   });
 
   it("发现卡片默认展开详细依据，并支持手动收起", async () => {
@@ -146,9 +166,9 @@ describe("发现价值反馈", () => {
       repositoryId={7}
       onFeedback={vi.fn()}
     /></MemoryRouter></DesignProvider>);
-    expect(screen.getByRole("button", { name: "有帮助" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "已采纳" })).toBeVisible();
     expect(screen.getByRole("button", { name: "误报" })).toBeVisible();
-    expect(screen.getByRole("button", { name: "忽略" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "暂不处理" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "沉淀到评审规则 →" })).not.toBeInTheDocument();
   });
 });

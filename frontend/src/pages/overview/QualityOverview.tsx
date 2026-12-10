@@ -33,7 +33,7 @@ export function QualityOverview({ data, days, title = "评审反馈", hideSummar
       <Collapse ghost items={[{ key: "method", label: "反馈统计口径", children: <>
         <p>占比以当前筛选范围内全部 {counts.total} 条有效发现为分母（含未评价），四舍五入保留 1 位小数。</p>
         <p>有效评价占比 {qualityRatio(evaluated, counts.total)}；误报占已评价 {qualityRatio(counts.false_positive, evaluated, 5)}。</p>
-        <p>有帮助、误报和忽略均表示已处理，撤销后回到未评价。忽略不参与有效评价及误报占比分母，历史修复反馈按未评价处理；已处理不代表代码已修复。有效评价少于 5 条不展示误报比例，不代表模型准确率。</p>
+        <p>已采纳、误报和暂不处理均表示已处理，撤销后回到未评价。暂不处理不参与有效评价及误报占比分母，历史修复反馈按未评价处理；已处理不代表代码已修复。有效评价少于 5 条不展示误报比例，不代表模型准确率。</p>
         <p>趋势按发现产生日分组，展示当前反馈；后续补标会更新历史柱。{days === 90 ? "从窗口首日起每 7 天汇总，末组按实际天数。" : "按 UTC 自然日统计。"}</p>
       </> }]} />
     </> : <p className="overview-empty">当前服务暂不提供反馈统计，请升级 API；缺失不代表零反馈。</p>}

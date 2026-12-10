@@ -63,6 +63,7 @@ export interface QualityFinding {
   /** 关联问题，旧数据可能缺失。 */ issue_id: number | null;
   /** 关联问题的当前处置。 */ issue_status: string | null;
   /** 当前人工反馈。 */ feedback: FeedbackKind;
+  /** 误报等反馈附带的理由说明。 */ feedback_reason?: string;
 }
 
 /** 同一 SQLite 读取快照；项目作用所有数据，时间只裁剪期间指标。 */

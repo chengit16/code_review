@@ -56,7 +56,7 @@ describe("配置与状态", () => {
       { path: "b.py", content: "高危", severity: "high" },
     ]} feedback={{}} status="complete" coverageWaived={false} pending={false} onFeedback={onFeedback} />);
     const user = userEvent.setup();
-    await user.click(within(screen.getByRole("group", { name: "发现 2 的反馈" })).getByRole("button", { name: "有帮助" }));
+    await user.click(within(screen.getByRole("group", { name: "发现 2 的反馈" })).getByRole("button", { name: "已采纳" }));
     expect(onFeedback).toHaveBeenCalledWith(1, "helpful");
   });
   it("用量与费用分别显示，缺失数据不推断金额", () => {

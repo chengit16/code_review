@@ -32,6 +32,12 @@ export function getReviewFinding(token: string, findingId: string, signal?: Abor
   return apiRequest<ReviewFindingDetail>(token, `/api/review-findings/${encodeURIComponent(findingId)}`, { signal });
 }
 /** 显式提交冻结目标，不自动重试版本冲突或失败项。 */
-export function batchFindingFeedback(token: string, targets: FeedbackTarget[], verdict: "helpful" | "false_positive" | "ignored") {
-  return apiRequest<BatchFeedbackResult>(token, "/api/review-findings/batch-feedback", { method: "POST", body: JSON.stringify({ targets, verdict }) });
+export function batchFindingFeedback(
+  token: string,
+  targets: FeedbackTarget[],
+  verdict: "helpful" | "false_positive" | "ignored",
+  reason?: string,
+) {
+  const body = { targets, verdict, ...(reason ? { reason } : {}) };
+  return apiRequest<BatchFeedbackResult>(token, "/api/review-findings/batch-feedback", { method: "POST", body: JSON.stringify(body) });
 }

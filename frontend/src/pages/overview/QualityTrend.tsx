@@ -23,7 +23,7 @@ export function QualityTrend({ quality, days }: {
     {quality.summary.total === 0 && <p className="overview-empty">本期暂无有效发现样本</p>}
     <div className="quality-chart-viewport" role="region" aria-label="反馈趋势图，可横向滚动" tabIndex={0}
       onScroll={() => setActiveDay(null)} onKeyDown={(event) => { if (event.key === "Escape") setActiveDay(null); }}>
-      <div className="overview-quant-chart quality-chart" style={{ minWidth: `${rows.length * 32 + 34}px` }} role="group" aria-label={`四类反馈按日期并排：有效发现 ${quality.summary.total} 条，有帮助 ${quality.summary.helpful}，误报 ${quality.summary.false_positive}，忽略 ${quality.summary.ignored}，未评价 ${quality.summary.unmarked}；纵轴 0 至 ${max} 条，精确数量可展开数据表`}>
+      <div className="overview-quant-chart quality-chart" style={{ minWidth: `${rows.length * 32 + 34}px` }} role="group" aria-label={`四类反馈按日期并排：有效发现 ${quality.summary.total} 条，已采纳 ${quality.summary.helpful}，误报 ${quality.summary.false_positive}，暂不处理 ${quality.summary.ignored}，未评价 ${quality.summary.unmarked}；纵轴 0 至 ${max} 条，精确数量可展开数据表`}>
         <div className="overview-chart-axis" aria-hidden="true">{[4, 3, 2, 1, 0].map((tick) => <span key={tick} style={{ top: `${(4 - tick) * 25}%` }}>{tick * step}</span>)}</div>
         <div className="overview-chart-plot">
           {[0, 1, 2, 3, 4].map((tick) => <div className="overview-gridline" aria-hidden="true" key={tick} style={{ top: `${tick * 25}%` }} />)}

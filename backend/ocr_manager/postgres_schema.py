@@ -20,6 +20,7 @@ AGENT_SHADOW_PG_SCHEMA_VERSION = 61
 MR_GATE_PG_SCHEMA_VERSION = 62
 LDAP_AUTH_PG_SCHEMA_VERSION = 63
 AUDIT_LOGS_PG_SCHEMA_VERSION = 64
+FEEDBACK_REASON_PG_SCHEMA_VERSION = 65
 SUPPORTED_PG_SCHEMA_VERSIONS = frozenset({
     BASE_PG_SCHEMA_VERSION,
     ROUTE_B_PG_SCHEMA_VERSION,
@@ -27,6 +28,7 @@ SUPPORTED_PG_SCHEMA_VERSIONS = frozenset({
     MR_GATE_PG_SCHEMA_VERSION,
     LDAP_AUTH_PG_SCHEMA_VERSION,
     AUDIT_LOGS_PG_SCHEMA_VERSION,
+    FEEDBACK_REASON_PG_SCHEMA_VERSION,
 })
 
 SEEDS = """
@@ -90,6 +92,7 @@ def install_schema(
     v62_sql = (SQL_DIR / "postgres_v62_mr_gate.sql").read_text(encoding="utf-8")
     v63_sql = (SQL_DIR / "postgres_v63_ldap_auth.sql").read_text(encoding="utf-8")
     v64_sql = (SQL_DIR / "postgres_v64_audit_logs.sql").read_text(encoding="utf-8")
+    v65_sql = (SQL_DIR / "postgres_v65_feedback_reason.sql").read_text(encoding="utf-8")
     # 迁移角色持有写栅栏，业务进程只检查已登记的版本，不在启动时执行 DDL。
     with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
         if db.info.server_version < 160000:
@@ -151,7 +154,22 @@ def install_schema(
                 db.execute("SET LOCAL search_path TO public")
                 db.execute(v64_sql, prepare=False)
                 versions.append(AUDIT_LOGS_PG_SCHEMA_VERSION)
-            expected = [v for v in (59, 60, 61, 62, 63, 64) if v <= target_version]
+            if (
+                versions
+                == [
+                    BASE_PG_SCHEMA_VERSION,
+                    ROUTE_B_PG_SCHEMA_VERSION,
+                    AGENT_SHADOW_PG_SCHEMA_VERSION,
+                    MR_GATE_PG_SCHEMA_VERSION,
+                    LDAP_AUTH_PG_SCHEMA_VERSION,
+                    AUDIT_LOGS_PG_SCHEMA_VERSION,
+                ]
+                and target_version >= FEEDBACK_REASON_PG_SCHEMA_VERSION
+            ):
+                db.execute("SET LOCAL search_path TO public")
+                db.execute(v65_sql, prepare=False)
+                versions.append(FEEDBACK_REASON_PG_SCHEMA_VERSION)
+            expected = [v for v in (59, 60, 61, 62, 63, 64, 65) if v <= target_version]
             if versions != expected:
                 raise RuntimeError("PostgreSQL 库版本与当前迁移不匹配")
             return
@@ -173,6 +191,8 @@ def install_schema(
             db.execute(v63_sql, prepare=False)
         if target_version >= AUDIT_LOGS_PG_SCHEMA_VERSION:
             db.execute(v64_sql, prepare=False)
+        if target_version >= FEEDBACK_REASON_PG_SCHEMA_VERSION:
+            db.execute(v65_sql, prepare=False)
 
 
 def upgrade_to_v60(dsn: str) -> None:
@@ -364,6 +384,71 @@ def upgrade_to_v64(dsn: str) -> None:
         db.execute(v64_sql, prepare=False)
 
 
+def upgrade_to_v65(dsn: str) -> None:
+    """将已安装的 PostgreSQL v59-v64 库单事务升级至 v65（发现反馈理由字段）。"""
+
+    if not dsn:
+        raise RuntimeError("请配置 OCR_APP_POSTGRES_DSN")
+    v60_sql = (SQL_DIR / "postgres_v60_multi_worker.sql").read_text(encoding="utf-8")
+    v61_sql = (SQL_DIR / "postgres_v61_agent_shadow_evolution.sql").read_text(encoding="utf-8")
+    v62_sql = (SQL_DIR / "postgres_v62_mr_gate.sql").read_text(encoding="utf-8")
+    v63_sql = (SQL_DIR / "postgres_v63_ldap_auth.sql").read_text(encoding="utf-8")
+    v64_sql = (SQL_DIR / "postgres_v64_audit_logs.sql").read_text(encoding="utf-8")
+    v65_sql = (SQL_DIR / "postgres_v65_feedback_reason.sql").read_text(encoding="utf-8")
+    with psycopg.connect(dsn, connect_timeout=5, options=PG_OPTIONS) as db:
+        if db.info.server_version < 160000:
+            raise RuntimeError("PostgreSQL 需要版本 16 或以上")
+        db.execute("SELECT pg_advisory_xact_lock(%s, %s)", WRITER_LOCK)
+        marker = db.execute("SELECT to_regclass('public.ocr_schema_migrations')").fetchone()
+        if not marker or not marker[0]:
+            raise RuntimeError("目标 PostgreSQL 库尚未完成 v59 基线安装")
+        versions = [
+            int(row[0])
+            for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
+        ]
+        if FEEDBACK_REASON_PG_SCHEMA_VERSION in versions:
+            return
+        if versions not in (
+            [BASE_PG_SCHEMA_VERSION],
+            [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION],
+            [BASE_PG_SCHEMA_VERSION, ROUTE_B_PG_SCHEMA_VERSION, AGENT_SHADOW_PG_SCHEMA_VERSION],
+            [
+                BASE_PG_SCHEMA_VERSION,
+                ROUTE_B_PG_SCHEMA_VERSION,
+                AGENT_SHADOW_PG_SCHEMA_VERSION,
+                MR_GATE_PG_SCHEMA_VERSION,
+            ],
+            [
+                BASE_PG_SCHEMA_VERSION,
+                ROUTE_B_PG_SCHEMA_VERSION,
+                AGENT_SHADOW_PG_SCHEMA_VERSION,
+                MR_GATE_PG_SCHEMA_VERSION,
+                LDAP_AUTH_PG_SCHEMA_VERSION,
+            ],
+            [
+                BASE_PG_SCHEMA_VERSION,
+                ROUTE_B_PG_SCHEMA_VERSION,
+                AGENT_SHADOW_PG_SCHEMA_VERSION,
+                MR_GATE_PG_SCHEMA_VERSION,
+                LDAP_AUTH_PG_SCHEMA_VERSION,
+                AUDIT_LOGS_PG_SCHEMA_VERSION,
+            ],
+        ):
+            raise RuntimeError("PostgreSQL 库版本不是可升级的 v59-v64 基线")
+        db.execute("SET LOCAL search_path TO public")
+        if ROUTE_B_PG_SCHEMA_VERSION not in versions:
+            db.execute(v60_sql, prepare=False)
+        if AGENT_SHADOW_PG_SCHEMA_VERSION not in versions:
+            db.execute(v61_sql, prepare=False)
+        if MR_GATE_PG_SCHEMA_VERSION not in versions:
+            db.execute(v62_sql, prepare=False)
+        if LDAP_AUTH_PG_SCHEMA_VERSION not in versions:
+            db.execute(v63_sql, prepare=False)
+        if AUDIT_LOGS_PG_SCHEMA_VERSION not in versions:
+            db.execute(v64_sql, prepare=False)
+        db.execute(v65_sql, prepare=False)
+
+
 def main() -> None:
     """通过进程私有配置定位 PostgreSQL；错误输出只包含类别。"""
 
@@ -381,9 +466,10 @@ def main() -> None:
             MR_GATE_PG_SCHEMA_VERSION,
             LDAP_AUTH_PG_SCHEMA_VERSION,
             AUDIT_LOGS_PG_SCHEMA_VERSION,
+            FEEDBACK_REASON_PG_SCHEMA_VERSION,
         ),
-        default=AUDIT_LOGS_PG_SCHEMA_VERSION,
-        help="目标 PostgreSQL schema 版本（59-64）",
+        default=FEEDBACK_REASON_PG_SCHEMA_VERSION,
+        help="目标 PostgreSQL schema 版本（59-65）",
     )
     parser.add_argument(
         "--upgrade-v60",
@@ -410,10 +496,18 @@ def main() -> None:
         action="store_true",
         help="将已安装的 PostgreSQL v59-v63 升级至 v64（增强操作日志元数据）",
     )
+    parser.add_argument(
+        "--upgrade-v65",
+        action="store_true",
+        help="将已安装的 PostgreSQL v59-v64 升级至 v65（发现反馈理由字段）",
+    )
     args = parser.parse_args()
     try:
         dsn = load_settings().postgres_dsn
-        if args.upgrade_v64:
+        if args.upgrade_v65:
+            upgrade_to_v65(dsn)
+            ready_version = FEEDBACK_REASON_PG_SCHEMA_VERSION
+        elif args.upgrade_v64:
             upgrade_to_v64(dsn)
             ready_version = AUDIT_LOGS_PG_SCHEMA_VERSION
         elif args.upgrade_v63:

@@ -51,7 +51,10 @@ QUALITY_CTE = f"""WITH effective AS ({EFFECTIVE}), documents AS (
  json_extract(f.finding,'$.start_line') AS start_line,
  o.issue_id,i.status AS issue_status,
  NULLIF(CASE WHEN f.recovery_id IS NULL THEN COALESCE(legacy.verdict,feedback.verdict)
- ELSE feedback.verdict END,'fixed') AS verdict
+ ELSE feedback.verdict END,'fixed') AS verdict,
+ CASE WHEN f.recovery_id IS NULL
+ THEN COALESCE(NULLIF(legacy.reason,''),COALESCE(feedback.reason,''))
+ ELSE COALESCE(feedback.reason,'') END AS feedback_reason
  FROM findings f LEFT JOIN review_issue_occurrences o ON o.finding_id=f.finding_id
  LEFT JOIN review_issue_states i ON i.id=o.issue_id
  LEFT JOIN review_finding_feedback feedback ON feedback.finding_id=f.finding_id
@@ -199,6 +202,7 @@ def quality_findings(db: sqlite3.Connection, repository_id: int | None, days: in
         s.path,substr(s.content,1,160) AS excerpt,s.issue_id,s.issue_status,
         {"s.content,s.start_line," if detail else ""}
         s.commit_author,COALESCE(s.verdict,'unmarked') AS feedback,
+        s.feedback_reason,
         CASE WHEN s.verdict IS NULL THEN 'pending' ELSE 'handled' END AS handling FROM scoped s
         JOIN repositories r ON r.id=s.repository_id
         WHERE {where}
