@@ -21,6 +21,7 @@ from ocr_manager.monitoring import (
     prune_artifacts,
     prune_orphan_artifacts,
 )
+from ocr_manager.performance_analytics import PerformanceWindow, performance_analytics_snapshot
 from ocr_manager.reconciliation import reconcile
 from ocr_manager.review_conclusions import read_conclusion
 from ocr_manager.review_contracts import TaskSearchResponse
@@ -81,6 +82,17 @@ def register_operations(app: FastAPI, store: Store, settings: Settings, admin: A
         """返回全量聚合与最近八条任务，不以截断列表推断队列。"""
 
         return overview_snapshot(store)
+
+    @app.get("/api/operations/performance", dependencies=[admin])
+    def operations_performance(
+        request: Request,
+        window: Annotated[PerformanceWindow, Query()] = "7d",
+    ) -> dict[str, Any]:
+        """仅管理员可查看端到端耗时、阶段拆解、最慢任务榜与系统健康快照。"""
+
+        if request.state.identity["role"] != "admin":
+            raise HTTPException(status_code=403, detail="只有管理员可以查看性能分析")
+        return performance_analytics_snapshot(store, window=window)
 
     @app.get("/api/premerge-search", dependencies=[admin])
     def premerge_search(

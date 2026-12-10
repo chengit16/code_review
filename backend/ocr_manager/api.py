@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import sqlite3
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -31,6 +32,7 @@ from ocr_manager.agent_comparison_api import register_agent_comparison_api
 from ocr_manager.agent_evolution_api import register_agent_evolution_api
 from ocr_manager.agent_shadow_settings import register_agent_shadow_api
 from ocr_manager.alerts_api import register_alerts
+from ocr_manager.api_metrics import record_api_latency
 from ocr_manager.audit_logs import extract_client_ip
 from ocr_manager.auth import ldap_enabled, register_auth, session_identity, users_mode
 from ocr_manager.config import Settings, load_settings
@@ -445,11 +447,16 @@ def create_app(
 
     @app.middleware("http")
     async def assign_request_id(request: Request, call_next: Any) -> Response:
-        """为每个请求生成不可伪造的关联 ID，并通过响应头提供排查入口。"""
+        """为每个请求生成不可伪造的关联 ID，并记录 /api/* 路由响应耗时供性能分析展示。"""
 
         request_id = uuid.uuid4().hex
         request.state.request_id = request_id
+        started = time.perf_counter()
         response: Response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        route = request.scope.get("route")
+        if isinstance(route, APIRoute) and route.path.startswith("/api/"):
+            record_api_latency(f"{request.method} {route.path}", elapsed_ms, response.status_code)
         response.headers["X-Request-ID"] = request_id
         return response
 

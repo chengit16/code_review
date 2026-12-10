@@ -12,14 +12,16 @@ import { QueryState } from "../ui/QueryState";
 import { OperationsRuntime } from "./operations/OperationsRuntime";
 import type { OperationsSnapshot } from "./operations/types";
 
-// 维护弹窗和告警按分区加载，默认运行页不提前下载次要区域的实现。
+// 维护弹窗、性能分析和告警按分区加载，默认运行页不提前下载次要区域的实现。
 const AlertsPanel = lazy(() => import("./AlertsPanel").then((module) => ({ default: module.AlertsPanel })));
+const PerformanceAnalyticsPanel = lazy(() => import("./operations/PerformanceAnalyticsPanel").then((module) => ({ default: module.PerformanceAnalyticsPanel })));
 const OperationsMaintenance = lazy(() => import("./operations/OperationsMaintenance").then((module) => ({ default: module.OperationsMaintenance })));
 
-const views = ["runtime", "alerts", "maintenance"] as const;
+const views = ["runtime", "performance", "alerts", "maintenance"] as const;
 type View = typeof views[number];
 const queryKeys: Record<View, string[]> = {
   runtime: ["operations", "worker-scheduler-config"],
+  performance: ["operations-performance"],
   alerts: ["alerts", "notification-targets"],
   maintenance: ["operations", "maintenance-preview", "service-addresses", "deployment-summary", "reconciliation", "audit-logs"],
 };
@@ -33,8 +35,8 @@ export function OperationsPage({ token }: { /** 内存管理会话，服务端�
   const currentQueries = (key: readonly unknown[]) => queryKeys[active].includes(String(key[0]));
   const fetching = useIsFetching({ predicate: (query) => currentQueries(query.queryKey) }) > 0;
   // 隐藏视图不轮询；已访问面板由 Tabs 保留，不能用卸载表单来节省查询。
-  const metrics = useQuery({ queryKey: ["operations"], enabled: active !== "alerts",
-    queryFn: ({ signal }) => apiRequest<OperationsSnapshot>(token, "/api/operations", { signal }), refetchInterval: active === "alerts" ? false : 30000 });
+  const metrics = useQuery({ queryKey: ["operations"], enabled: active === "runtime" || active === "maintenance",
+    queryFn: ({ signal }) => apiRequest<OperationsSnapshot>(token, "/api/operations", { signal }), refetchInterval: active === "runtime" || active === "maintenance" ? 30000 : false });
   const state = <QueryState loading={metrics.isLoading} error={metrics.error} onRetry={() => void metrics.refetch()} />;
   return <div className="page operations-page">
     <PageHeader title="运行监控" actions={
@@ -45,6 +47,7 @@ export function OperationsPage({ token }: { /** 内存管理会话，服务端�
     } />
     <Tabs size="small" tabBarGutter={12} activeKey={active} destroyOnHidden={false} onChange={(key) => { const next = new URLSearchParams(params); next.set("tab", key); setParams(next); }} items={[
       { key: "runtime", label: "运行与并发", children: <>{state}<OperationsRuntime data={metrics.data} token={token} active={active === "runtime"} /></> },
+      { key: "performance", label: "性能分析", children: <Suspense fallback={<QueryState loading error={null} />}><PerformanceAnalyticsPanel token={token} active={active === "performance"} /></Suspense> },
       { key: "alerts", label: "告警与通知", children: <Suspense fallback={<QueryState loading error={null} />}><AlertsPanel token={token} active={active === "alerts"} /></Suspense> },
       { key: "maintenance", label: "维护与审计", children: <>{state}<Suspense fallback={<QueryState loading error={null} />}><OperationsMaintenance token={token} data={metrics.data} active={active === "maintenance"} /></Suspense></> },
     ]} />
