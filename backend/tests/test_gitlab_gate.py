@@ -273,14 +273,23 @@ def test_gate_custom_levels_partial_failed_override_and_new_commit(
         gate1 = read_gate_state(db, job1["id"])
     assert gate1 is not None and gate1["decision"] == "pass" and gate1["desired_state"] == "success"
 
-    # 2. 部分完成（partial）即使无阻断级发现也 Fail-Closed 阻断，并支持管理员放行与撤销。
+    # 2. 部分完成无阻断级发现直接放行；失败（failed）仍阻断，支持管理员放行与撤销。
+    assert enqueue_premerge(store, repository_id, 23, SHA_1) is True
+    job_partial = store.next_job()
+    assert job_partial is not None
+    store.finish_job(job_partial["id"], "partial", None, {"comments": []}, "部分文件超时")
+    with store.connection() as db:
+        gate_partial = read_gate_state(db, job_partial["id"])
+    assert gate_partial is not None and gate_partial["decision"] == "pass"
+    assert gate_partial["desired_state"] == "success"
+
     assert enqueue_premerge(store, repository_id, 22, SHA_1) is True
     job2 = store.next_job()
     assert job2 is not None
-    store.finish_job(job2["id"], "partial", None, {"comments": []}, "部分文件超时")
+    store.finish_job(job2["id"], "failed", None, None, "模型调用超时")
     with store.connection() as db:
         gate2 = read_gate_state(db, job2["id"])
-    assert gate2 is not None and gate2["decision"] == "blocked_partial"
+    assert gate2 is not None and gate2["decision"] == "blocked_failed"
     assert gate2["desired_state"] == "failed"
 
     override_resp = client.post(
@@ -306,7 +315,7 @@ def test_gate_custom_levels_partial_failed_override_and_new_commit(
         headers=ADMIN,
     )
     assert revoke_resp.status_code == 200
-    assert revoke_resp.json()["decision"] == "blocked_partial"
+    assert revoke_resp.json()["decision"] == "blocked_failed"
     assert revoke_resp.json()["desired_state"] == "failed"
 
     # 4. 同一 MR 推送新提交后，旧版本门禁立即失效，新提交重新排队锁定 pending。
@@ -550,7 +559,7 @@ def test_feedback_auto_passes_and_reblocks_mr_gate(
     assert after4["sync_status"] == "pending"
     assert after4["desired_revision"] == rev0 + 2
 
-    # 4. 部分完成阻断（blocked_partial）不因点反馈而绕过。
+    # 4. 部分完成（partial）命中阻断发现时先阻断，全部反馈完成后自动放行。
     assert enqueue_premerge(store, repository_id, 45, SHA_2) is True
     job2 = store.next_job()
     assert job2 is not None
@@ -566,6 +575,7 @@ def test_feedback_auto_passes_and_reblocks_mr_gate(
         "部分文件超时",
     )
     detail2 = client.get(f"/api/jobs/{job2['id']}", headers=ADMIN).json()
+    assert detail2["gitlab_gate"]["decision"] == "blocked_findings"
     att2 = int(detail2["attempts"])
     r5 = client.put(
         f"/api/jobs/{job2['id']}/finding-feedback/j{job2['id']}:a{att2}:c0",
@@ -574,8 +584,8 @@ def test_feedback_auto_passes_and_reblocks_mr_gate(
     )
     assert r5.status_code == 200
     gate2 = client.get(f"/api/jobs/{job2['id']}", headers=ADMIN).json()["gitlab_gate"]
-    assert gate2["decision"] == "blocked_partial"
-    assert gate2["desired_state"] == "failed"
+    assert gate2["decision"] == "pass"
+    assert gate2["desired_state"] == "success"
 
 
 def test_resync_and_startup_reconcile_unblock_historical_reviewer_feedback(

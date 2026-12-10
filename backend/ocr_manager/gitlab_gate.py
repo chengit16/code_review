@@ -85,7 +85,7 @@ def evaluate_gate_decision(
     block_severities: Iterable[str],
     error: str | None = None,
 ) -> GateEvaluation:
-    """按评审终态、发现级别与项目配置计算门禁结论；失败与部分完成默认 Fail-Closed。"""
+    """按评审终态、发现级别与项目配置计算门禁结论；失败与取消默认阻断，部分完成按发现级别判定。"""
 
     levels = normalize_block_severities(block_severities)
     level_set = set(levels)
@@ -134,14 +134,23 @@ def evaluate_gate_decision(
     if status == "partial":
         if blocking_counts:
             summary = _format_counts(blocking_counts)
-            desc = f"阻断合并：评审部分完成且已发现 {summary}，请重审或联系管理员放行"
+            desc = f"阻断合并：评审部分完成并发现 {summary}，请反馈、修复或联系管理员放行"
+            return GateEvaluation(
+                decision="blocked_findings",
+                desired_state="failed",
+                description=desc[:240],
+                blocking_counts=blocking_counts,
+                total_findings=total,
+            )
+        if total > 0:
+            desc = f"合并门禁通过：评审部分完成，未发现阻断级问题（另有 {total} 条非阻断提示）"
         else:
-            desc = "阻断合并：评审仅部分完成（尚有未覆盖文件），请重审或联系管理员放行"
+            desc = "合并门禁通过：评审部分完成，未发现阻断级代码缺陷"
         return GateEvaluation(
-            decision="blocked_partial",
-            desired_state="failed",
+            decision="pass",
+            desired_state="success",
             description=desc[:240],
-            blocking_counts=blocking_counts,
+            blocking_counts={},
             total_findings=total,
         )
     if status == "cancelled":
@@ -548,8 +557,8 @@ def reconcile_gate_after_feedback(db: sqlite3.Connection, job_id: int) -> bool:
     if gate is None:
         return False
     if (
-        str(gate["base_decision"]) != "blocked_findings"
-        or str(gate["decision"]) not in {"blocked_findings", "pass"}
+        str(gate["base_decision"]) not in {"blocked_findings", "blocked_partial"}
+        or str(gate["decision"]) not in {"blocked_findings", "blocked_partial", "pass"}
     ):
         return False
     job = db.execute(
@@ -571,40 +580,46 @@ def reconcile_gate_after_feedback(db: sqlite3.Connection, job_id: int) -> bool:
         for item in current.findings
         if str(item.severity or "").strip().lower() in level_set
     ]
-    if not blocking:
-        return False
-
-    blocking_ids = [item.finding_id for item in blocking]
-    placeholders = ",".join("?" for _ in blocking_ids)
-    # 管理员与普通研发（reviewer）确认过的有效反馈均计入 MR 门禁自动放行。
-    marked_rows = db.execute(
-        f"""SELECT finding_id FROM review_finding_feedback
-            WHERE finding_id IN ({placeholders})
-              AND verdict IN ('helpful', 'false_positive', 'ignored')""",
-        tuple(blocking_ids),
-    ).fetchall()
-    marked_ids = {str(row["finding_id"]) for row in marked_rows}
-    unmarked = [item for item in blocking if item.finding_id not in marked_ids]
-
     current_decision = str(gate["decision"])
-    if not unmarked:
+    if not blocking:
+        if str(gate["base_decision"]) != "blocked_partial":
+            return False
         if current_decision == "pass" and str(gate["desired_state"]) == "success":
             return False
         next_decision = "pass"
         next_state = "success"
-        next_desc = f"合并门禁通过：全部 {len(blocking)} 条阻断项已反馈确认，自动放行"
+        next_desc = "合并门禁通过：评审部分完成，未发现阻断级代码缺陷，自动放行"
     else:
-        if current_decision == "blocked_findings":
-            return False
-        counts: dict[str, int] = dict.fromkeys(SEVERITIES, 0)
-        for item in unmarked:
-            sev = str(item.severity or "").strip().lower()
-            if sev in counts:
-                counts[sev] += 1
-        summary = _format_counts(counts) or f"{len(unmarked)} 条阻断项"
-        next_decision = "blocked_findings"
-        next_state = "failed"
-        next_desc = f"阻断合并：尚有 {summary} 未反馈，请反馈、修复或联系管理员放行"[:240]
+        blocking_ids = [item.finding_id for item in blocking]
+        placeholders = ",".join("?" for _ in blocking_ids)
+        # 管理员与普通研发（reviewer）确认过的有效反馈均计入 MR 门禁自动放行。
+        marked_rows = db.execute(
+            f"""SELECT finding_id FROM review_finding_feedback
+                WHERE finding_id IN ({placeholders})
+                  AND verdict IN ('helpful', 'false_positive', 'ignored')""",
+            tuple(blocking_ids),
+        ).fetchall()
+        marked_ids = {str(row["finding_id"]) for row in marked_rows}
+        unmarked = [item for item in blocking if item.finding_id not in marked_ids]
+
+        if not unmarked:
+            if current_decision == "pass" and str(gate["desired_state"]) == "success":
+                return False
+            next_decision = "pass"
+            next_state = "success"
+            next_desc = f"合并门禁通过：全部 {len(blocking)} 条阻断项已反馈确认，自动放行"
+        else:
+            if current_decision == "blocked_findings":
+                return False
+            counts: dict[str, int] = dict.fromkeys(SEVERITIES, 0)
+            for item in unmarked:
+                sev = str(item.severity or "").strip().lower()
+                if sev in counts:
+                    counts[sev] += 1
+            summary = _format_counts(counts) or f"{len(unmarked)} 条阻断项"
+            next_decision = "blocked_findings"
+            next_state = "failed"
+            next_desc = f"阻断合并：尚有 {summary} 未反馈，请反馈、修复或联系管理员放行"[:240]
 
     summary_enabled = int(gate["summary_enabled"] or 0)
     db.execute(
@@ -649,8 +664,8 @@ def reconcile_blocked_gates(store: Any) -> int:
             """SELECT g.job_id
             FROM gitlab_gate_states g
             JOIN review_jobs j ON j.id=g.job_id
-            WHERE g.base_decision='blocked_findings'
-              AND g.decision='blocked_findings'
+            WHERE g.base_decision IN ('blocked_findings', 'blocked_partial')
+              AND g.decision IN ('blocked_findings', 'blocked_partial')
               AND j.superseded=0
               AND j.cancel_requested=0"""
         ).fetchall()
