@@ -6,15 +6,20 @@ import json
 from typing import Any
 from uuid import uuid4
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
+from ocr_manager import agent_review_store as review_queue
 from ocr_manager.agent_capabilities import get_default, get_scheme
 from ocr_manager.agent_evolution_judge import (
     ExtraFindingsBatchOutput,
     ExtraFindingVerdict,
     JudgeAlignmentOutput,
     LlmUsage,
+    ResolvedLlmEndpoint,
     SkillAction,
     SkillEvolutionPlan,
+    call_structured_llm,
 )
 from ocr_manager.agent_evolution_store import (
     ingest_evolution_samples,
@@ -29,6 +34,8 @@ from ocr_manager.agent_evolution_worker import (
 from ocr_manager.agent_shadow_settings import read_shadow_settings
 from ocr_manager.api import create_app
 from ocr_manager.config import Settings
+from ocr_manager.review_prototype.input import DiffHunk, DiffLine, ReviewInput
+from ocr_manager.review_prototype.result import HunkCoverage, ReviewResult
 from ocr_manager.storage import Store
 from pydantic import BaseModel
 
@@ -668,3 +675,344 @@ def test_m3_evolution_threshold_autopublish_gate_rejection_and_rollback(
         json={"window_days": 14, "force": False},
     )
     assert dup_resp.status_code == 409
+
+
+def test_evolution_replay_store_exempts_source_is_current_and_input_key_collision(
+    settings: Settings,
+) -> None:
+    """验证离线进化回放在历史 MR 被替代且基线已固定 input_key 时仍可正常 pin/记账/落终态。"""
+
+    store = Store.from_settings(settings)
+    _, job_id, attempt_id, baseline_id, _ = _seed_completed_dual_run(
+        store,
+        project_id=203,
+        mr_iid=31,
+        ocr_comments=[{"path": "svc/a.py", "start_line": 10, "content": "空指针"}],
+        agent_findings=[],
+    )
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        # 模拟历史 MR 已被新提交替代，且基线影子评审记录过不同的历史 input_key 与 context_digest。
+        db.execute("UPDATE review_jobs SET superseded=1 WHERE id=?", (job_id,))
+        db.execute(
+            "UPDATE agent_reviews SET input_key='legacy-baseline-key', context_digest='abc' "
+            "WHERE id=?",
+            (baseline_id,),
+        )
+        replay_id = int(
+            db.execute(
+                """INSERT INTO agent_reviews(
+                       job_id, source_attempt_id, source_attempt_number,
+                       trigger_mode, previous_id, request_key,
+                       base_sha, head_sha, ocr_config_hash, context_digest,
+                       model_snapshot, status, started_at
+                   ) VALUES (
+                       ?,?,1,'evolution_replay',NULL,'evo:test:replay:1',
+                       ?,?, 'cfg-hash', '', '{}', 'running', CURRENT_TIMESTAMP
+                   )""",
+                (job_id, attempt_id, "a" * 40, "b" * 40),
+            ).lastrowid
+            or 0
+        )
+
+    snapshot = ReviewInput(
+        repository_id="1",
+        base_sha="a" * 40,
+        head_sha="b" * 40,
+        rule_digest="cfg-hash",
+        context_digest="replay-ctx",
+        hunks=(DiffHunk(1, "svc/a.py", (DiffLine("+x = None", None, 10),)),),
+        excluded_paths=(),
+    )
+    assert review_queue.pin_input(store, replay_id, snapshot) is True
+    call_id = review_queue.reserve_call(
+        store,
+        replay_id,
+        hunk_id=1,
+        offset=0,
+        tokens=1000,
+        max_reads=10,
+        max_tokens=10_000,
+        max_source_tokens=500,  # evolution_replay 不受历史源尝试累计 max_source_tokens 阻断
+    )
+    assert call_id is not None
+    review_queue.record_usage(store, call_id, prompt=400, completion=100)
+    review_queue.finish(
+        store,
+        replay_id,
+        reason="covered",
+        result=ReviewResult(
+            status="complete",
+            reason="covered",
+            findings=(),
+            coverage=(HunkCoverage(hunk_id=1, delivered_end=1, reviewed_end=1, total=1),),
+            steps=(),
+        ),
+    )
+
+    # 对照组：普通 manual 任务在 superseded 状态下仍被拦截（在 replay 结束后插入）。
+    with store.connection() as db:
+        db.execute("BEGIN IMMEDIATE")
+        manual_id = int(
+            db.execute(
+                """INSERT INTO agent_reviews(
+                       job_id, source_attempt_id, source_attempt_number,
+                       trigger_mode, previous_id, request_key,
+                       base_sha, head_sha, ocr_config_hash, context_digest,
+                       model_snapshot, status, started_at
+                   ) VALUES (
+                       ?,?,1,'manual',NULL,'manual:test:superseded:1',
+                       ?,?, 'cfg-hash', '', '{}', 'running', CURRENT_TIMESTAMP
+                   )""",
+                (job_id, attempt_id, "a" * 40, "b" * 40),
+            ).lastrowid
+            or 0
+        )
+    assert review_queue.reserve_call(
+        store, manual_id, hunk_id=1, offset=0, tokens=100,
+        max_reads=10, max_tokens=10_000, max_source_tokens=10_000,
+    ) is None
+    review_queue.finish(
+        store,
+        manual_id,
+        reason="covered",
+        result=ReviewResult(
+            status="complete", reason="covered", findings=(), coverage=(), steps=()
+        ),
+    )
+
+    with store.connection() as db:
+        r_row = db.execute(
+            "SELECT status, reason, input_key FROM agent_reviews WHERE id=?", (replay_id,)
+        ).fetchone()
+        m_row = db.execute(
+            "SELECT status, reason FROM agent_reviews WHERE id=?", (manual_id,)
+        ).fetchone()
+    assert r_row is not None
+    assert r_row["status"] == "complete"
+    assert r_row["reason"] == "covered"
+    assert r_row["input_key"] == snapshot.key
+    assert m_row is not None
+    assert m_row["status"] == "failed"
+    assert m_row["reason"] == "source_changed"
+
+
+def test_evolution_cycle_marks_all_failed_replays_as_failed_without_burning_judge(
+    settings: Settings,
+) -> None:
+    """验证全部回放失败时应直接记为批次失败而非误报门禁拦截，且不浪费裁判调用。"""
+
+    store = Store.from_settings(settings)
+    for idx in range(3):
+        _, _, _, _, fids = _seed_completed_dual_run(
+            store,
+            project_id=204,
+            mr_iid=50 + idx,
+            ocr_comments=[
+                {"path": f"svc/f_{idx}.py", "start_line": 12, "content": f"缺少空判 #{idx}"}
+            ],
+            agent_findings=[],
+        )
+        _mark_feedback(store, fids[0], "helpful")
+
+    judge_calls_during_replay = 0
+
+    def ingest_judge[T: BaseModel](
+        _system: str, _user_payload: str, schema: type[T]
+    ) -> tuple[T, LlmUsage]:
+        out = JudgeAlignmentOutput(
+            match_verdict="missed",
+            miss_category="missing_skill",
+            abstracted_pattern="空值解引用未判空",
+            judge_confidence=0.9,
+        )
+        return schema.model_validate(out.model_dump()), LlmUsage(50, 20, 1)
+
+    ingest_evolution_samples(store, settings, judge_caller=ingest_judge)
+
+    def replay_phase_judge[T: BaseModel](
+        _system: str, _user_payload: str, schema: type[T]
+    ) -> tuple[T, LlmUsage]:
+        nonlocal judge_calls_during_replay
+        judge_calls_during_replay += 1
+        return ingest_judge(_system, _user_payload, schema)
+
+    def evo_plan[T: BaseModel](
+        _system: str, _user_payload: str, schema: type[T]
+    ) -> tuple[T, LlmUsage]:
+        plan = SkillEvolutionPlan(
+            summary="新增空值检查",
+            actions=[
+                SkillAction(
+                    action="add",
+                    name="空值安全检查",
+                    pattern="*.py",
+                    body="触发条件：解引用前未判空。排除反例：上游保证非空。",
+                    rationale="覆盖空值漏报",
+                )
+            ],
+        )
+        return schema.model_validate(plan.model_dump()), LlmUsage(100, 50, 1)
+
+    def failing_replay_runner(
+        _store: Store, _settings: Settings, _sample: dict[str, Any], _cand: int, _run_id: int
+    ) -> ReplayExecution:
+        return ReplayExecution(None, "failed", [], reason="input_unavailable")
+
+    failed_run = run_evolution_cycle(
+        store,
+        settings,
+        skip_ingest=True,
+        judge_caller=replay_phase_judge,
+        evolution_caller=evo_plan,
+        replay_runner=failing_replay_runner,
+    )
+    assert failed_run.status == "failed"
+    assert "input_unavailable" in (failed_run.reason or "")
+    assert failed_run.gate_metrics.get("replay_failed_jobs") == 3
+    assert failed_run.gate_metrics.get("missed_total") is None
+    assert judge_calls_during_replay == 0
+
+    # 部分回放失败（1/3 失败）不得放行，应在门禁中显式记录 replay_execution_failed
+    seen = 0
+
+    def partial_fail_replay_runner(
+        _store: Store, _settings: Settings, sample: dict[str, Any], _cand: int, _run_id: int
+    ) -> ReplayExecution:
+        nonlocal seen
+        seen += 1
+        if seen == 1:
+            return ReplayExecution(None, "failed", [], reason="model_unavailable")
+        raw_payload = sample["training_payload"]
+        payload = json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
+        return ReplayExecution(
+            None,
+            "complete",
+            [{"index": 0, "path": payload.get("path", "svc/f.py"), "line": 12, "title": "空指针"}],
+        )
+
+    def match_judge[T: BaseModel](
+        _system: str, _user_payload: str, schema: type[T]
+    ) -> tuple[T, LlmUsage]:
+        if schema is ExtraFindingsBatchOutput:
+            data = json.loads(_user_payload)
+            verdicts = [
+                ExtraFindingVerdict(agent_index=item["index"], supported=True, confidence=0.95)
+                for item in data["extra_findings"]
+            ]
+            parsed = schema.model_validate({"verdicts": [v.model_dump() for v in verdicts]})
+            return parsed, LlmUsage(10, 10, 1)
+        out = JudgeAlignmentOutput(
+            match_verdict="matched", matched_agent_index=0, judge_confidence=0.95
+        )
+        return schema.model_validate(out.model_dump()), LlmUsage(10, 10, 1)
+
+    partial_run = run_evolution_cycle(
+        store,
+        settings,
+        skip_ingest=True,
+        judge_caller=match_judge,
+        evolution_caller=evo_plan,
+        replay_runner=partial_fail_replay_runner,
+    )
+    assert partial_run.status == "rejected"
+    assert "replay_execution_failed" in (partial_run.reason or "")
+    assert partial_run.gate_metrics.get("replay_failed_jobs") == 1
+
+
+def test_call_structured_llm_retries_tls_connect_and_429_but_not_500() -> None:
+    """验证结构化模型调用仅对建连/TLS 握手瞬断与 429 限流执行有界退避重试，5xx 不补发。"""
+
+    endpoint = ResolvedLlmEndpoint(
+        profile_id=1,
+        model="gpt-test",
+        endpoint="https://llm.example.test/v1/chat/completions",
+        api_key="dummy-key",
+    )
+    ok_body = {
+        "choices": [
+            {
+                "message": {
+                    "content": json.dumps(
+                        {"summary": "ok", "actions": []}, ensure_ascii=False
+                    )
+                }
+            }
+        ],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+    }
+
+    # 1. 前 2 次 TLS 握手 EOF 断开，第 3 次成功
+    attempts = 0
+    sleeps: list[float] = []
+
+    def ssl_flaky_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 2:
+            raise httpx.ConnectError(
+                "[SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol",
+                request=request,
+            )
+        return httpx.Response(200, json=ok_body)
+
+    with httpx.Client(transport=httpx.MockTransport(ssl_flaky_handler)) as client:
+        plan, usage = call_structured_llm(
+            endpoint,
+            "sys",
+            "usr",
+            SkillEvolutionPlan,
+            client=client,
+            max_retries=3,
+            retry_sleep=sleeps.append,
+        )
+    assert plan.summary == "ok"
+    assert usage.total_tokens == 15
+    assert attempts == 3
+    assert sleeps == [1.5, 3.0]
+
+    # 2. HTTP 429 遵循 Retry-After 重试后成功
+    rl_attempts = 0
+    rl_sleeps: list[float] = []
+
+    def rate_limit_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal rl_attempts
+        rl_attempts += 1
+        if rl_attempts == 1:
+            return httpx.Response(429, headers={"Retry-After": "2"}, request=request)
+        return httpx.Response(200, json=ok_body, request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(rate_limit_handler)) as client:
+        plan2, _ = call_structured_llm(
+            endpoint,
+            "sys",
+            "usr",
+            SkillEvolutionPlan,
+            client=client,
+            max_retries=2,
+            retry_sleep=rl_sleeps.append,
+        )
+    assert plan2.summary == "ok"
+    assert rl_attempts == 2
+    assert rl_sleeps == [2.0]
+
+    # 3. HTTP 500 可能已进入上游推理，不得自动重发
+    err_attempts = 0
+
+    def server_error_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal err_attempts
+        err_attempts += 1
+        return httpx.Response(500, text="internal error", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(server_error_handler)) as client:
+        with pytest.raises(httpx.HTTPStatusError):
+            call_structured_llm(
+                endpoint,
+                "sys",
+                "usr",
+                SkillEvolutionPlan,
+                client=client,
+                max_retries=3,
+                retry_sleep=lambda _: None,
+            )
+    assert err_attempts == 1

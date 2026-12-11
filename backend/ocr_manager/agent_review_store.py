@@ -346,16 +346,21 @@ def pin_input(
         cursor = db.execute("""UPDATE agent_reviews SET input_key=?,input_manifest_json=?
             WHERE id=? AND status='running'
               AND (input_manifest_json IS NULL OR input_manifest_json=?)
-              AND NOT EXISTS (
-              SELECT 1 FROM agent_reviews p
-              WHERE (
-                (agent_reviews.source_attempt_id IS NOT NULL
-                 AND p.source_attempt_id=agent_reviews.source_attempt_id)
-                OR (agent_reviews.source_attempt_id IS NULL
-                    AND p.job_id=agent_reviews.job_id
-                    AND p.source_attempt_number=agent_reviews.source_attempt_number)
-              )
-                AND p.input_key IS NOT NULL AND p.input_key!=?)""",
+              AND (
+                trigger_mode='evolution_replay'
+                OR NOT EXISTS (
+                  SELECT 1 FROM agent_reviews p
+                  WHERE (
+                    (agent_reviews.source_attempt_id IS NOT NULL
+                     AND p.source_attempt_id=agent_reviews.source_attempt_id)
+                    OR (agent_reviews.source_attempt_id IS NULL
+                        AND p.job_id=agent_reviews.job_id
+                        AND p.source_attempt_number=agent_reviews.source_attempt_number)
+                  )
+                    AND p.trigger_mode!='evolution_replay'
+                    AND p.input_key IS NOT NULL AND p.input_key!=?
+                )
+              )""",
                             (key, manifest, run_id, manifest, key))
         return cursor.rowcount == 1
 
@@ -384,9 +389,10 @@ def finish(
             return
         status: Literal["complete", "partial", "failed", "skipped", "cancelled"]
         status = result.status if result else "failed"
+        trigger_mode = row["trigger_mode"] if "trigger_mode" in row.keys() else "manual"
         if row["cancel_requested"]:
             status, reason, result = "cancelled", "cancelled", None
-        elif not source_is_current(row):
+        elif trigger_mode != "evolution_replay" and not source_is_current(row):
             status, reason, result = "failed", "source_changed", None
         db.execute("""UPDATE agent_reviews SET status=?,reason=?,result_json=?,
             finished_at=CURRENT_TIMESTAMP WHERE id=?""", (
@@ -406,40 +412,47 @@ def reserve_call(
         source = db.execute(RUN_SQL, (run_id,)).fetchone()
         if not source or source["status"] != "running" or source["cancel_requested"]:
             return None
-        if not source_is_current(source):
-            return None
         trigger_mode = source["trigger_mode"] if "trigger_mode" in source.keys() else "manual"
+        if trigger_mode != "evolution_replay" and not source_is_current(source):
+            return None
         if trigger_mode == "auto_shadow" and shadow_budget_exceeded(db):
             return None
-        # 启用 Token 门槛时，同一 OCR 版本的未知请求按原预留占用后续额度。
+        # 启用 Token 门槛时，同一 OCR 版本的未知请求按原预留占用后续额度；
+        # 离线进化回放（evolution_replay）独立受单次限额约束，不与线上源尝试累计互相挤压。
         if source["source_attempt_id"] is not None:
             usage = db.execute("""WITH charges AS (
                   SELECT a.id,c.status,CASE WHEN c.status='recorded'
                     THEN c.prompt_tokens+c.completion_tokens ELSE c.reserved_tokens END AS tokens
                   FROM agent_reviews a JOIN agent_review_calls c ON c.agent_review_id=a.id
                   WHERE a.source_attempt_id=?
+                    AND (a.id=? OR a.trigger_mode!='evolution_replay')
                 ) SELECT COUNT(*) FILTER(WHERE id=?) AS calls,
                   COALESCE(SUM(tokens) FILTER(WHERE id=?),0) AS run_tokens,
                   COALESCE(SUM(tokens),0) AS source_tokens,
                   MAX(CASE WHEN status='unknown' THEN 1 ELSE 0 END) FILTER(WHERE id=?) AS unknown
-                  FROM charges""", (source["source_attempt_id"], run_id, run_id, run_id)).fetchone()
+                  FROM charges""",
+                (source["source_attempt_id"], run_id, run_id, run_id, run_id),
+            ).fetchone()
         else:
             usage = db.execute("""WITH charges AS (
                   SELECT a.id,c.status,CASE WHEN c.status='recorded'
                     THEN c.prompt_tokens+c.completion_tokens ELSE c.reserved_tokens END AS tokens
                   FROM agent_reviews a JOIN agent_review_calls c ON c.agent_review_id=a.id
                   WHERE a.job_id=? AND a.source_attempt_number=?
+                    AND (a.id=? OR a.trigger_mode!='evolution_replay')
                 ) SELECT COUNT(*) FILTER(WHERE id=?) AS calls,
                   COALESCE(SUM(tokens) FILTER(WHERE id=?),0) AS run_tokens,
                   COALESCE(SUM(tokens),0) AS source_tokens,
                   MAX(CASE WHEN status='unknown' THEN 1 ELSE 0 END) FILTER(WHERE id=?) AS unknown
                   FROM charges""",
-                (source["job_id"], source["ocr_attempt"], run_id, run_id, run_id)).fetchone()
+                (source["job_id"], source["ocr_attempt"], run_id, run_id, run_id, run_id),
+            ).fetchone()
         if (
             usage["unknown"]
             or (max_reads is not None and usage["calls"] >= max_reads)
             or (max_tokens is not None and usage["run_tokens"] + tokens > max_tokens)
-            or (max_source_tokens is not None
+            or (trigger_mode != "evolution_replay"
+                and max_source_tokens is not None
                 and usage["source_tokens"] + tokens > max_source_tokens)
         ):
             return None

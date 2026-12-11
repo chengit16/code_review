@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -15,6 +18,11 @@ from ocr_manager.agent_review_config import validate_model_endpoint, validate_mo
 from ocr_manager.agent_review_profile import API_ROOTS
 from ocr_manager.agent_shadow_settings import read_shadow_settings_db
 from ocr_manager.secrets import SecretBox
+
+LOGGER = logging.getLogger(__name__)
+LLM_TRANSIENT_MAX_RETRIES = 3
+LLM_RETRY_BASE_DELAY_SECONDS = 1.5
+LLM_RETRY_MAX_DELAY_SECONDS = 15.0
 
 MissCategory = Literal[
     "missing_skill",
@@ -184,6 +192,19 @@ def _extract_json_object(content: str) -> str:
     return text
 
 
+def _transient_retry_delay(attempt: int, retry_after: str | None = None) -> float:
+    """计算连接握手/限流瞬断的受控退避时长，优先遵循 Retry-After。"""
+
+    if retry_after:
+        try:
+            parsed = float(retry_after.strip())
+            if parsed > 0:
+                return min(max(parsed, 0.5), LLM_RETRY_MAX_DELAY_SECONDS)
+        except ValueError:
+            pass
+    return float(min(LLM_RETRY_BASE_DELAY_SECONDS * (2**attempt), LLM_RETRY_MAX_DELAY_SECONDS))
+
+
 def call_structured_llm[ModelT: BaseModel](
     endpoint: ResolvedLlmEndpoint,
     system_prompt: str,
@@ -192,8 +213,13 @@ def call_structured_llm[ModelT: BaseModel](
     *,
     max_tokens: int = 2048,
     client: httpx.Client | None = None,
+    max_retries: int = LLM_TRANSIENT_MAX_RETRIES,
+    retry_sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[ModelT, LlmUsage]:
-    """向 OpenAI 兼容端点发送单轮结构化推理请求并按 Pydantic 契约校验。"""
+    """向 OpenAI 兼容端点发送单轮结构化推理请求并按 Pydantic 契约校验。
+
+    仅对未进入上游推理的建连/TLS 握手瞬断及 HTTP 429 限流执行有界重试，守住计费边界。
+    """
 
     body = {
         "model": endpoint.model,
@@ -206,18 +232,44 @@ def call_structured_llm[ModelT: BaseModel](
     }
     headers = {"Authorization": f"Bearer {endpoint.api_key}", "Content-Type": "application/json"}
     owns_client = client is None
-    http = client or httpx.Client(
-        trust_env=False,
-        transport=httpx.HTTPTransport(retries=0),
-        timeout=httpx.Timeout(endpoint.timeout_seconds, connect=10.0),
-    )
-    try:
-        response = http.post(endpoint.endpoint, headers=headers, json=body)
-        response.raise_for_status()
-        payload = response.json()
-    finally:
-        if owns_client:
-            http.close()
+    payload: Any = None
+    for attempt in range(max_retries + 1):
+        http = client or httpx.Client(
+            trust_env=False,
+            transport=httpx.HTTPTransport(retries=0),
+            timeout=httpx.Timeout(endpoint.timeout_seconds, connect=10.0),
+        )
+        try:
+            response = http.post(endpoint.endpoint, headers=headers, json=body)
+            response.raise_for_status()
+            payload = response.json()
+            break
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            if attempt >= max_retries:
+                raise
+            delay = _transient_retry_delay(attempt)
+            LOGGER.warning(
+                "结构化模型建连/TLS 握手失败（%s），%.1f 秒后第 %d/%d 次重试",
+                type(error).__name__,
+                delay,
+                attempt + 1,
+                max_retries,
+            )
+            retry_sleep(delay)
+        except httpx.HTTPStatusError as error:
+            if error.response.status_code != 429 or attempt >= max_retries:
+                raise
+            delay = _transient_retry_delay(attempt, error.response.headers.get("retry-after"))
+            LOGGER.warning(
+                "结构化模型触发网关限流 HTTP 429，%.1f 秒后第 %d/%d 次重试",
+                delay,
+                attempt + 1,
+                max_retries,
+            )
+            retry_sleep(delay)
+        finally:
+            if owns_client:
+                http.close()
 
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not isinstance(choices, list) or not choices:

@@ -39,6 +39,7 @@ from ocr_manager.agent_evolution_store import (
     get_evolution_run,
     ingest_evolution_samples,
 )
+from ocr_manager.agent_review_store import _context_digest as review_context_digest
 from ocr_manager.agent_review_worker import execute as execute_agent_review
 from ocr_manager.agent_shadow_settings import (
     read_shadow_settings_db,
@@ -69,6 +70,7 @@ class ReplayExecution:
     candidate_review_id: int | None
     status: str
     findings: list[dict[str, Any]]
+    reason: str | None = None
 
 
 ReplayRunner = Callable[[Store, Settings, dict[str, Any], int, int], ReplayExecution]
@@ -110,7 +112,7 @@ def _default_replay_runner(
             master_key=settings.master_key,
         )
         if resolved is None:
-            return ReplayExecution(None, "skipped", [])
+            return ReplayExecution(None, "skipped", [], reason="shadow_config_unavailable")
         config, _ = resolved
         scheme = get_scheme(db, candidate_scheme_id)
         capabilities = freeze_capabilities(db, scheme, repository_id, config, trial=True)
@@ -125,8 +127,23 @@ def _default_replay_runner(
             if att is not None:
                 att_num = int(att["attempt_number"])
                 ocr_snapshot = att["config_snapshot"]
-        job = db.execute("SELECT config_hash FROM review_jobs WHERE id=?", (job_id,)).fetchone()
+        job = db.execute(
+            "SELECT config_hash, context_hint, context_json FROM review_jobs WHERE id=?",
+            (job_id,),
+        ).fetchone()
         ocr_hash = str(job["config_hash"]) if job and job["config_hash"] else ""
+        context_digest = review_context_digest(job) if job is not None else ""
+        baseline_review_id = sample.get("agent_review_id")
+        if baseline_review_id is not None:
+            baseline = db.execute(
+                "SELECT ocr_config_hash, context_digest FROM agent_reviews WHERE id=?",
+                (baseline_review_id,),
+            ).fetchone()
+            if baseline is not None:
+                if baseline["ocr_config_hash"]:
+                    ocr_hash = str(baseline["ocr_config_hash"])
+                if baseline["context_digest"]:
+                    context_digest = str(baseline["context_digest"])
         cursor = db.execute(
             """INSERT INTO agent_reviews(
                    job_id, source_attempt_id, source_attempt_number,
@@ -134,7 +151,7 @@ def _default_replay_runner(
                    base_sha, head_sha, ocr_config_hash, context_digest,
                    model_snapshot, status, started_at
                ) VALUES (
-                   ?,?,?,'evolution_replay',?,NULL,?,?,?,?,'',?,'running',CURRENT_TIMESTAMP
+                   ?,?,?,'evolution_replay',?,NULL,?,?,?,?,?,?,'running',CURRENT_TIMESTAMP
                )""",
             (
                 job_id,
@@ -145,6 +162,7 @@ def _default_replay_runner(
                 str(sample["base_sha"]),
                 str(sample["head_sha"]),
                 ocr_hash,
+                context_digest,
                 config.snapshot(None),
             ),
         )
@@ -158,14 +176,15 @@ def _default_replay_runner(
     execute_agent_review(store, settings, review_id)
     with store.connection() as db:
         row = db.execute(
-            "SELECT status, result_json FROM agent_reviews WHERE id=?", (review_id,)
+            "SELECT status, reason, result_json FROM agent_reviews WHERE id=?", (review_id,)
         ).fetchone()
     if row is None:
-        return ReplayExecution(review_id, "failed", [])
+        return ReplayExecution(review_id, "failed", [], reason="replay_row_missing")
     return ReplayExecution(
         candidate_review_id=review_id,
         status=str(row["status"]),
         findings=_extract_agent_findings_list(row),
+        reason=str(row["reason"]) if row["reason"] else None,
     )
 
 
@@ -587,6 +606,8 @@ def run_evolution_cycle(
         extra_total_count = 0
         extra_supported_count = 0
         repaired_sample_ids: list[int] = []
+        failed_replay_job_keys: set[tuple[int, str, str]] = set()
+        replay_failure_reasons: set[str] = set()
 
         for sample in all_samples:
             sample_id = int(sample["id"])
@@ -596,6 +617,10 @@ def run_evolution_cycle(
                     store, settings, sample, candidate_scheme_id, run_id
                 )
             cand_exec = replay_cache[job_key]
+            replay_ok = cand_exec.status in {"complete", "partial"}
+            if not replay_ok:
+                failed_replay_job_keys.add(job_key)
+                replay_failure_reasons.add(cand_exec.reason or cand_exec.status)
             with store.connection() as db:
                 base_findings = _parse_findings_from_review(db, sample.get("agent_review_id"))
             cand_findings = cand_exec.findings
@@ -608,8 +633,12 @@ def run_evolution_cycle(
             cand_matched = False
             sample_extra_rate: float | None = None
             detail: dict[str, Any] = {"sample_role": role, "candidate_status": cand_exec.status}
+            if cand_exec.reason:
+                detail["candidate_reason"] = cand_exec.reason
 
-            if role in {"missed_positive", "matched_positive"}:
+            if not replay_ok:
+                detail["replay_failed"] = True
+            elif role in {"missed_positive", "matched_positive"}:
                 diff_excerpt = _diff_excerpt_for_path(
                     settings,
                     int(sample["repository_id"]),
@@ -647,10 +676,12 @@ def run_evolution_cycle(
                     candidate_neg_triggers += 1
                 detail["negative_triggered"] = cand_hit
 
-            # 防线 ③：核验候选方案相对基线额外新增的发现是否证据充分。
-            extra_findings = [
-                f for f in cand_findings if not _finding_matches_baseline(f, base_findings)
-            ]
+            # 防线 ③：仅在回放成功完成时核验候选方案相对基线额外新增的发现。
+            extra_findings = (
+                [f for f in cand_findings if not _finding_matches_baseline(f, base_findings)]
+                if replay_ok
+                else []
+            )
             if extra_findings:
                 diff_excerpt = _diff_excerpt_for_path(
                     settings,
@@ -701,6 +732,29 @@ def run_evolution_cycle(
                     ),
                 )
 
+        replay_total_jobs = len(replay_cache)
+        replay_failed_jobs = len(failed_replay_job_keys)
+        sorted_failure_reasons = sorted(replay_failure_reasons)
+        if replay_total_jobs > 0 and replay_failed_jobs == replay_total_jobs:
+            reasons_label = ",".join(sorted_failure_reasons) or "unknown"
+            _finish_evolution_run(
+                store,
+                run_id,
+                status="failed",
+                reason=f"候选方案离线回放全部失败（{reasons_label}）"[:400],
+                candidate_scheme_id=candidate_scheme_id,
+                sample_summary=sample_summary,
+                skill_diff=skill_diff,
+                gate_metrics={
+                    "replay_total_jobs": replay_total_jobs,
+                    "replay_failed_jobs": replay_failed_jobs,
+                    "replay_failure_reasons": sorted_failure_reasons,
+                    "passed": False,
+                },
+                token_usage=total_usage.to_dict(),
+            )
+            return get_evolution_run(store, run_id)
+
         anchor_retention = (anchor_retained / len(anchor_rows)) if anchor_rows else 1.0
         baseline_total_findings = sum(baseline_findings_by_job.values())
         candidate_total_findings = sum(candidate_findings_by_job.values())
@@ -719,6 +773,8 @@ def run_evolution_cycle(
         )
 
         failed_gates: list[str] = []
+        if replay_failed_jobs > 0:
+            failed_gates.append("replay_execution_failed")
         if missed_repaired < 1 or missed_regressions > 0:
             failed_gates.append("missed_recall_no_net_gain")
         if anchor_retention < ANCHOR_RETENTION_THRESHOLD:
@@ -744,6 +800,9 @@ def run_evolution_cycle(
             "density_increase_ratio": round(density_increase, 4),
             "extra_findings_total": extra_total_count,
             "extra_findings_verified_rate": round(extra_verified_rate, 4),
+            "replay_total_jobs": replay_total_jobs,
+            "replay_failed_jobs": replay_failed_jobs,
+            "replay_failure_reasons": sorted_failure_reasons,
             "failed_gates": failed_gates,
             "passed": len(failed_gates) == 0,
         }
