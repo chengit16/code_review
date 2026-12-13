@@ -17,6 +17,16 @@ export type FeedbackKind = "bug" | "optimization" | "feature";
 /** 优化反馈所属模块。 */
 export type FeedbackModule = "评审任务" | "评审发现" | "飞书通知" | "项目配置" | "其他";
 
+/** 优化反馈目标范围：平台本身或已接入业务仓库。 */
+export type FeedbackTargetScope = "platform" | "repository";
+
+/** 可选业务项目摘要。 */
+export interface FeedbackTargetRepo {
+  id: number;
+  name: string;
+  target_branch: string;
+}
+
 /** 优化反馈生命周期状态。 */
 export type FeedbackStatus =
   | "pending_review"
@@ -89,6 +99,9 @@ export interface FeedbackAutomationRun {
 /** 优化反馈列表项。 */
 export interface FeedbackIssue {
   id: number;
+  target_scope: FeedbackTargetScope;
+  repository_id: number | null;
+  repository_name: string | null;
   priority: FeedbackPriority;
   kind: FeedbackKind;
   module: FeedbackModule;
@@ -132,6 +145,11 @@ export interface FeedbackListResponse {
 
 /** 管理员自动化联动配置响应（不含 Token 明文）。 */
 export interface FeedbackAutomationConfig {
+  platform_enabled: boolean;
+  local_repo_path: string;
+  local_base_branch: string;
+  local_auto_push: boolean;
+  repository_enabled: boolean;
   enabled: boolean;
   gitlab_url: string;
   gitlab_project_id: number | null;
@@ -152,6 +170,8 @@ export interface FeedbackListParams {
   priority?: string;
   kind?: string;
   module?: string;
+  targetScope?: string;
+  repositoryId?: number;
   q?: string;
   mine?: boolean;
   page?: number;
@@ -176,11 +196,21 @@ export function fetchFeedbackList(
   if (params.priority) query.set("priority", params.priority);
   if (params.kind) query.set("kind", params.kind);
   if (params.module) query.set("module", params.module);
+  if (params.targetScope) query.set("target_scope", params.targetScope);
+  if (params.repositoryId) query.set("repository_id", String(params.repositoryId));
   if (params.q) query.set("q", params.q);
   if (params.mine) query.set("mine", "true");
   query.set("page", String(params.page ?? 1));
   query.set("page_size", String(params.pageSize ?? 20));
   return apiRequest<FeedbackListResponse>(token, `/api/feedback?${query}`, { signal });
+}
+
+/** 获取可关联的已接入业务项目名称清单。 */
+export function fetchFeedbackTargets(
+  token: string,
+  signal?: AbortSignal,
+): Promise<FeedbackTargetRepo[]> {
+  return apiRequest<FeedbackTargetRepo[]>(token, "/api/feedback/targets", { signal });
 }
 
 /** 获取单条议题详情、截图附件与进展时间线。 */
@@ -251,6 +281,8 @@ export async function fetchAttachmentObjectUrl(
 export function createFeedbackIssue(
   token: string,
   payload: {
+    target_scope?: FeedbackTargetScope;
+    repository_id?: number | null;
     priority: FeedbackPriority;
     kind: FeedbackKind;
     module: FeedbackModule;
@@ -335,6 +367,11 @@ export function fetchFeedbackConfig(
 export function updateFeedbackConfig(
   token: string,
   payload: {
+    platform_enabled: boolean;
+    local_repo_path: string;
+    local_base_branch: string;
+    local_auto_push: boolean;
+    repository_enabled: boolean;
     enabled: boolean;
     gitlab_url: string;
     gitlab_project_id: number | null;
@@ -351,6 +388,13 @@ export function updateFeedbackConfig(
     method: "PUT",
     body: JSON.stringify(payload),
   });
+}
+
+/** 管理员校验本平台本地 Git 仓库路径可访问性与基线分支。 */
+export function testFeedbackLocalRepo(
+  token: string,
+): Promise<{ ok: boolean; repo_path: string; base_branch: string; head_sha: string; remote_url: string }> {
+  return apiRequest(token, "/api/feedback/config/test-local", { method: "POST" });
 }
 
 /** 管理员校验当前保存的 GitLab 联动配置连通性。 */

@@ -13,6 +13,9 @@ const sampleList = {
   items: [
     {
       id: 105,
+      target_scope: "platform",
+      repository_id: null,
+      repository_name: null,
       priority: "P1",
       kind: "bug",
       module: "评审发现",
@@ -40,6 +43,9 @@ const sampleList = {
     },
     {
       id: 102,
+      target_scope: "repository",
+      repository_id: 9,
+      repository_name: "billing-service",
       priority: "P0",
       kind: "optimization",
       module: "项目配置",
@@ -125,6 +131,12 @@ describe("优化反馈页面", () => {
   it("渲染优先级 P0-P3、待验证状态、GitLab 联动链接并区分管理员与普通用户审核按钮", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.includes("/api/feedback/targets")) {
+        return new Response(
+          JSON.stringify([{ id: 9, name: "billing-service", target_branch: "main" }]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       if (url.includes("/api/feedback/105")) {
         return new Response(
           JSON.stringify({ ...sampleList.items[0], attachments: [], events: [] }),
@@ -139,6 +151,8 @@ describe("优化反馈页面", () => {
 
     const adminView = renderPage(true);
     expect(await screen.findByText("筛选已忽略后分页丢失条件")).toBeInTheDocument();
+    expect(screen.getByText("平台本身")).toBeInTheDocument();
+    expect(screen.getByText("billing-service")).toBeInTheDocument();
     expect(screen.getByText("GitLab #409")).toBeInTheDocument();
     expect(screen.getByText("MR !88")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "去审核" })).toBeInTheDocument();
@@ -154,6 +168,12 @@ describe("优化反馈页面", () => {
     const postedBodies: unknown[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.includes("/api/feedback/targets")) {
+        return new Response(
+          JSON.stringify([{ id: 9, name: "billing-service", target_branch: "main" }]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
       if (init?.method === "POST" && url.endsWith("/api/feedback")) {
         postedBodies.push(JSON.parse(String(init.body)));
         return new Response(
@@ -195,6 +215,8 @@ describe("优化反馈页面", () => {
 
     await waitFor(() => expect(postedBodies).toHaveLength(1));
     expect(postedBodies[0]).toMatchObject({
+      target_scope: "platform",
+      repository_id: null,
       priority: "P2",
       kind: "optimization",
       module: "评审任务",

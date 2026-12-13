@@ -2520,7 +2520,7 @@
       },
       "FeedbackConfigUpdateRequest": {
         "additionalProperties": false,
-        "description": "优化反馈方案 B 自动化联动配置保存请求体。",
+        "description": "优化反馈方案 B 双模式自动化联动配置保存请求体。",
         "properties": {
           "auto_create_mr": {
             "default": true,
@@ -2591,6 +2591,24 @@
             "title": "Gitlab Url",
             "type": "string"
           },
+          "local_auto_push": {
+            "default": false,
+            "title": "Local Auto Push",
+            "type": "boolean"
+          },
+          "local_base_branch": {
+            "default": "master",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Local Base Branch",
+            "type": "string"
+          },
+          "local_repo_path": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Local Repo Path",
+            "type": "string"
+          },
           "model_profile_id": {
             "anyOf": [
               {
@@ -2602,6 +2620,16 @@
               }
             ],
             "title": "Model Profile Id"
+          },
+          "platform_enabled": {
+            "default": true,
+            "title": "Platform Enabled",
+            "type": "boolean"
+          },
+          "repository_enabled": {
+            "default": true,
+            "title": "Repository Enabled",
+            "type": "boolean"
           }
         },
         "title": "FeedbackConfigUpdateRequest",
@@ -2654,6 +2682,27 @@
               "P3"
             ],
             "title": "Priority",
+            "type": "string"
+          },
+          "repository_id": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Id"
+          },
+          "target_scope": {
+            "default": "platform",
+            "enum": [
+              "platform",
+              "repository"
+            ],
+            "title": "Target Scope",
             "type": "string"
           },
           "title": {
@@ -9448,6 +9497,39 @@
           },
           {
             "in": "query",
+            "name": "target_scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Scope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repository_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repository Id"
+            }
+          },
+          {
+            "in": "query",
             "name": "q",
             "required": false,
             "schema": {
@@ -9700,6 +9782,51 @@
           }
         },
         "summary": "Test Config"
+      }
+    },
+    "/api/feedback/config/test-local": {
+      "post": {
+        "description": "仅管理员校验本平台本地 Git 仓库路径可读可写与基线分支状态。",
+        "operationId": "test_local_config_api_feedback_config_test_local_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Local Config Api Feedback Config Test Local Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test Local Config"
+      }
+    },
+    "/api/feedback/targets": {
+      "get": {
+        "description": "所有登录用户均可读取可关联的业务项目名称清单，不暴露仓库凭据。",
+        "operationId": "list_targets_api_feedback_targets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Targets Api Feedback Targets Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Targets"
       }
     },
     "/api/feedback/{issue_id}": {

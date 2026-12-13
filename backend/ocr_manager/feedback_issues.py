@@ -19,6 +19,7 @@ LOGGER = logging.getLogger(__name__)
 FeedbackPriority = Literal["P0", "P1", "P2", "P3"]
 FeedbackKind = Literal["bug", "optimization", "feature"]
 FeedbackModule = Literal["评审任务", "评审发现", "飞书通知", "项目配置", "其他"]
+FeedbackTargetScope = Literal["platform", "repository"]
 FeedbackStatus = Literal[
     "pending_review",
     "analyzing",
@@ -31,6 +32,7 @@ FeedbackStatus = Literal[
 PRIORITIES: tuple[FeedbackPriority, ...] = ("P0", "P1", "P2", "P3")
 KINDS: tuple[FeedbackKind, ...] = ("bug", "optimization", "feature")
 MODULES: tuple[FeedbackModule, ...] = ("评审任务", "评审发现", "飞书通知", "项目配置", "其他")
+TARGET_SCOPES: tuple[FeedbackTargetScope, ...] = ("platform", "repository")
 STATUSES: tuple[FeedbackStatus, ...] = (
     "pending_review",
     "analyzing",
@@ -268,6 +270,11 @@ def _public_issue(
 ) -> dict[str, Any]:
     return {
         "id": int(row["id"]),
+        "target_scope": str(row.get("target_scope") or "platform"),
+        "repository_id": (
+            int(row["repository_id"]) if row.get("repository_id") is not None else None
+        ),
+        "repository_name": row.get("repository_name"),
         "priority": str(row["priority"]),
         "kind": str(row["kind"]),
         "module": str(row["module"]),
@@ -299,6 +306,31 @@ def _public_issue(
     }
 
 
+def list_feedback_targets(store: Store) -> list[dict[str, Any]]:
+    """返回可关联优化反馈的已接入项目最小清单（仅含编号与名称，不暴露凭据与配置）。"""
+
+    with store.connection() as db:
+        rows = db.execute(
+            "SELECT id, name, target_branch FROM repositories ORDER BY name ASC, id ASC"
+        ).fetchall()
+    return [
+        {
+            "id": int(row["id"]),
+            "name": str(row["name"]),
+            "target_branch": str(row["target_branch"] or ""),
+        }
+        for row in rows
+    ]
+
+
+def _automation_ready_for_target(cfg: Any, target_scope: str) -> bool:
+    if cfg is None:
+        return target_scope == "platform"
+    if target_scope == "platform":
+        return bool(cfg["platform_enabled"]) or bool(cfg["enabled"])
+    return bool(cfg["repository_enabled"])
+
+
 def create_feedback_issue(
     store: Store,
     *,
@@ -310,9 +342,13 @@ def create_feedback_issue(
     attachment_ids: list[int],
     reporter_id: int | None,
     reporter_name: str,
+    target_scope: str = "platform",
+    repository_id: int | None = None,
 ) -> dict[str, Any]:
-    """创建优化反馈议题并绑定已上传截图；进入 pending_review 等待管理员审核。"""
+    """创建优化反馈议题并绑定已上传截图；支持平台本身或已接入业务项目。"""
 
+    if target_scope not in TARGET_SCOPES:
+        raise FeedbackError("目标项目范围无效")
     if priority not in PRIORITIES:
         raise FeedbackError("优先级必须是 P0、P1、P2 或 P3")
     if kind not in KINDS:
@@ -331,6 +367,20 @@ def create_feedback_issue(
 
     with store.connection() as db:
         db.execute("BEGIN IMMEDIATE")
+        resolved_repo_id: int | None = None
+        resolved_repo_name: str | None = None
+        if target_scope == "repository":
+            if repository_id is None:
+                raise FeedbackError("选择业务项目时必须指定具体项目")
+            repo_row = db.execute(
+                "SELECT id, name FROM repositories WHERE id=?",
+                (repository_id,),
+            ).fetchone()
+            if repo_row is None:
+                raise FeedbackError("所选业务项目不存在")
+            resolved_repo_id = int(repo_row["id"])
+            resolved_repo_name = str(repo_row["name"])
+
         # 1. 校验附件归属且未被其他议题占用，防止越权挂载他人截图。
         if unique_att_ids:
             placeholders = ",".join("?" for _ in unique_att_ids)
@@ -350,10 +400,22 @@ def create_feedback_issue(
         # 2. 创建议题记录与首条提交时间线。
         cursor = db.execute(
             """INSERT INTO feedback_issues
-               (priority, kind, module, title, description, status, progress_summary,
+               (target_scope, repository_id, repository_name,
+                priority, kind, module, title, description, status, progress_summary,
                 reporter_id, reporter_name)
-               VALUES (?, ?, ?, ?, ?, 'pending_review', '等待管理员审核', ?, ?)""",
-            (priority, kind, module, clean_title, clean_desc, reporter_id, reporter_name),
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', '等待管理员审核', ?, ?)""",
+            (
+                target_scope,
+                resolved_repo_id,
+                resolved_repo_name,
+                priority,
+                kind,
+                module,
+                clean_title,
+                clean_desc,
+                reporter_id,
+                reporter_name,
+            ),
         )
         issue_id = int(cursor.lastrowid or 0)
         if unique_att_ids:
@@ -385,6 +447,8 @@ def list_feedback_issues(
     priority: str | None = None,
     kind: str | None = None,
     module: str | None = None,
+    target_scope: str | None = None,
+    repository_id: int | None = None,
     keyword: str | None = None,
     mine_username: str | None = None,
     page: int = 1,
@@ -396,6 +460,12 @@ def list_feedback_issues(
     page_size = max(1, min(100, page_size))
     clauses: list[str] = []
     params: list[Any] = []
+    if target_scope and target_scope in TARGET_SCOPES:
+        clauses.append("target_scope=?")
+        params.append(target_scope)
+    if repository_id is not None:
+        clauses.append("repository_id=?")
+        params.append(repository_id)
     if priority and priority in PRIORITIES:
         clauses.append("priority=?")
         params.append(priority)
@@ -606,9 +676,11 @@ def review_feedback_issue(
             event_type = "rejected"
         else:
             cfg = db.execute(
-                "SELECT enabled, model_profile_id FROM feedback_automation_config WHERE id=1"
+                """SELECT enabled, platform_enabled, repository_enabled, model_profile_id
+                   FROM feedback_automation_config WHERE id=1"""
             ).fetchone()
-            automation_enabled = bool(cfg and cfg["enabled"])
+            target_scope = str(row["target_scope"] or "platform")
+            automation_enabled = _automation_ready_for_target(cfg, target_scope)
             summary = (
                 "审核通过，已入队等待 AI Worker 执行根因分析"
                 if automation_enabled
@@ -747,9 +819,11 @@ def enqueue_feedback_automation(
         if str(row["status"]) in ("pending_review", "rejected"):
             raise FeedbackError("仅审核通过的议题可触发 AI 自动化", status_code=409)
         cfg = db.execute("SELECT * FROM feedback_automation_config WHERE id=1").fetchone()
-        if cfg is None or not bool(cfg["enabled"]):
+        target_scope = str(row["target_scope"] or "platform")
+        if not _automation_ready_for_target(cfg, target_scope):
             raise FeedbackError(
-                "请先在「系统设置 → 优化反馈联动」中启用并配置 GitLab 自动化", status_code=409
+                "请先在「系统设置 → 优化反馈联动」中启用对应目标的 AI 自动化开关",
+                status_code=409,
             )
         active = db.execute(
             """SELECT id FROM feedback_automation_runs
@@ -789,6 +863,11 @@ def get_feedback_config(store: Store) -> dict[str, Any]:
         row = db.execute("SELECT * FROM feedback_automation_config WHERE id=1").fetchone()
     if row is None:
         return {
+            "platform_enabled": True,
+            "local_repo_path": "",
+            "local_base_branch": "master",
+            "local_auto_push": False,
+            "repository_enabled": True,
             "enabled": False,
             "gitlab_url": "",
             "gitlab_project_id": None,
@@ -803,6 +882,11 @@ def get_feedback_config(store: Store) -> dict[str, Any]:
             "updated_at": "",
         }
     return {
+        "platform_enabled": bool(row["platform_enabled"]),
+        "local_repo_path": str(row["local_repo_path"] or ""),
+        "local_base_branch": str(row["local_base_branch"] or "master"),
+        "local_auto_push": bool(row["local_auto_push"]),
+        "repository_enabled": bool(row["repository_enabled"]),
         "enabled": bool(row["enabled"]),
         "gitlab_url": str(row["gitlab_url"] or ""),
         "gitlab_project_id": (
@@ -826,10 +910,15 @@ def update_feedback_config(
     store: Store,
     settings: Settings,
     *,
-    enabled: bool,
-    gitlab_url: str,
-    gitlab_project_id: int | None,
-    base_branch: str,
+    platform_enabled: bool = True,
+    local_repo_path: str = "",
+    local_base_branch: str = "master",
+    local_auto_push: bool = False,
+    repository_enabled: bool = True,
+    enabled: bool = False,
+    gitlab_url: str = "",
+    gitlab_project_id: int | None = None,
+    base_branch: str = "main",
     gitlab_token: str | None = None,
     clear_gitlab_token: bool = False,
     model_profile_id: int | None = None,
@@ -837,12 +926,16 @@ def update_feedback_config(
     auto_create_mr: bool = True,
     expected_version: int | None = None,
 ) -> dict[str, Any]:
-    """保存自研仓库 GitLab 可写联动与档位 2 开关；Token 单向加密存储。"""
+    """保存本平台本地仓库与业务项目 GitLab 双模式联动配置；Token 单向加密存储。"""
 
+    clean_local_path = local_repo_path.strip()
+    clean_local_branch = local_base_branch.strip() or "master"
     clean_url = gitlab_url.strip().rstrip("/")
     clean_branch = base_branch.strip() or "main"
+    if not SAFE_BRANCH_PATTERN.fullmatch(clean_local_branch):
+        raise FeedbackError("本地仓库基线分支名称格式无效")
     if not SAFE_BRANCH_PATTERN.fullmatch(clean_branch):
-        raise FeedbackError("基线分支名称格式无效")
+        raise FeedbackError("GitLab 基线分支名称格式无效")
     if clean_url:
         try:
             clean_url = validate_service_url(clean_url, "GitLab 地址", allow_insecure_http=True)
@@ -875,18 +968,24 @@ def update_feedback_config(
 
         if enabled:
             if not clean_url or not gitlab_project_id:
-                raise FeedbackError("启用自动化联动前请填写 GitLab 地址与项目 ID")
+                raise FeedbackError("启用本平台远程 GitLab 模式前请填写 GitLab 地址与项目 ID")
             if not ciphertext:
-                raise FeedbackError("启用自动化联动前请配置本仓库专用可写 GitLab Token")
+                raise FeedbackError("启用本平台远程 GitLab 模式前请配置可写 GitLab Token")
 
         db.execute(
             """UPDATE feedback_automation_config
-               SET enabled=?, gitlab_url=?, gitlab_project_id=?, base_branch=?,
-                   gitlab_token_ciphertext=?, model_profile_id=?,
+               SET platform_enabled=?, local_repo_path=?, local_base_branch=?, local_auto_push=?,
+                   repository_enabled=?, enabled=?, gitlab_url=?, gitlab_project_id=?,
+                   base_branch=?, gitlab_token_ciphertext=?, model_profile_id=?,
                    auto_draft_code=?, auto_create_mr=?,
                    version=version+1, updated_at=CURRENT_TIMESTAMP
                WHERE id=1""",
             (
+                int(platform_enabled),
+                clean_local_path,
+                clean_local_branch,
+                int(local_auto_push),
+                int(repository_enabled),
                 int(enabled),
                 clean_url,
                 gitlab_project_id,

@@ -12,7 +12,7 @@ import { ExternalLink, Paperclip, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { fetchFeedbackList, type FeedbackIssue } from "../../api/feedback";
+import { fetchFeedbackList, fetchFeedbackTargets, type FeedbackIssue } from "../../api/feedback";
 import { ListSearch, ListSelect, ListStatusNav, ListTime, ListToolbar } from "../../ui/ListControls";
 import { ListTable } from "../../ui/ListTable";
 import { PageHeader } from "../../ui/PageHeader";
@@ -79,6 +79,7 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
   const [submitOpen, setSubmitOpen] = useState(false);
 
   const status = params.get("status") ?? "all";
+  const targetFilter = params.get("target") ?? "";
   const priority = params.get("priority") ?? "";
   const kind = params.get("kind") ?? "";
   const module = params.get("module") ?? "";
@@ -88,11 +89,24 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
   const pageSize = Math.max(10, Math.min(100, Number(params.get("page_size")) || 20));
   const selectedId = Number(params.get("issue")) || null;
 
+  const targetScope = targetFilter === "platform"
+    ? "platform"
+    : targetFilter.startsWith("repo:")
+      ? "repository"
+      : undefined;
+  const repositoryId = targetFilter.startsWith("repo:") ? Number(targetFilter.slice(5)) : undefined;
+
+  const targetsQuery = useQuery({
+    queryKey: ["feedback-targets"],
+    queryFn: ({ signal }) => fetchFeedbackTargets(token, signal),
+    staleTime: 60000,
+  });
+
   const listQuery = useQuery({
-    queryKey: ["feedback-list", { status, priority, kind, module, q, mine, page, pageSize }],
+    queryKey: ["feedback-list", { status, targetFilter, priority, kind, module, q, mine, page, pageSize }],
     queryFn: ({ signal }) => fetchFeedbackList(
       token,
-      { status, priority, kind, module, q, mine, page, pageSize },
+      { status, targetScope, repositoryId, priority, kind, module, q, mine, page, pageSize },
       signal,
     ),
     refetchInterval: (query) => {
@@ -131,6 +145,9 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
         <div className="list-cell-content">
           <div className="feedback-title-row">
             <span style={{ color: "#8c8c8c", fontSize: 12 }}>#{item.id}</span>
+            <Tag color={item.target_scope === "repository" ? "cyan" : "geekblue"}>
+              {item.target_scope === "repository" && item.repository_name ? item.repository_name : "平台本身"}
+            </Tag>
             <Tag color={PRIORITY_COLORS[item.priority]}>{item.priority}</Tag>
             <Tag color={KIND_COLORS[item.kind]}>{KIND_LABELS[item.kind]}</Tag>
             <span className="list-primary">{item.title}</span>
@@ -153,16 +170,20 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
                 GitLab #{item.gitlab_issue_iid} <ExternalLink size={10} />
               </a>
             )}
-            {item.gitlab_branch_name && item.gitlab_branch_url && (
-              <a
-                className="feedback-ref-chip"
-                href={item.gitlab_branch_url}
-                target="_blank"
-                rel="noreferrer"
-                onClick={(event) => event.stopPropagation()}
-              >
-                {item.gitlab_branch_name} <ExternalLink size={10} />
-              </a>
+            {item.gitlab_branch_name && (
+              item.gitlab_branch_url ? (
+                <a
+                  className="feedback-ref-chip"
+                  href={item.gitlab_branch_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  {item.gitlab_branch_name} <ExternalLink size={10} />
+                </a>
+              ) : (
+                <span className="feedback-ref-chip">本地分支 {item.gitlab_branch_name}</span>
+              )
             )}
             {item.gitlab_mr_iid && item.gitlab_mr_url && (
               <a
@@ -251,6 +272,19 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
 
         <ListToolbar>
           <ListSelect
+            label="目标项目"
+            value={targetFilter}
+            onValueChange={(next) => updateFilter("target", next)}
+            options={[
+              { value: "", label: "全部" },
+              { value: "platform", label: "平台本身" },
+              ...(targetsQuery.data ?? []).map((repo) => ({
+                value: `repo:${repo.id}`,
+                label: repo.name,
+              })),
+            ]}
+          />
+          <ListSelect
             label="优先级"
             value={priority}
             onValueChange={(next) => updateFilter("priority", next)}
@@ -332,6 +366,7 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
       <FeedbackSubmitModal
         token={token}
         open={submitOpen}
+        targets={targetsQuery.data ?? []}
         onClose={() => setSubmitOpen(false)}
         onCreated={(created) => {
           refreshAll();

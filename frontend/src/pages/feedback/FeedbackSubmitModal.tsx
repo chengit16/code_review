@@ -16,6 +16,7 @@ import {
   type FeedbackKind,
   type FeedbackModule,
   type FeedbackPriority,
+  type FeedbackTargetRepo,
 } from "../../api/feedback";
 import { KIND_OPTIONS, MODULE_OPTIONS, PRIORITY_OPTIONS } from "./constants";
 
@@ -30,20 +31,24 @@ export interface FeedbackSubmitModalProps {
   token: string;
   /** 是否打开弹窗。 */
   open: boolean;
+  /** 可关联的已接入业务项目列表。 */
+  targets: FeedbackTargetRepo[];
   /** 关闭弹窗回调。 */
   onClose: () => void;
   /** 创建成功回调，交由父页刷新列表并定位到新议题。 */
   onCreated: (created: FeedbackDetail) => void;
 }
 
-/** 允许所有登录用户通过文字和最多 5 张截图提交问题或优化建议。 */
+/** 允许所有登录用户通过文字和最多 5 张截图提交本平台或业务项目的优化反馈。 */
 export function FeedbackSubmitModal({
   token,
   open,
+  targets,
   onClose,
   onCreated,
 }: FeedbackSubmitModalProps) {
   const { message } = App.useApp();
+  const [targetValue, setTargetValue] = useState<string>("platform");
   const [priority, setPriority] = useState<FeedbackPriority>("P2");
   const [kind, setKind] = useState<FeedbackKind>("optimization");
   const [module, setModule] = useState<FeedbackModule>("评审任务");
@@ -63,6 +68,7 @@ export function FeedbackSubmitModal({
     });
     setTitle("");
     setDescription("");
+    setTargetValue("platform");
     setPriority("P2");
     setKind("optimization");
     setModule("评审任务");
@@ -124,7 +130,10 @@ export function FeedbackSubmitModal({
     }
     setSubmitting(true);
     try {
+      const isRepo = targetValue.startsWith("repo:");
       const created = await createFeedbackIssue(token, {
+        target_scope: isRepo ? "repository" : "platform",
+        repository_id: isRepo ? Number(targetValue.slice(5)) : null,
         priority,
         kind,
         module,
@@ -163,6 +172,22 @@ export function FeedbackSubmitModal({
       ]}
     >
       <div className="feedback-drawer-stack">
+        <div className="feedback-field">
+          <label htmlFor="fb-target">目标项目</label>
+          <Select
+            id="fb-target"
+            value={targetValue}
+            onChange={setTargetValue}
+            options={[
+              { value: "platform", label: "Code Review 平台本身（本机仓库）" },
+              ...targets.map((repo) => ({
+                value: `repo:${repo.id}`,
+                label: `业务项目 · ${repo.name}`,
+              })),
+            ]}
+          />
+        </div>
+
         <div className="feedback-form-grid-3">
           <div className="feedback-field">
             <label htmlFor="fb-priority">优先级</label>

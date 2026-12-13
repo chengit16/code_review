@@ -1,5 +1,5 @@
 /**
- * @description 系统设置「优化反馈联动」面板：配置本仓库可写 GitLab 凭据、模型与档位 2 自动开关。
+ * @description 系统设置「优化反馈联动」面板：配置本平台本地仓库模式与业务项目 GitLab 联动。
  *
  * 仅向管理员展示，服务端负责鉴权与 Token 加密存储；不回显已保存 Token 明文。
  */
@@ -12,6 +12,7 @@ import { apiRequest } from "../../api/client";
 import {
   fetchFeedbackConfig,
   testFeedbackConfig,
+  testFeedbackLocalRepo,
   updateFeedbackConfig,
 } from "../../api/feedback";
 import { PageHeader } from "../../ui/PageHeader";
@@ -31,12 +32,18 @@ export interface FeedbackAutomationSettingsProps {
   embedded?: boolean;
 }
 
-/** 管理员配置优化反馈审核通过后的 GitLab Issue、开发分支与档位 2 代码草稿联动。 */
+/** 管理员配置平台本身（本地 Git 直连）与已接入业务项目（GitLab 联动）的 AI 自动化参数。 */
 export function FeedbackAutomationSettings({
   token,
   embedded = false,
 }: FeedbackAutomationSettingsProps) {
   const { message } = App.useApp();
+  const [platformEnabled, setPlatformEnabled] = useState(true);
+  const [localRepoPath, setLocalRepoPath] = useState("");
+  const [localBaseBranch, setLocalBaseBranch] = useState("master");
+  const [localAutoPush, setLocalAutoPush] = useState(false);
+  const [repositoryEnabled, setRepositoryEnabled] = useState(true);
+
   const [enabled, setEnabled] = useState(false);
   const [gitlabUrl, setGitlabUrl] = useState("");
   const [projectId, setProjectId] = useState<number | null>(null);
@@ -46,9 +53,12 @@ export function FeedbackAutomationSettings({
   const [modelProfileId, setModelProfileId] = useState<number | null>(null);
   const [autoDraftCode, setAutoDraftCode] = useState(true);
   const [autoCreateMr, setAutoCreateMr] = useState(true);
+
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<string | null>(null);
+  const [testingLocal, setTestingLocal] = useState(false);
+  const [localResult, setLocalResult] = useState<string | null>(null);
+  const [testingGitLab, setTestingGitLab] = useState(false);
+  const [gitlabResult, setGitlabResult] = useState<string | null>(null);
 
   const configQuery = useQuery({
     queryKey: ["feedback-config"],
@@ -63,6 +73,11 @@ export function FeedbackAutomationSettings({
   useEffect(() => {
     const cfg = configQuery.data;
     if (!cfg) return;
+    setPlatformEnabled(cfg.platform_enabled);
+    setLocalRepoPath(cfg.local_repo_path);
+    setLocalBaseBranch(cfg.local_base_branch || "master");
+    setLocalAutoPush(cfg.local_auto_push);
+    setRepositoryEnabled(cfg.repository_enabled);
     setEnabled(cfg.enabled);
     setGitlabUrl(cfg.gitlab_url);
     setProjectId(cfg.gitlab_project_id);
@@ -76,9 +91,15 @@ export function FeedbackAutomationSettings({
 
   async function handleSave() {
     setSaving(true);
-    setTestResult(null);
+    setLocalResult(null);
+    setGitlabResult(null);
     try {
       await updateFeedbackConfig(token, {
+        platform_enabled: platformEnabled,
+        local_repo_path: localRepoPath.trim(),
+        local_base_branch: localBaseBranch.trim() || "master",
+        local_auto_push: localAutoPush,
+        repository_enabled: repositoryEnabled,
         enabled,
         gitlab_url: gitlabUrl.trim(),
         gitlab_project_id: projectId,
@@ -92,7 +113,7 @@ export function FeedbackAutomationSettings({
       });
       setGitlabToken("");
       setClearToken(false);
-      message.success("优化反馈自动化联动配置已保存");
+      message.success("优化反馈联动配置已保存");
       await configQuery.refetch();
     } catch (error) {
       message.error(error instanceof Error ? error.message : "保存失败");
@@ -101,16 +122,29 @@ export function FeedbackAutomationSettings({
     }
   }
 
-  async function handleTest() {
-    setTesting(true);
-    setTestResult(null);
+  async function handleTestLocal() {
+    setTestingLocal(true);
+    setLocalResult(null);
     try {
-      const result = await testFeedbackConfig(token);
-      setTestResult(`连接成功：${result.project_name}（分支 ${result.base_branch} @ ${result.head_sha}）`);
+      const res = await testFeedbackLocalRepo(token);
+      setLocalResult(`本地仓库可用：${res.repo_path}（基线 ${res.base_branch} @ ${res.head_sha}）`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : "本地仓库检测失败");
+    } finally {
+      setTestingLocal(false);
+    }
+  }
+
+  async function handleTestGitLab() {
+    setTestingGitLab(true);
+    setGitlabResult(null);
+    try {
+      const res = await testFeedbackConfig(token);
+      setGitlabResult(`GitLab 连接成功：${res.project_name}（分支 ${res.base_branch} @ ${res.head_sha}）`);
     } catch (error) {
       message.error(error instanceof Error ? error.message : "连通性校验失败");
     } finally {
-      setTesting(false);
+      setTestingGitLab(false);
     }
   }
 
@@ -123,48 +157,60 @@ export function FeedbackAutomationSettings({
   return (
     <div className={embedded ? "" : "page"}>
       {!embedded && <PageHeader title="优化反馈联动" headingLevel={1} />}
+
       <section className="list-surface">
         <div className="feedback-drawer-stack">
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <strong>启用审核通过后自动分析、建 Issue 与提开发分支（方案 B · 档位 2）</strong>
-            <Switch checked={enabled} onChange={setEnabled} />
+            <strong>本平台（Code Review 平台本身 · 本地仓库模式）</strong>
+            <Switch checked={platformEnabled} onChange={setPlatformEnabled} />
           </div>
 
           <div className="feedback-config-grid">
             <div className="feedback-field">
-              <label htmlFor="fb-cfg-url">本仓库 GitLab 地址</label>
+              <label htmlFor="fb-local-path">本地 Git 仓库路径（留空自动探测）</label>
               <Input
-                id="fb-cfg-url"
-                value={gitlabUrl}
-                placeholder="https://gitlab.example.com"
-                onChange={(event) => setGitlabUrl(event.target.value)}
+                id="fb-local-path"
+                value={localRepoPath}
+                placeholder="自动探测本地 platform-repo 或当前仓库根目录"
+                onChange={(event) => setLocalRepoPath(event.target.value)}
               />
             </div>
 
             <div className="feedback-field">
-              <label htmlFor="fb-cfg-project">本仓库 Project ID</label>
-              <InputNumber
-                id="fb-cfg-project"
-                min={1}
-                value={projectId}
-                style={{ width: "100%" }}
-                placeholder="例如：42"
-                onChange={(val) => setProjectId(typeof val === "number" ? val : null)}
-              />
-            </div>
-
-            <div className="feedback-field">
-              <label htmlFor="fb-cfg-branch">基线分支</label>
+              <label htmlFor="fb-local-branch">本地基线分支</label>
               <Input
-                id="fb-cfg-branch"
-                value={baseBranch}
-                placeholder="main"
-                onChange={(event) => setBaseBranch(event.target.value)}
+                id="fb-local-branch"
+                value={localBaseBranch}
+                placeholder="master"
+                onChange={(event) => setLocalBaseBranch(event.target.value)}
               />
             </div>
+          </div>
 
+          <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Switch size="small" checked={localAutoPush} onChange={setLocalAutoPush} />
+              <span>提交草稿后自动推送分支至 origin 远端</span>
+            </label>
+            <Button size="small" loading={testingLocal} onClick={() => void handleTestLocal()}>
+              检测本地仓库
+            </Button>
+          </div>
+
+          {localResult && <Alert type="success" showIcon message={localResult} />}
+        </div>
+      </section>
+
+      <section className="list-surface">
+        <div className="feedback-drawer-stack">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <strong>已接入业务项目（复用项目配置中的 GitLab 仓库）</strong>
+            <Switch checked={repositoryEnabled} onChange={setRepositoryEnabled} />
+          </div>
+
+          <div className="feedback-config-grid">
             <div className="feedback-field">
-              <label htmlFor="fb-cfg-model">分析与草稿 AI 模型</label>
+              <label htmlFor="fb-cfg-model">AI 分析与草稿模型</label>
               <Select
                 id="fb-cfg-model"
                 allowClear
@@ -177,34 +223,33 @@ export function FeedbackAutomationSettings({
                 }))}
               />
             </div>
-          </div>
 
-          <div className="feedback-field">
-            <label htmlFor="fb-cfg-token">
-              本仓库专用可写 GitLab Token（与代码评审只读 Token 隔离，保存后不回显）
-            </label>
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <Input.Password
-                id="fb-cfg-token"
-                value={gitlabToken}
-                style={{ flex: "1 1 280px" }}
-                placeholder={cfg?.has_gitlab_token ? "已保存加密凭据；留空保持不变，输入新值即覆盖" : "请输入具备 api 写权限的 Project Access Token"}
-                onChange={(event) => {
-                  setGitlabToken(event.target.value);
-                  if (event.target.value) setClearToken(false);
-                }}
-              />
-              {cfg?.has_gitlab_token && (
-                <Button
-                  danger={clearToken}
-                  onClick={() => {
-                    setClearToken((prev) => !prev);
-                    setGitlabToken("");
+            <div className="feedback-field">
+              <label htmlFor="fb-cfg-token">
+                GitLab 可写 Token（可选；未填时尝试复用对应项目凭据）
+              </label>
+              <div style={{ display: "flex", gap: 8 }}>
+                <Input.Password
+                  id="fb-cfg-token"
+                  value={gitlabToken}
+                  placeholder={cfg?.has_gitlab_token ? "已保存加密凭据；留空保持不变" : "具备 api 写权限的 GitLab Token"}
+                  onChange={(event) => {
+                    setGitlabToken(event.target.value);
+                    if (event.target.value) setClearToken(false);
                   }}
-                >
-                  {clearToken ? "已标记清空" : "清空已存凭据"}
-                </Button>
-              )}
+                />
+                {cfg?.has_gitlab_token && (
+                  <Button
+                    danger={clearToken}
+                    onClick={() => {
+                      setClearToken((prev) => !prev);
+                      setGitlabToken("");
+                    }}
+                  >
+                    {clearToken ? "已标记清空" : "清空"}
+                  </Button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -215,18 +260,61 @@ export function FeedbackAutomationSettings({
             </label>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
               <Switch size="small" checked={autoCreateMr} onChange={setAutoCreateMr} />
-              <span>自动创建 Draft MR（绝不自动合并）</span>
+              <span>业务项目自动创建 Draft MR（绝不自动合并）</span>
             </label>
           </div>
 
-          {testResult && <Alert type="success" showIcon message={testResult} />}
+          <details>
+            <summary style={{ cursor: "pointer", fontSize: 13, color: "#666" }}>
+              进阶：本平台源码如托管在 GitLab，可在此覆盖远程联动
+            </summary>
+            <div className="feedback-drawer-stack" style={{ marginTop: 12 }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <Switch size="small" checked={enabled} onChange={setEnabled} />
+                <span>本平台改用远程 GitLab API（覆盖本地仓库模式）</span>
+              </label>
+              <div className="feedback-config-grid">
+                <div className="feedback-field">
+                  <label htmlFor="fb-cfg-url">平台 GitLab 地址</label>
+                  <Input
+                    id="fb-cfg-url"
+                    value={gitlabUrl}
+                    placeholder="https://gitlab.example.com"
+                    onChange={(event) => setGitlabUrl(event.target.value)}
+                  />
+                </div>
+                <div className="feedback-field">
+                  <label htmlFor="fb-cfg-project">平台 Project ID</label>
+                  <InputNumber
+                    id="fb-cfg-project"
+                    min={1}
+                    value={projectId}
+                    style={{ width: "100%" }}
+                    onChange={(val) => setProjectId(typeof val === "number" ? val : null)}
+                  />
+                </div>
+                <div className="feedback-field">
+                  <label htmlFor="fb-cfg-branch">平台 GitLab 基线分支</label>
+                  <Input
+                    id="fb-cfg-branch"
+                    value={baseBranch}
+                    placeholder="main"
+                    onChange={(event) => setBaseBranch(event.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <Button size="small" loading={testingGitLab} onClick={() => void handleTestGitLab()}>
+                  测试平台 GitLab 连通性
+                </Button>
+              </div>
+              {gitlabResult && <Alert type="success" showIcon message={gitlabResult} />}
+            </div>
+          </details>
 
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <div>
             <Button type="primary" loading={saving} onClick={() => void handleSave()}>
               保存配置
-            </Button>
-            <Button loading={testing} onClick={() => void handleTest()}>
-              测试 GitLab 连通性
             </Button>
           </div>
         </div>

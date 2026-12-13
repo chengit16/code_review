@@ -6,7 +6,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Alert, App, Button, Drawer, Input, Select, Spin, Steps, Tag } from "antd";
-import { ExternalLink, RefreshCw } from "lucide-react";
+import { Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -18,6 +18,7 @@ import {
   type FeedbackDetail,
   type FeedbackPriority,
 } from "../../api/feedback";
+import { copyText } from "../../ui/clipboard";
 import { ListTime } from "../../ui/ListControls";
 import { FeedbackAttachments } from "./FeedbackAttachments";
 import {
@@ -51,11 +52,13 @@ function AutomationSection({
   canAdmin,
   busy,
   onRetry,
+  onCopyBranch,
 }: {
   detail: FeedbackDetail;
   canAdmin: boolean;
   busy: boolean;
   onRetry: () => void;
+  onCopyBranch: (cmd: string) => void;
 }) {
   const run = detail.latest_run;
   const analysis = detail.analysis_result;
@@ -118,10 +121,22 @@ function AutomationSection({
               GitLab #{detail.gitlab_issue_iid} <ExternalLink size={11} />
             </a>
           )}
-          {detail.gitlab_branch_name && detail.gitlab_branch_url && (
-            <a className="feedback-ref-chip" href={detail.gitlab_branch_url} target="_blank" rel="noreferrer">
-              分支 {detail.gitlab_branch_name} <ExternalLink size={11} />
-            </a>
+          {detail.gitlab_branch_name && (
+            detail.gitlab_branch_url ? (
+              <a className="feedback-ref-chip" href={detail.gitlab_branch_url} target="_blank" rel="noreferrer">
+                分支 {detail.gitlab_branch_name} <ExternalLink size={11} />
+              </a>
+            ) : (
+              <button
+                type="button"
+                className="feedback-ref-chip"
+                style={{ cursor: "pointer" }}
+                onClick={() => onCopyBranch(`git checkout ${detail.gitlab_branch_name}`)}
+                title="点击复制本地切换分支命令"
+              >
+                git checkout {detail.gitlab_branch_name} <Copy size={11} />
+              </button>
+            )
           )}
           {detail.gitlab_mr_iid && detail.gitlab_mr_url && (
             <a className="feedback-ref-chip" href={detail.gitlab_mr_url} target="_blank" rel="noreferrer">
@@ -251,6 +266,9 @@ export function FeedbackDetailDrawer({
       {detail && (
         <div className="feedback-drawer-stack">
           <div className="feedback-title-row">
+            <Tag color={detail.target_scope === "repository" ? "cyan" : "geekblue"}>
+              {detail.target_scope === "repository" && detail.repository_name ? detail.repository_name : "平台本身"}
+            </Tag>
             <Tag color={PRIORITY_COLORS[detail.priority]}>{detail.priority}</Tag>
             <Tag color={KIND_COLORS[detail.kind]}>{KIND_LABELS[detail.kind]}</Tag>
             <Tag color={STATUS_COLORS[detail.status]}>{STATUS_LABELS[detail.status]}</Tag>
@@ -438,6 +456,11 @@ export function FeedbackDetailDrawer({
               () => retryFeedbackAutomation(token, detail.id),
               "已重新入队执行 AI 自动化",
             )}
+            onCopyBranch={(cmd) => {
+              void copyText(cmd)
+                .then(() => message.success("已复制分支切换命令"))
+                .catch(() => message.info(`请手动复制：${cmd}`));
+            }}
           />
 
           <div>

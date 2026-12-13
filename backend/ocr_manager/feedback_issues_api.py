@@ -10,7 +10,10 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from ocr_manager.config import Settings
-from ocr_manager.feedback_automation import test_feedback_gitlab_connection
+from ocr_manager.feedback_automation import (
+    test_feedback_gitlab_connection,
+    test_feedback_local_repo,
+)
 from ocr_manager.feedback_issues import (
     MAX_ATTACHMENT_BYTES,
     FeedbackError,
@@ -20,6 +23,7 @@ from ocr_manager.feedback_issues import (
     get_feedback_config,
     get_feedback_detail,
     list_feedback_issues,
+    list_feedback_targets,
     load_attachment_file,
     review_feedback_issue,
     save_attachment,
@@ -33,6 +37,8 @@ class FeedbackCreateRequest(BaseModel):
     """提交优化反馈的请求体。"""
 
     model_config = ConfigDict(extra="forbid")
+    target_scope: Literal["platform", "repository"] = "platform"
+    repository_id: int | None = Field(default=None, ge=1)
     priority: Literal["P0", "P1", "P2", "P3"] = "P2"
     kind: Literal["bug", "optimization", "feature"]
     module: Literal["评审任务", "评审发现", "飞书通知", "项目配置", "其他"]
@@ -71,9 +77,14 @@ class FeedbackProgressRequest(BaseModel):
 
 
 class FeedbackConfigUpdateRequest(BaseModel):
-    """优化反馈方案 B 自动化联动配置保存请求体。"""
+    """优化反馈方案 B 双模式自动化联动配置保存请求体。"""
 
     model_config = ConfigDict(extra="forbid")
+    platform_enabled: bool = True
+    local_repo_path: str = Field(default="", max_length=500)
+    local_base_branch: str = Field(default="master", min_length=1, max_length=128)
+    local_auto_push: bool = False
+    repository_enabled: bool = True
     enabled: bool = False
     gitlab_url: str = Field(default="", max_length=500)
     gitlab_project_id: int | None = Field(default=None, ge=1)
@@ -115,6 +126,8 @@ def register_feedback_issues_api(
         priority: str | None = Query(default=None),
         kind: str | None = Query(default=None),
         module: str | None = Query(default=None),
+        target_scope: str | None = Query(default=None),
+        repository_id: int | None = Query(default=None, ge=1),
         q: str | None = Query(default=None),
         mine: bool = Query(default=False),
         page: int = Query(default=1, ge=1),
@@ -129,11 +142,19 @@ def register_feedback_issues_api(
             priority=priority,
             kind=kind,
             module=module,
+            target_scope=target_scope,
+            repository_id=repository_id,
             keyword=q,
             mine_username=_actor_name(identity) if mine else None,
             page=page,
             page_size=page_size,
         )
+
+    @app.get("/api/feedback/targets")
+    def list_targets(_identity: dict[str, Any] = admin) -> list[dict[str, Any]]:
+        """所有登录用户均可读取可关联的业务项目名称清单，不暴露仓库凭据。"""
+
+        return list_feedback_targets(store)
 
     @app.get("/api/feedback/config")
     def read_config(identity: dict[str, Any] = admin) -> dict[str, Any]:
@@ -154,6 +175,11 @@ def register_feedback_issues_api(
             return update_feedback_config(
                 store,
                 settings,
+                platform_enabled=payload.platform_enabled,
+                local_repo_path=payload.local_repo_path,
+                local_base_branch=payload.local_base_branch,
+                local_auto_push=payload.local_auto_push,
+                repository_enabled=payload.repository_enabled,
                 enabled=payload.enabled,
                 gitlab_url=payload.gitlab_url,
                 gitlab_project_id=payload.gitlab_project_id,
@@ -165,6 +191,16 @@ def register_feedback_issues_api(
                 auto_create_mr=payload.auto_create_mr,
                 expected_version=payload.expected_version,
             )
+        except FeedbackError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+    @app.post("/api/feedback/config/test-local")
+    def test_local_config(identity: dict[str, Any] = admin) -> dict[str, Any]:
+        """仅管理员校验本平台本地 Git 仓库路径可读可写与基线分支状态。"""
+
+        _require_admin_role(identity)
+        try:
+            return test_feedback_local_repo(store, settings)
         except FeedbackError as exc:
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
@@ -245,6 +281,8 @@ def register_feedback_issues_api(
         try:
             return create_feedback_issue(
                 store,
+                target_scope=payload.target_scope,
+                repository_id=payload.repository_id,
                 priority=payload.priority,
                 kind=payload.kind,
                 module=payload.module,
