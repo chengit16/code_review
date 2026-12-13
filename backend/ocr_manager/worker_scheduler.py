@@ -62,6 +62,10 @@ class WorkerScheduler:
         from ocr_manager.agent_review_store import claim as claim_agent
         from ocr_manager.agent_review_worker import execute as execute_agent
         from ocr_manager.checks import run_connection_check
+        from ocr_manager.feedback_automation import (
+            claim_feedback_automation,
+            execute_feedback_automation,
+        )
         from ocr_manager.gitlab_gate_sync import (
             next_gate_summary,
             next_gate_sync,
@@ -105,6 +109,11 @@ class WorkerScheduler:
         groups = {
             "model": [Action("review", self._claim_job, self._review),
                       action("review_recovery", self._claim_recovery, execute_recovery),
+                      action(
+                          "feedback_automation",
+                          lambda: claim_feedback_automation(store, self.owner),
+                          execute_feedback_automation,
+                      ),
                       action("model_check", lambda: store.next_connection_check(("model",)),
                              run_connection_check)],
             "ingress": [action("repository_discovery", lambda: claim_discovery(store),

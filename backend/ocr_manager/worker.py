@@ -1104,6 +1104,14 @@ def main() -> None:
                 LOGGER.info("启动门禁反馈校准完成：自动更新 %d 条任务门禁状态", reconciled)
         except Exception:
             LOGGER.exception("启动门禁反馈校准失败，将继续正常启动 Worker")
+        try:
+            from ocr_manager.feedback_automation import recover_stale_feedback_runs
+
+            recovered_feedback = recover_stale_feedback_runs(store)
+            if recovered_feedback:
+                LOGGER.info("启动恢复中断的优化反馈自动化任务：%d 条", recovered_feedback)
+        except Exception:
+            LOGGER.exception("恢复优化反馈自动化任务失败，将继续正常启动 Worker")
         if settings.worker_mode == "multi":
             from ocr_manager.multi_worker_scheduler import MultiWorkerScheduler
             from ocr_manager.postgres_store import PostgresStore

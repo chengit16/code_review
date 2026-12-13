@@ -43,6 +43,7 @@ from ocr_manager.auth import (
 )
 from ocr_manager.config import Settings, load_settings
 from ocr_manager.event_search import register_event_search
+from ocr_manager.feedback_issues_api import register_feedback_issues_api
 from ocr_manager.gitlab import project_web_url
 from ocr_manager.gitlab_gate_sync import register_gitlab_gate
 from ocr_manager.model_catalog import fetch_model_catalog
@@ -604,10 +605,15 @@ def create_app(
                 )
             )
         )
+        is_feedback_user_allowed = method == "POST" and (
+            path in {"/api/feedback", "/api/feedback/attachments"}
+            or re.fullmatch(r"/api/feedback/\d+/comments", path) is not None
+        )
         if (
             identity["role"] != "admin"
             and method not in {"GET", "HEAD"}
             and path != "/api/auth/logout"
+            and not is_feedback_user_allowed
             and not (identity["role"] == "reviewer" and is_reviewer_allowed)
         ):
             raise HTTPException(
@@ -641,6 +647,7 @@ def create_app(
     register_review_issues(app, store, admin)
     register_effectiveness(app, store, admin)
     register_review_findings(app, store, admin)
+    register_feedback_issues_api(app, store, config, admin)
     register_premerge(app, store, admin)
     from ocr_manager.repository_queries import register_queries
 

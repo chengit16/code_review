@@ -377,6 +377,10 @@ class MultiWorkerScheduler:
         from ocr_manager import worker
         from ocr_manager.agent_capability_checks import claim_check, execute_check
         from ocr_manager.checks import run_connection_check
+        from ocr_manager.feedback_automation import (
+            claim_feedback_automation,
+            execute_feedback_automation,
+        )
         from ocr_manager.gitlab_gate_sync import (
             next_gate_summary,
             next_gate_sync,
@@ -411,6 +415,8 @@ class MultiWorkerScheduler:
         if lane == "model":
             if (model_check := self.store.next_connection_check(("model",))) is not None:
                 return lambda: run_connection_check(self.store, self.settings, model_check)
+            if (fb_run := claim_feedback_automation(self.store, self.worker_id)) is not None:
+                return lambda: execute_feedback_automation(self.store, self.settings, fb_run)
         return None
 
     def tick(self) -> bool:

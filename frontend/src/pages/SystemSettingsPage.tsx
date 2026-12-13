@@ -4,6 +4,7 @@ import type { KeyboardEvent } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 
 import { FeishuHooksPage } from "./FeishuHooksPage";
+import { FeedbackAutomationSettings } from "./feedback/FeedbackAutomationSettings";
 import { UsersPage } from "./UsersPage";
 import { SettingsPage } from "./SettingsPage";
 import { PageHeader } from "../ui/PageHeader";
@@ -11,6 +12,7 @@ import { PageHeader } from "../ui/PageHeader";
 const tabs = [
   { id: "model", label: "评审模型" },
   { id: "feishu", label: "飞书通知" },
+  { id: "feedback", label: "优化反馈联动" },
   { id: "users", label: "访问权限" },
 ];
 
@@ -68,6 +70,7 @@ export function SystemSettingsPage({ token }: {
     <div id={`settings-panel-${tab}`} role="tabpanel" aria-labelledby={`settings-tab-${tab}`} tabIndex={0}>
       {tab === "model" && <SettingsPage token={token} embedded />}
       {tab === "feishu" && <FeishuHooksPage token={token} embedded />}
+      {tab === "feedback" && <FeedbackAutomationSettings token={token} embedded />}
       {tab === "users" && <UsersPage token={token} embedded />}
     </div>
   </div>;

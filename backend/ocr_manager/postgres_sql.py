@@ -24,7 +24,8 @@ STRUCTURED_JSON_PATHS = frozenset({"comments", "usage", "pricing"})
 ID_INSERTS = frozenset({
     "agent_capability_checks", "agent_evolution_replays", "agent_evolution_runs",
     "agent_evolution_samples", "agent_mcp_services", "agent_reviews", "agent_schemes",
-    "agent_skills", "connection_checks", "job_identity", "management_users", "merge_events",
+    "agent_skills", "connection_checks", "feedback_attachments", "feedback_automation_runs",
+    "feedback_events", "feedback_issues", "job_identity", "management_users", "merge_events",
     "model_profiles", "mr_backfills", "notification_targets", "premerge_reviews", "repositories",
     "repository_discoveries", "review_issues", "review_jobs", "review_recoveries", "rule_previews",
 })

@@ -54,7 +54,7 @@ describe("左侧主导航改造", () => {
     renderWorkspace();
     const nav = screen.getByRole("navigation", { name: "主导航" });
     const links = within(nav).getAllByRole("link").map((item) => item.getAttribute("aria-label"));
-    expect(links).toEqual(["项目总览", "评审任务", "项目配置", "评审规则", "自建 Agent", "运行监控", "操作日志", "系统设置"]);
+    expect(links).toEqual(["项目总览", "评审任务", "优化反馈", "项目配置", "评审规则", "自建 Agent", "运行监控", "操作日志", "系统设置"]);
     expect(within(nav).queryByRole("link", { name: "评审发现" })).not.toBeInTheDocument();
     expect(within(nav).getByRole("separator")).toBeInTheDocument();
   });
@@ -92,7 +92,7 @@ describe("左侧主导航改造", () => {
 
     renderWorkspace({ path: "/settings" });
     const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["评审模型", "飞书通知", "访问权限"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["评审模型", "飞书通知", "优化反馈联动", "访问权限"]);
   });
 
   it("支持桌面端收起与展开侧边栏并持久化状态", async () => {

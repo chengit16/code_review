@@ -1,7 +1,7 @@
 /** @description 管理台路由、会话与主导航；凭据只保留在内存中。 */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, Bot, GitPullRequest, History, LayoutDashboard, LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ScrollText, Settings2, ShieldCheck, Wrench, X } from "lucide-react";
+import { Activity, Bot, GitPullRequest, History, LayoutDashboard, LogOut, Menu, MessageSquarePlus, PanelLeftClose, PanelLeftOpen, RefreshCw, ScrollText, Settings2, ShieldCheck, Wrench, X } from "lucide-react";
 import { createContext, lazy, Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createBrowserRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation } from "react-router-dom";
 
@@ -18,6 +18,7 @@ const AgentCapabilitySettings = lazy(() => import("../pages/agentCapabilities/Ag
 const AuditLogsPage = lazy(() => import("../pages/AuditLogsPage").then((module) => ({ default: module.AuditLogsPage })));
 const ConfigHistoryPage = lazy(() => import("../pages/ConfigHistoryPage").then((module) => ({ default: module.ConfigHistoryPage })));
 const EventCenterPage = lazy(() => import("../pages/EventCenterPage").then((module) => ({ default: module.EventCenterPage })));
+const FeedbackPage = lazy(() => import("../pages/feedback/FeedbackPage").then((module) => ({ default: module.FeedbackPage })));
 const JobDetailPage = lazy(() => import("../pages/JobDetailPage").then((module) => ({ default: module.JobDetailPage })));
 const JobsPage = lazy(() => import("../pages/JobsPage").then((module) => ({ default: module.JobsPage })));
 const OperationsPage = lazy(() => import("../pages/OperationsPage").then((module) => ({ default: module.OperationsPage })));
@@ -62,6 +63,7 @@ interface NavItem {
 const primaryLinks: NavItem[] = [
   { to: "/", label: "项目总览", icon: LayoutDashboard, end: true },
   { to: "/jobs", label: "评审任务", icon: Activity },
+  { to: "/feedback", label: "优化反馈", icon: MessageSquarePlus },
 ];
 
 const managementLinks: NavItem[] = [
@@ -122,6 +124,22 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
     retry: false,
   });
 
+  // 仅管理员在后台低频读取待审核优化反馈计数，用于菜单轻微提醒。
+  const feedbackPending = useQuery({
+    queryKey: ["feedback-pending-summary"],
+    enabled: role === "admin",
+    queryFn: ({ signal }) => apiRequest<{ status_counts?: Record<string, number> }>(
+      token,
+      "/api/feedback?status=pending_review&page=1&page_size=1",
+      { signal },
+    ),
+    staleTime: 30000,
+    refetchInterval: 60000,
+    retry: false,
+  });
+  const pendingFeedbackCount = feedbackPending.data?.status_counts?.pending_review ?? 0;
+  const feedbackAlertTitle = pendingFeedbackCount > 0 ? `${pendingFeedbackCount} 条待审核反馈` : undefined;
+
   const workerRunning = worker === "running";
   const hasActiveAlert = Boolean(
     alerts.data?.states?.some((item) => Boolean(item.active))
@@ -177,17 +195,22 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
 
   function renderNavItem({ to, label, icon: Icon }: NavItem) {
     const active = isNavItemActive(to, location.pathname);
-    const showAlertDot = to === "/operations" && Boolean(operationsAlertTitle);
-    const tooltip = showAlertDot ? `${label} · ${operationsAlertTitle}` : label;
+    const alertTitle = to === "/operations"
+      ? operationsAlertTitle
+      : to === "/feedback"
+        ? feedbackAlertTitle
+        : undefined;
+    const showAlertDot = Boolean(alertTitle);
+    const tooltip = alertTitle ? `${label} · ${alertTitle}` : label;
     return <Link key={to} to={to} title={tooltip} aria-label={label}
       aria-current={active ? "page" : undefined}
       className={`nav-link${active ? " active" : ""}`}>
       <span className="nav-icon-wrap">
         <Icon size={18} aria-hidden="true" />
-        {showAlertDot && showCollapsed && <span className="nav-alert-dot is-compact" aria-label={operationsAlertTitle} />}
+        {showAlertDot && showCollapsed && <span className="nav-alert-dot is-compact" aria-label={alertTitle} />}
       </span>
       {!showCollapsed && <span className="nav-label">{label}</span>}
-      {showAlertDot && !showCollapsed && <span className="nav-alert-dot" aria-label={operationsAlertTitle} title={operationsAlertTitle} />}
+      {showAlertDot && !showCollapsed && <span className="nav-alert-dot" aria-label={alertTitle} title={alertTitle} />}
     </Link>;
   }
 
@@ -229,6 +252,7 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
             <Route path="/feishu" element={role === "admin" ? <Navigate to="/settings?tab=feishu" replace /> : <Navigate to="/" replace />} />
             <Route path="/events" element={<EventCenterPage token={token} canEdit={role === "admin"} />} />
             <Route path="/jobs" element={<JobsPage token={token} canEdit={role === "admin" || role === "reviewer"} canDelete={role === "admin"} />} />
+            <Route path="/feedback" element={<FeedbackPage token={token} canAdmin={role === "admin"} />} />
             <Route path="/findings" element={<ReviewFindingsPage token={token} canEdit={role === "admin" || role === "reviewer"} />} />
             <Route path="/issues" element={<ReviewIssuesPage token={token} canEdit={role === "admin"} />} />
             <Route path="/effectiveness" element={<Navigate to={{ pathname: "/", search: location.search }} replace />} />
