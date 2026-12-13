@@ -2864,6 +2864,16 @@
             "title": "Enabled",
             "type": "boolean"
           },
+          "helpful_release_enabled": {
+            "default": false,
+            "title": "Helpful Release Enabled",
+            "type": "boolean"
+          },
+          "reviewer_release_enabled": {
+            "default": true,
+            "title": "Reviewer Release Enabled",
+            "type": "boolean"
+          },
           "summary_comment_enabled": {
             "default": true,
             "title": "Summary Comment Enabled",
@@ -8049,7 +8059,7 @@
     },
     "/api/auth/login": {
       "post": {
-        "description": "支持本地账号与 OpenLDAP 登录；连续失败五次锁五分钟，成功签发十二小时会话。",
+        "description": "支持本地账号与 OpenLDAP 登录；连续失败五次锁五分钟，成功签发 30 天会话。",
         "operationId": "login_api_auth_login_post",
         "requestBody": {
           "content": {

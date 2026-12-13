@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from ocr_manager.artifact_lock import artifact_lock
 from ocr_manager.connection_targets import check_is_current, connection_fingerprint
-from ocr_manager.postgres_schema import FEEDBACK_REASON_PG_SCHEMA_VERSION
+from ocr_manager.postgres_schema import GATE_RELEASE_POLICY_PG_SCHEMA_VERSION
 from ocr_manager.repository_branches import branches, normalize_branches
 from ocr_manager.review_failures import attempt_limit
 from ocr_manager.review_issues import capture_findings
@@ -25,7 +25,7 @@ from ocr_manager.task_issue_summary import attach_task_facts
 if TYPE_CHECKING:
     from ocr_manager.config import Settings
 
-SCHEMA_VERSION = FEEDBACK_REASON_PG_SCHEMA_VERSION
+SCHEMA_VERSION = GATE_RELEASE_POLICY_PG_SCHEMA_VERSION
 
 
 class Store:

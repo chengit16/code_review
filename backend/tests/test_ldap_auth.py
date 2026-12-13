@@ -330,3 +330,43 @@ def test_reviewer_rbac_and_feedback_auto_pass_mr_gate(
     detail_after_admin = client.get(f"/api/jobs/{job_id}", headers=admin_auth).json()
     assert detail_after_admin["gitlab_gate"]["decision"] == "pass"
     assert detail_after_admin["gitlab_gate"]["desired_state"] == "success"
+
+    # 5. 项目关闭“普通研发反馈触发门禁放行”后，研发反馈仅作记录不放行，需管理员放行或确认。
+    disable_dev_release = client.put(
+        f"/api/repositories/{repository_id}/gitlab-gate",
+        headers=admin_auth,
+        json={
+            "enabled": True,
+            "block_severities": ["critical", "high", "medium"],
+            "summary_comment_enabled": True,
+            "helpful_release_enabled": False,
+            "reviewer_release_enabled": False,
+        },
+    )
+    assert disable_dev_release.status_code == 200
+    assert client.delete(
+        f"/api/jobs/{job_id}/finding-feedback/j{job_id}:a{att}:c0",
+        headers=admin_auth,
+        params={"source_attempt": att, "revision": 0},
+    ).status_code == 200
+    dev_again = client.put(
+        f"/api/jobs/{job_id}/feedback/0",
+        headers=dev_auth,
+        json={"verdict": "false_positive", "reason": "业务允许"},
+    )
+    assert dev_again.status_code == 200
+    detail_dev_blocked = client.get(f"/api/jobs/{job_id}", headers=dev_auth).json()
+    assert detail_dev_blocked["feedback"]["0"] == "false_positive"
+    assert detail_dev_blocked["gitlab_gate"]["decision"] == "blocked_findings"
+    assert detail_dev_blocked["gitlab_gate"]["desired_state"] == "failed"
+    assert "管理员审核放行" in detail_dev_blocked["gitlab_gate"]["desired_description"]
+
+    # 管理员审核后强制放行成功。
+    admin_override = client.post(
+        f"/api/jobs/{job_id}/gitlab-gate/override",
+        headers=admin_auth,
+        json={"reason": "已复核研发误报说明"},
+    )
+    assert admin_override.status_code == 200
+    assert admin_override.json()["decision"] == "overridden"
+    assert admin_override.json()["desired_state"] == "success"

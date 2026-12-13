@@ -175,7 +175,8 @@ def read_gate_setting(db: sqlite3.Connection, repository_id: int) -> dict[str, A
     """读取项目合并门禁配置；未配置项目默认关闭，阻断级别默认严重/高危/中危。"""
 
     row = db.execute(
-        """SELECT enabled, block_severities, summary_comment_enabled, updated_at
+        """SELECT enabled, block_severities, summary_comment_enabled,
+                  helpful_release_enabled, reviewer_release_enabled, updated_at
         FROM gitlab_gate_settings WHERE repository_id=?""",
         (repository_id,),
     ).fetchone()
@@ -184,12 +185,16 @@ def read_gate_setting(db: sqlite3.Connection, repository_id: int) -> dict[str, A
             "enabled": False,
             "block_severities": list(DEFAULT_BLOCK_SEVERITIES),
             "summary_comment_enabled": True,
+            "helpful_release_enabled": False,
+            "reviewer_release_enabled": True,
             "updated_at": None,
         }
     return {
         "enabled": bool(row["enabled"]),
         "block_severities": parse_block_severities(row["block_severities"]),
         "summary_comment_enabled": bool(row["summary_comment_enabled"]),
+        "helpful_release_enabled": bool(row["helpful_release_enabled"]),
+        "reviewer_release_enabled": bool(row["reviewer_release_enabled"]),
         "updated_at": row["updated_at"],
     }
 
@@ -590,36 +595,92 @@ def reconcile_gate_after_feedback(db: sqlite3.Connection, job_id: int) -> bool:
         next_state = "success"
         next_desc = "合并门禁通过：评审部分完成，未发现阻断级代码缺陷，自动放行"
     else:
+        setting = read_gate_setting(db, int(gate["repository_id"]))
+        helpful_release = bool(setting["helpful_release_enabled"])
+        reviewer_release = bool(setting["reviewer_release_enabled"])
+        allowed_verdicts = {"false_positive", "ignored"}
+        if helpful_release:
+            allowed_verdicts.add("helpful")
+        allowed_roles = {"admin", "reviewer"} if reviewer_release else {"admin"}
+
         blocking_ids = [item.finding_id for item in blocking]
         placeholders = ",".join("?" for _ in blocking_ids)
-        # 管理员与普通研发（reviewer）确认过的有效反馈均计入 MR 门禁自动放行。
-        marked_rows = db.execute(
-            f"""SELECT finding_id FROM review_finding_feedback
+        feedback_rows = db.execute(
+            f"""SELECT finding_id, verdict, actor_role FROM review_finding_feedback
                 WHERE finding_id IN ({placeholders})
                   AND verdict IN ('helpful', 'false_positive', 'ignored')""",
             tuple(blocking_ids),
         ).fetchall()
-        marked_ids = {str(row["finding_id"]) for row in marked_rows}
-        unmarked = [item for item in blocking if item.finding_id not in marked_ids]
+        feedback_by_id = {
+            str(row["finding_id"]): (str(row["verdict"]), str(row["actor_role"]))
+            for row in feedback_rows
+        }
+        satisfied_ids = {
+            fid
+            for fid, (verdict, role) in feedback_by_id.items()
+            if verdict in allowed_verdicts and role in allowed_roles
+        }
+        unresolved = [item for item in blocking if item.finding_id not in satisfied_ids]
 
-        if not unmarked:
+        if not unresolved:
             if current_decision == "pass" and str(gate["desired_state"]) == "success":
                 return False
             next_decision = "pass"
             next_state = "success"
             next_desc = f"合并门禁通过：全部 {len(blocking)} 条阻断项已反馈确认，自动放行"
         else:
-            if current_decision == "blocked_findings":
-                return False
+            unmarked_count = 0
+            accepted_pending_fix = 0
+            awaiting_admin = 0
             counts: dict[str, int] = dict.fromkeys(SEVERITIES, 0)
-            for item in unmarked:
+            for item in unresolved:
                 sev = str(item.severity or "").strip().lower()
                 if sev in counts:
                     counts[sev] += 1
-            summary = _format_counts(counts) or f"{len(unmarked)} 条阻断项"
+                record = feedback_by_id.get(item.finding_id)
+                if record is None:
+                    unmarked_count += 1
+                else:
+                    verdict, role = record
+                    if verdict == "helpful" and not helpful_release:
+                        accepted_pending_fix += 1
+                    elif role != "admin" and not reviewer_release:
+                        awaiting_admin += 1
+                    else:
+                        unmarked_count += 1
+
+            if unmarked_count == 0 and accepted_pending_fix > 0 and awaiting_admin == 0:
+                next_desc = (
+                    f"阻断合并：尚有 {accepted_pending_fix} 条已采纳阻断项待修复并重新推送，"
+                    "或联系管理员放行"
+                )[:240]
+            elif unmarked_count == 0 and accepted_pending_fix == 0 and awaiting_admin > 0:
+                next_desc = (
+                    f"阻断合并：研发已完成全部阻断项反馈（{awaiting_admin} 条），"
+                    "当前项目需管理员审核放行"
+                )[:240]
+            elif unmarked_count == 0:
+                next_desc = (
+                    f"阻断合并：尚有 {accepted_pending_fix} 条已采纳项待修复、"
+                    f"{awaiting_admin} 条研发反馈待管理员审核放行"
+                )[:240]
+            else:
+                summary = _format_counts(counts) or f"{len(unresolved)} 条阻断项"
+                next_desc = (
+                    f"阻断合并：尚有 {summary} 未满足放行条件，请反馈、修复或联系管理员放行"
+                )[:240]
+
+            if current_decision == "blocked_findings":
+                if str(gate["desired_description"]) != next_desc:
+                    db.execute(
+                        """UPDATE gitlab_gate_states
+                        SET desired_description=?, updated_at=CURRENT_TIMESTAMP
+                        WHERE job_id=?""",
+                        (next_desc, job_id),
+                    )
+                return False
             next_decision = "blocked_findings"
             next_state = "failed"
-            next_desc = f"阻断合并：尚有 {summary} 未反馈，请反馈、修复或联系管理员放行"[:240]
 
     summary_enabled = int(gate["summary_enabled"] or 0)
     db.execute(

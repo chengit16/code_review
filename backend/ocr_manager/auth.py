@@ -157,7 +157,8 @@ def _runtime_ldap_config(row: dict[str, Any]) -> LdapRuntimeConfig:
 
 
 SESSION_COOKIE_NAME = "ocr_session"
-SESSION_MAX_AGE_SECONDS = 12 * 3600
+SESSION_TTL_DAYS = 30
+SESSION_MAX_AGE_SECONDS = SESSION_TTL_DAYS * 24 * 3600
 
 
 def _is_https_request(request: Request) -> bool:
@@ -281,7 +282,7 @@ def register_auth(
 
     @app.post("/api/auth/login")
     def login(request: Request, response: Response, payload: LoginRequest) -> dict[str, Any]:
-        """支持本地账号与 OpenLDAP 登录；连续失败五次锁五分钟，成功签发十二小时会话。"""
+        """支持本地账号与 OpenLDAP 登录；连续失败五次锁五分钟，成功签发 30 天会话。"""
 
         if not users_mode(store):
             raise HTTPException(409, "账号模式未启用")
@@ -340,7 +341,7 @@ def register_auth(
                     503, "企业 LDAP 服务暂不可用，请稍后重试或使用本地管理员账号"
                 ) from None
 
-        # 2. 写事务内更新锁定计数或首次自动落库并签发 12 小时会话。
+        # 2. 写事务内更新锁定计数或首次自动落库并签发 30 天会话。
         token: str | None = None
         user: dict[str, Any] | None = None
         with store.connection() as db:
@@ -377,7 +378,7 @@ def register_auth(
                         (row["id"],),
                     )
                     token = secrets.token_urlsafe(32)
-                    expires = (datetime.now(UTC) + timedelta(hours=12)).strftime(
+                    expires = (datetime.now(UTC) + timedelta(days=SESSION_TTL_DAYS)).strftime(
                         "%Y-%m-%d %H:%M:%S"
                     )
                     db.execute(

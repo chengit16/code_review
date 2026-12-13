@@ -55,7 +55,7 @@ export function ReviewRuleEditor({ value, includeText, excludeText, scopeName, c
       <aside className="rules-path-panel" aria-label="路径过滤">
         <div className="rules-section-heading"><div><h3>路径过滤</h3><p>每行一个路径模式</p></div></div>
         <div className="rules-path-field"><label htmlFor={`${fieldId}-include`}>额外纳入的路径</label><Input.TextArea id={`${fieldId}-include`} autoSize={{ minRows: 3, maxRows: 8 }} value={includeText} disabled={busy} onChange={(event) => onIncludeChange(event.target.value)} placeholder="**/*.test.ts" /></div>
-        <div className="rules-path-field"><label htmlFor={`${fieldId}-exclude`}>排除的路径</label><Input.TextArea id={`${fieldId}-exclude`} autoSize={{ minRows: 5, maxRows: 10 }} value={excludeText} disabled={busy} onChange={(event) => onExcludeChange(event.target.value)} placeholder={"**/node_modules/**\n**/dist/**\n**/generated/**"} /></div>
+        <div className="rules-path-field"><label htmlFor={`${fieldId}-exclude`}>排除的路径</label><Input.TextArea id={`${fieldId}-exclude`} autoSize={{ minRows: 5, maxRows: 10 }} value={excludeText} disabled={busy} onChange={(event) => onExcludeChange(event.target.value)} placeholder={"**/.*/**/*\n**/node_modules/**\n**/dist/**\n**/generated/**"} /></div>
       </aside>
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}

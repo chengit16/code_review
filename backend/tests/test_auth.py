@@ -124,3 +124,32 @@ def test_login_lockout_and_actor_audit(client: TestClient, settings: Settings) -
     assert audit[0]["actor_name"] == "alice"
     assert audit[0]["actor_id"] == session["user"]["id"]
     assert "testing-password-123" not in str(audit)
+
+
+def test_login_session_ttl_is_30_days(client: TestClient, settings: Settings) -> None:
+    """登录成功签发的数据库会话与 HttpOnly Cookie 有效期均为 30 天。"""
+
+    from datetime import UTC, datetime, timedelta
+
+    from ocr_manager.auth import SESSION_MAX_AGE_SECONDS
+
+    assert SESSION_MAX_AGE_SECONDS == 30 * 24 * 3600
+    create_user(client, "alice", "admin")
+    enable_users(client)
+    before = datetime.now(UTC)
+    response = client.post(
+        "/api/auth/login",
+        json={"username": "alice", "password": "testing-password-123"},
+    )
+    assert response.status_code == 200
+    cookie_header = response.headers.get("set-cookie", "")
+    assert f"Max-Age={30 * 24 * 3600}" in cookie_header
+    store = Store.from_settings(settings)
+    with store.connection() as db:
+        expires_raw = db.execute(
+            "SELECT expires_at FROM management_sessions ORDER BY id DESC LIMIT 1"
+        ).fetchone()[0]
+    expires_at = datetime.strptime(expires_raw, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    lower = before + timedelta(days=29, hours=23)
+    upper = before + timedelta(days=30, minutes=5)
+    assert lower <= expires_at <= upper

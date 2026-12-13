@@ -98,6 +98,8 @@ def test_gate_setting_crud_and_validation(client: TestClient, settings: Settings
     assert default.json()["enabled"] is False
     assert default.json()["block_severities"] == ["critical", "high", "medium"]
     assert default.json()["summary_comment_enabled"] is True
+    assert default.json()["helpful_release_enabled"] is False
+    assert default.json()["reviewer_release_enabled"] is True
 
     bad = client.put(
         f"/api/repositories/{repository_id}/gitlab-gate",
@@ -113,12 +115,16 @@ def test_gate_setting_crud_and_validation(client: TestClient, settings: Settings
             "enabled": True,
             "block_severities": ["high", "critical"],
             "summary_comment_enabled": False,
+            "helpful_release_enabled": True,
+            "reviewer_release_enabled": False,
         },
     )
     assert saved.status_code == 200
     assert saved.json()["enabled"] is True
     assert saved.json()["block_severities"] == ["critical", "high"]
     assert saved.json()["summary_comment_enabled"] is False
+    assert saved.json()["helpful_release_enabled"] is True
+    assert saved.json()["reviewer_release_enabled"] is False
 
 
 def test_gate_lifecycle_pipeline_binding_summary_and_inline_filter(
@@ -511,7 +517,7 @@ def test_feedback_auto_passes_and_reblocks_mr_gate(
     fid0 = f"j{job['id']}:a{source_attempt}:c0"
     fid1 = f"j{job['id']}:a{source_attempt}:c1"
 
-    # 1. 仅反馈第 1 条高危（有帮助），中危仍未反馈 -> 保持阻断。
+    # 1. 默认关闭“已采纳放行”：高危标已采纳、中危标暂不处理 -> 仍保持阻断（须修复重推）。
     r1 = client.put(
         f"/api/jobs/{job['id']}/finding-feedback/{fid0}",
         headers=ADMIN,
@@ -522,13 +528,24 @@ def test_feedback_auto_passes_and_reblocks_mr_gate(
     assert after1["decision"] == "blocked_findings"
     assert after1["desired_state"] == "failed"
 
-    # 2. 再反馈第 2 条中危（忽略），即使低危未反馈，全部阻断项均已反馈 -> 自动放行并待同步。
     r2 = client.put(
         f"/api/jobs/{job['id']}/finding-feedback/{fid1}",
         headers=ADMIN,
         json={"source_attempt": source_attempt, "revision": 0, "verdict": "ignored"},
     )
     assert r2.status_code == 200
+    after_helpful_only = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()["gitlab_gate"]
+    assert after_helpful_only["decision"] == "blocked_findings"
+    assert after_helpful_only["desired_state"] == "failed"
+    assert "待修复" in after_helpful_only["desired_description"]
+
+    # 2. 将第 1 条改为误报，全部阻断项满足放行条件（即使低危未反馈）-> 自动放行并待同步。
+    r2b = client.put(
+        f"/api/jobs/{job['id']}/finding-feedback/{fid0}",
+        headers=ADMIN,
+        json={"source_attempt": source_attempt, "revision": 0, "verdict": "false_positive"},
+    )
+    assert r2b.status_code == 200
     after2 = client.get(f"/api/jobs/{job['id']}", headers=ADMIN).json()["gitlab_gate"]
     assert after2["decision"] == "pass"
     assert after2["base_decision"] == "blocked_findings"
@@ -558,6 +575,31 @@ def test_feedback_auto_passes_and_reblocks_mr_gate(
     assert after4["desired_state"] == "failed"
     assert after4["sync_status"] == "pending"
     assert after4["desired_revision"] == rev0 + 2
+
+    # 3b. 项目显式开启“已采纳放行”后，标记已采纳亦可触发自动放行。
+    enable_helpful = client.put(
+        f"/api/repositories/{repository_id}/gitlab-gate",
+        headers=ADMIN,
+        json={
+            "enabled": True,
+            "block_severities": ["critical", "high", "medium"],
+            "summary_comment_enabled": True,
+            "helpful_release_enabled": True,
+            "reviewer_release_enabled": True,
+        },
+    )
+    assert enable_helpful.status_code == 200
+    r4b = client.put(
+        f"/api/jobs/{job['id']}/finding-feedback/{fid1}",
+        headers=ADMIN,
+        json={"source_attempt": source_attempt, "revision": 0, "verdict": "helpful"},
+    )
+    assert r4b.status_code == 200
+    after_helpful_enabled = client.get(
+        f"/api/jobs/{job['id']}", headers=ADMIN
+    ).json()["gitlab_gate"]
+    assert after_helpful_enabled["decision"] == "pass"
+    assert after_helpful_enabled["desired_state"] == "success"
 
     # 4. 部分完成（partial）命中阻断发现时先阻断，全部反馈完成后自动放行。
     assert enqueue_premerge(store, repository_id, 45, SHA_2) is True
@@ -644,3 +686,28 @@ def test_resync_and_startup_reconcile_unblock_historical_reviewer_feedback(
             assert after["desired_state"] == "success"
             assert after["sync_status"] == "pending"
             assert reconcile_blocked_gates(store) == 0
+
+
+def test_v65_to_v66_upgrade_is_idempotent(settings: Settings) -> None:
+    """隔离 PostgreSQL v65 库单事务升级至 v66 且重复执行幂等，默认列值符合约定。"""
+
+    import psycopg
+    from ocr_manager.postgres_schema import (
+        FEEDBACK_REASON_PG_SCHEMA_VERSION,
+        GATE_RELEASE_POLICY_PG_SCHEMA_VERSION,
+        upgrade_to_v66,
+    )
+    from pg_test_support import temporary_test_database
+
+    with temporary_test_database("v66upg", target_version=FEEDBACK_REASON_PG_SCHEMA_VERSION) as dsn:
+        upgrade_to_v66(dsn)
+        upgrade_to_v66(dsn)
+        with psycopg.connect(dsn) as db:
+            versions = [
+                int(row[0])
+                for row in db.execute("SELECT version FROM ocr_schema_migrations ORDER BY version")
+            ]
+            assert versions == [59, 60, 61, 62, 63, 64, 65, GATE_RELEASE_POLICY_PG_SCHEMA_VERSION]
+        with Store.from_settings(replace(settings, postgres_dsn=dsn)) as store:
+            store.migrate()
+            assert store.schema_version == GATE_RELEASE_POLICY_PG_SCHEMA_VERSION

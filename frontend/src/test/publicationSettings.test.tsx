@@ -66,6 +66,8 @@ it("结果发布页签不展示 GitLab 行内评论配置，保留 MR 合并门�
           enabled: false,
           block_severities: ["critical", "high", "medium"],
           summary_comment_enabled: true,
+          helpful_release_enabled: false,
+          reviewer_release_enabled: true,
         }),
       );
     }
@@ -85,6 +87,8 @@ it("MR 合并门禁可勾选阻断级别并显式保存，未选级别阻止保�
     enabled: false,
     block_severities: ["critical", "high", "medium"],
     summary_comment_enabled: true,
+    helpful_release_enabled: false,
+    reviewer_release_enabled: true,
     updated_at: "2026-12-07T00:00:00Z",
   };
   const gateWrites: unknown[] = [];
@@ -107,12 +111,24 @@ it("MR 合并门禁可勾选阻断级别并显式保存，未选级别阻止保�
   const user = userEvent.setup();
   const gateToggle = await screen.findByRole("switch", { name: "启用 MR 合并门禁" });
   await waitFor(() => expect(gateToggle).toBeEnabled());
+  const helpfulToggle = screen.getByRole("switch", { name: "已采纳反馈放行门禁" });
+  const reviewerToggle = screen.getByRole("switch", { name: "普通研发反馈触发门禁放行" });
+  expect(helpfulToggle).not.toBeChecked();
+  expect(reviewerToggle).toBeChecked();
   await user.click(gateToggle);
+  await user.click(helpfulToggle);
+  await user.click(reviewerToggle);
   await user.click(screen.getByRole("checkbox", { name: "中危" }));
   await user.click(screen.getByRole("button", { name: "保存门禁配置" }));
   expect(await screen.findByText("门禁配置已保存")).toBeVisible();
   expect(gateWrites).toEqual([
-    { enabled: true, block_severities: ["critical", "high"], summary_comment_enabled: true },
+    {
+      enabled: true,
+      block_severities: ["critical", "high"],
+      summary_comment_enabled: true,
+      helpful_release_enabled: true,
+      reviewer_release_enabled: false,
+    },
   ]);
 });
 

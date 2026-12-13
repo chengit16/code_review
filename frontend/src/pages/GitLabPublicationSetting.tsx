@@ -55,6 +55,8 @@ export function GitLabPublicationSetting({
   const client = useQueryClient();
   const gateId = useId();
   const summaryId = useId();
+  const helpfulReleaseId = useId();
+  const reviewerReleaseId = useId();
   const feishuSevId = useId();
 
   const gateQuery = useQuery({
@@ -87,6 +89,8 @@ export function GitLabPublicationSetting({
     enabled: boolean;
     block_severities: SeverityLevel[];
     summary_comment_enabled: boolean;
+    helpful_release_enabled: boolean;
+    reviewer_release_enabled: boolean;
   } | null>(null);
   const [gateSavedNotice, setGateSavedNotice] = useState(false);
 
@@ -95,6 +99,8 @@ export function GitLabPublicationSetting({
       enabled: boolean;
       block_severities: SeverityLevel[];
       summary_comment_enabled: boolean;
+      helpful_release_enabled: boolean;
+      reviewer_release_enabled: boolean;
     }) =>
       apiRequest<GitLabGateSetting>(token, `/api/repositories/${repositoryId}/gitlab-gate`, {
         method: "PUT",
@@ -102,6 +108,8 @@ export function GitLabPublicationSetting({
           enabled: payload.enabled,
           block_severities: payload.block_severities,
           summary_comment_enabled: payload.summary_comment_enabled,
+          helpful_release_enabled: payload.helpful_release_enabled,
+          reviewer_release_enabled: payload.reviewer_release_enabled,
         }),
       }),
     onSuccess: (result) => {
@@ -116,22 +124,30 @@ export function GitLabPublicationSetting({
     enabled: boolean;
     block_severities: SeverityLevel[];
     summary_comment_enabled: boolean;
+    helpful_release_enabled: boolean;
+    reviewer_release_enabled: boolean;
   } = gateQuery.data
     ? {
         enabled: gateQuery.data.enabled,
         block_severities: gateQuery.data.block_severities,
         summary_comment_enabled: gateQuery.data.summary_comment_enabled,
+        helpful_release_enabled: gateQuery.data.helpful_release_enabled ?? false,
+        reviewer_release_enabled: gateQuery.data.reviewer_release_enabled ?? true,
       }
     : {
         enabled: false,
         block_severities: ["critical", "high", "medium"],
         summary_comment_enabled: true,
+        helpful_release_enabled: false,
+        reviewer_release_enabled: true,
       };
   const currentGate = gateDraft ?? serverGate;
   const gateDirty =
     gateDraft !== null &&
     (gateDraft.enabled !== serverGate.enabled ||
       gateDraft.summary_comment_enabled !== serverGate.summary_comment_enabled ||
+      gateDraft.helpful_release_enabled !== serverGate.helpful_release_enabled ||
+      gateDraft.reviewer_release_enabled !== serverGate.reviewer_release_enabled ||
       !sameSeverities(gateDraft.block_severities, serverGate.block_severities));
   const gateInvalid = currentGate.block_severities.length === 0;
 
@@ -146,6 +162,8 @@ export function GitLabPublicationSetting({
       enabled: boolean;
       block_severities: SeverityLevel[];
       summary_comment_enabled: boolean;
+      helpful_release_enabled: boolean;
+      reviewer_release_enabled: boolean;
     }>,
   ) => {
     setGateSavedNotice(false);
@@ -228,6 +246,40 @@ export function GitLabPublicationSetting({
               checked={currentGate.summary_comment_enabled}
               disabled={saveGate.isPending || !gateQuery.data}
               onChange={(summary_comment_enabled) => updateGateDraft({ summary_comment_enabled })}
+            />
+          </div>
+
+          <div className="publication-toggle-row publication-row-divider">
+            <div>
+              <label htmlFor={helpfulReleaseId}>已采纳反馈放行门禁</label>
+              <p id={`${helpfulReleaseId}-help`}>
+                关闭时点「已采纳」仅标记有效问题、不放行门禁，须修复后重新推送通过；开启后标记「已采纳」即计入自动放行。
+              </p>
+            </div>
+            <Switch
+              id={helpfulReleaseId}
+              aria-label="已采纳反馈放行门禁"
+              aria-describedby={`${helpfulReleaseId}-help`}
+              checked={currentGate.helpful_release_enabled}
+              disabled={saveGate.isPending || !gateQuery.data}
+              onChange={(helpful_release_enabled) => updateGateDraft({ helpful_release_enabled })}
+            />
+          </div>
+
+          <div className="publication-toggle-row publication-row-divider">
+            <div>
+              <label htmlFor={reviewerReleaseId}>普通研发反馈触发门禁放行</label>
+              <p id={`${reviewerReleaseId}-help`}>
+                开启时普通研发反馈可自动放行；关闭后研发反馈仅作记录，须由管理员审核放行。
+              </p>
+            </div>
+            <Switch
+              id={reviewerReleaseId}
+              aria-label="普通研发反馈触发门禁放行"
+              aria-describedby={`${reviewerReleaseId}-help`}
+              checked={currentGate.reviewer_release_enabled}
+              disabled={saveGate.isPending || !gateQuery.data}
+              onChange={(reviewer_release_enabled) => updateGateDraft({ reviewer_release_enabled })}
             />
           </div>
 

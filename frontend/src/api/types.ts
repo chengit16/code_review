@@ -306,6 +306,8 @@ export interface GitLabGateSetting {
   enabled: boolean;
   block_severities: SeverityLevel[];
   summary_comment_enabled: boolean;
+  helpful_release_enabled: boolean;
+  reviewer_release_enabled: boolean;
   updated_at?: string | null;
 }
 

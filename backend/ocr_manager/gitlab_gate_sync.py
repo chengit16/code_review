@@ -583,6 +583,8 @@ class GateSettingPayload(BaseModel):
     enabled: bool
     block_severities: list[Severity] = Field(default_factory=lambda: list(DEFAULT_BLOCK_SEVERITIES))
     summary_comment_enabled: bool = True
+    helpful_release_enabled: bool = False
+    reviewer_release_enabled: bool = True
 
 
 class GateOverridePayload(BaseModel):
@@ -618,15 +620,24 @@ def register_gitlab_gate(app: FastAPI, store: Store, admin: Any) -> None:
                 raise HTTPException(404, "项目不存在")
             db.execute(
                 """INSERT INTO gitlab_gate_settings
-                (repository_id, enabled, block_severities, summary_comment_enabled, updated_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                (repository_id, enabled, block_severities, summary_comment_enabled,
+                 helpful_release_enabled, reviewer_release_enabled, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                 ON CONFLICT(repository_id) DO UPDATE SET
                     enabled=excluded.enabled,
                     block_severities=excluded.block_severities,
                     summary_comment_enabled=excluded.summary_comment_enabled,
+                    helpful_release_enabled=excluded.helpful_release_enabled,
+                    reviewer_release_enabled=excluded.reviewer_release_enabled,
                     updated_at=CURRENT_TIMESTAMP""",
-                (repository_id, 1 if payload.enabled else 0, json.dumps(levels),
-                 1 if payload.summary_comment_enabled else 0),
+                (
+                    repository_id,
+                    1 if payload.enabled else 0,
+                    json.dumps(levels),
+                    1 if payload.summary_comment_enabled else 0,
+                    1 if payload.helpful_release_enabled else 0,
+                    1 if payload.reviewer_release_enabled else 0,
+                ),
             )
             return read_gate_setting(db, repository_id)
 
