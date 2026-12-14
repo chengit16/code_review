@@ -99,8 +99,10 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
   const targetsQuery = useQuery({
     queryKey: ["feedback-targets"],
     queryFn: ({ signal }) => fetchFeedbackTargets(token, signal),
-    staleTime: 60000,
+    staleTime: 10000,
   });
+  const availableTargets = targetsQuery.data ?? [];
+  const showTargetSelector = availableTargets.length > 0 || Boolean(targetFilter);
 
   const listQuery = useQuery({
     queryKey: ["feedback-list", { status, targetFilter, priority, kind, module, q, mine, page, pageSize }],
@@ -145,9 +147,11 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
         <div className="list-cell-content">
           <div className="feedback-title-row">
             <span style={{ color: "#8c8c8c", fontSize: 12 }}>#{item.id}</span>
-            <Tag color={item.target_scope === "repository" ? "cyan" : "geekblue"}>
-              {item.target_scope === "repository" && item.repository_name ? item.repository_name : "平台本身"}
-            </Tag>
+            {(availableTargets.length > 0 || item.target_scope === "repository") && (
+              <Tag color={item.target_scope === "repository" ? "cyan" : "geekblue"}>
+                {item.target_scope === "repository" && item.repository_name ? item.repository_name : "平台本身"}
+              </Tag>
+            )}
             <Tag color={PRIORITY_COLORS[item.priority]}>{item.priority}</Tag>
             <Tag color={KIND_COLORS[item.kind]}>{KIND_LABELS[item.kind]}</Tag>
             <span className="list-primary">{item.title}</span>
@@ -271,19 +275,21 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
         />
 
         <ListToolbar>
-          <ListSelect
-            label="目标项目"
-            value={targetFilter}
-            onValueChange={(next) => updateFilter("target", next)}
-            options={[
-              { value: "", label: "全部" },
-              { value: "platform", label: "平台本身" },
-              ...(targetsQuery.data ?? []).map((repo) => ({
-                value: `repo:${repo.id}`,
-                label: repo.name,
-              })),
-            ]}
-          />
+          {showTargetSelector && (
+            <ListSelect
+              label="目标项目"
+              value={targetFilter}
+              onValueChange={(next) => updateFilter("target", next)}
+              options={[
+                { value: "", label: "全部" },
+                { value: "platform", label: "平台本身" },
+                ...availableTargets.map((repo) => ({
+                  value: `repo:${repo.id}`,
+                  label: repo.name,
+                })),
+              ]}
+            />
+          )}
           <ListSelect
             label="优先级"
             value={priority}
@@ -366,7 +372,7 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
       <FeedbackSubmitModal
         token={token}
         open={submitOpen}
-        targets={targetsQuery.data ?? []}
+        targets={availableTargets}
         onClose={() => setSubmitOpen(false)}
         onCreated={(created) => {
           refreshAll();

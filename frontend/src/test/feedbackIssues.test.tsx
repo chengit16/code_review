@@ -223,4 +223,28 @@ describe("优化反馈页面", () => {
       title: "支持批量导出",
     });
   });
+
+  it("当关闭业务项目开关（targets 为空）时，提单弹窗和列表工具栏隐藏目标项目选择", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/feedback/targets")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(sampleList), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }));
+
+    renderPage(false);
+    const user = userEvent.setup();
+    expect(await screen.findByText("筛选已忽略后分页丢失条件")).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "目标项目" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "提交反馈" }));
+    expect(screen.queryByLabelText("目标项目")).not.toBeInTheDocument();
+  });
 });

@@ -307,9 +307,14 @@ def _public_issue(
 
 
 def list_feedback_targets(store: Store) -> list[dict[str, Any]]:
-    """返回可关联优化反馈的已接入项目最小清单（仅含编号与名称，不暴露凭据与配置）。"""
+    """返回可关联优化反馈的已接入项目最小清单；当业务项目开关关闭时返回空列表。"""
 
     with store.connection() as db:
+        cfg = db.execute(
+            "SELECT repository_enabled FROM feedback_automation_config WHERE id=1"
+        ).fetchone()
+        if cfg is not None and not bool(cfg["repository_enabled"]):
+            return []
         rows = db.execute(
             "SELECT id, name, target_branch FROM repositories ORDER BY name ASC, id ASC"
         ).fetchall()
@@ -370,6 +375,11 @@ def create_feedback_issue(
         resolved_repo_id: int | None = None
         resolved_repo_name: str | None = None
         if target_scope == "repository":
+            cfg_row = db.execute(
+                "SELECT repository_enabled FROM feedback_automation_config WHERE id=1"
+            ).fetchone()
+            if cfg_row is not None and not bool(cfg_row["repository_enabled"]):
+                raise FeedbackError("当前未开启业务项目优化反馈，请提交至平台本身", status_code=409)
             if repository_id is None:
                 raise FeedbackError("选择业务项目时必须指定具体项目")
             repo_row = db.execute(

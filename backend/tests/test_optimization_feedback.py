@@ -660,3 +660,35 @@ def test_business_repository_feedback_reuses_connected_gitlab_project(
     assert detail["status"] == "developing"
     assert detail["gitlab_issue_iid"] == 501
     assert detail["gitlab_mr_iid"] == 33
+
+    # 关闭业务项目开关后：目标清单返回空，且禁止再提交业务项目议题。
+    off_resp = client.put(
+        "/api/feedback/config",
+        headers=headers,
+        json={
+            "platform_enabled": True,
+            "local_repo_path": "",
+            "local_base_branch": "master",
+            "local_auto_push": False,
+            "repository_enabled": False,
+            "enabled": False,
+            "auto_draft_code": True,
+            "auto_create_mr": True,
+        },
+    )
+    assert off_resp.status_code == 200
+    assert client.get("/api/feedback/targets", headers=headers).json() == []
+    blocked = client.post(
+        "/api/feedback",
+        headers=headers,
+        json={
+            "target_scope": "repository",
+            "repository_id": repo_id,
+            "priority": "P2",
+            "kind": "bug",
+            "module": "其他",
+            "title": "关闭后应拒绝",
+            "description": "预期返回 409",
+        },
+    )
+    assert blocked.status_code == 409

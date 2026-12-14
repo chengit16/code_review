@@ -4,7 +4,7 @@
  * 仅向管理员展示，服务端负责鉴权与 Token 加密存储；不回显已保存 Token 明文。
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, App, Button, Input, InputNumber, Select, Spin, Switch } from "antd";
 import { useEffect, useState } from "react";
 
@@ -38,6 +38,7 @@ export function FeedbackAutomationSettings({
   embedded = false,
 }: FeedbackAutomationSettingsProps) {
   const { message } = App.useApp();
+  const queryClient = useQueryClient();
   const [platformEnabled, setPlatformEnabled] = useState(true);
   const [localRepoPath, setLocalRepoPath] = useState("");
   const [localBaseBranch, setLocalBaseBranch] = useState("master");
@@ -115,6 +116,7 @@ export function FeedbackAutomationSettings({
       setClearToken(false);
       message.success("优化反馈联动配置已保存");
       await configQuery.refetch();
+      void queryClient.invalidateQueries({ queryKey: ["feedback-targets"] });
     } catch (error) {
       message.error(error instanceof Error ? error.message : "保存失败");
     } finally {
@@ -203,11 +205,7 @@ export function FeedbackAutomationSettings({
 
       <section className="list-surface">
         <div className="feedback-drawer-stack">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-            <strong>已接入业务项目（复用项目配置中的 GitLab 仓库）</strong>
-            <Switch checked={repositoryEnabled} onChange={setRepositoryEnabled} />
-          </div>
-
+          <strong>通用 AI 分析与草稿设置</strong>
           <div className="feedback-config-grid">
             <div className="feedback-field">
               <label htmlFor="fb-cfg-model">AI 分析与草稿模型</label>
@@ -223,46 +221,61 @@ export function FeedbackAutomationSettings({
                 }))}
               />
             </div>
-
-            <div className="feedback-field">
-              <label htmlFor="fb-cfg-token">
-                GitLab 可写 Token（可选；未填时尝试复用对应项目凭据）
+            <div className="feedback-field" style={{ justifyContent: "flex-end" }}>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 8, height: 40 }}>
+                <Switch size="small" checked={autoDraftCode} onChange={setAutoDraftCode} />
+                <span>自动生成并提交代码草稿（档位 2）</span>
               </label>
-              <div style={{ display: "flex", gap: 8 }}>
-                <Input.Password
-                  id="fb-cfg-token"
-                  value={gitlabToken}
-                  placeholder={cfg?.has_gitlab_token ? "已保存加密凭据；留空保持不变" : "具备 api 写权限的 GitLab Token"}
-                  onChange={(event) => {
-                    setGitlabToken(event.target.value);
-                    if (event.target.value) setClearToken(false);
-                  }}
-                />
-                {cfg?.has_gitlab_token && (
-                  <Button
-                    danger={clearToken}
-                    onClick={() => {
-                      setClearToken((prev) => !prev);
-                      setGitlabToken("");
-                    }}
-                  >
-                    {clearToken ? "已标记清空" : "清空"}
-                  </Button>
-                )}
-              </div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <div style={{ display: "flex", gap: 24, flexWrap: "wrap" }}>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <Switch size="small" checked={autoDraftCode} onChange={setAutoDraftCode} />
-              <span>自动生成并提交代码草稿（档位 2）</span>
-            </label>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <Switch size="small" checked={autoCreateMr} onChange={setAutoCreateMr} />
-              <span>业务项目自动创建 Draft MR（绝不自动合并）</span>
-            </label>
+      <section className="list-surface">
+        <div className="feedback-drawer-stack">
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <strong>已接入业务项目（复用项目配置中的 GitLab 仓库）</strong>
+            <Switch checked={repositoryEnabled} onChange={setRepositoryEnabled} />
           </div>
+
+          {repositoryEnabled && (
+            <>
+              <div className="feedback-field">
+                <label htmlFor="fb-cfg-token">
+                  GitLab 可写 Token（可选；未填时尝试复用对应项目凭据）
+                </label>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <Input.Password
+                    id="fb-cfg-token"
+                    value={gitlabToken}
+                    placeholder={cfg?.has_gitlab_token ? "已保存加密凭据；留空保持不变" : "具备 api 写权限的 GitLab Token"}
+                    onChange={(event) => {
+                      setGitlabToken(event.target.value);
+                      if (event.target.value) setClearToken(false);
+                    }}
+                  />
+                  {cfg?.has_gitlab_token && (
+                    <Button
+                      danger={clearToken}
+                      onClick={() => {
+                        setClearToken((prev) => !prev);
+                        setGitlabToken("");
+                      }}
+                    >
+                      {clearToken ? "已标记清空" : "清空"}
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <Switch size="small" checked={autoCreateMr} onChange={setAutoCreateMr} />
+                  <span>业务项目自动创建 Draft MR（绝不自动合并）</span>
+                </label>
+              </div>
+            </>
+          )}
 
           <details>
             <summary style={{ cursor: "pointer", fontSize: 13, color: "#666" }}>

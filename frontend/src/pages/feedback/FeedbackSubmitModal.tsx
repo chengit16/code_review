@@ -172,21 +172,23 @@ export function FeedbackSubmitModal({
       ]}
     >
       <div className="feedback-drawer-stack">
-        <div className="feedback-field">
-          <label htmlFor="fb-target">目标项目</label>
-          <Select
-            id="fb-target"
-            value={targetValue}
-            onChange={setTargetValue}
-            options={[
-              { value: "platform", label: "Code Review 平台本身（本机仓库）" },
-              ...targets.map((repo) => ({
-                value: `repo:${repo.id}`,
-                label: `业务项目 · ${repo.name}`,
-              })),
-            ]}
-          />
-        </div>
+        {targets.length > 0 && (
+          <div className="feedback-field">
+            <label htmlFor="fb-target">目标项目</label>
+            <Select
+              id="fb-target"
+              value={targetValue}
+              onChange={setTargetValue}
+              options={[
+                { value: "platform", label: "Code Review 平台本身（本机仓库）" },
+                ...targets.map((repo) => ({
+                  value: `repo:${repo.id}`,
+                  label: `业务项目 · ${repo.name}`,
+                })),
+              ]}
+            />
+          </div>
+        )}
 
         <div className="feedback-form-grid-3">
           <div className="feedback-field">
