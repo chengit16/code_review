@@ -10,6 +10,7 @@ from ocr_manager.agent_review_config import (
     validate_model_endpoint,
     validate_model_id,
 )
+from ocr_manager.model_reasoning_proxy import normalize_reasoning_effort
 from ocr_manager.secrets import SecretBox
 from ocr_manager.storage import Store
 
@@ -52,6 +53,10 @@ def resolve_model(
         raise ValueError("项目模型缺少已保存的凭据")
     # zt 可能需要更长的推理等待。同时尊重调用方显式配置的“不限输出/不限翻页/不限超时”。
     bounded = profile["name"] != "zt"
+    profile_keys = set(profile.keys())
+    reasoning_effort = normalize_reasoning_effort(
+        profile["reasoning_effort"] if "reasoning_effort" in profile_keys else ""
+    )
     return replace(
         config, model=model, endpoint=endpoint,
         profile_reference=(int(profile["id"]), int(profile["version"])),
@@ -61,5 +66,6 @@ def resolve_model(
         read_timeout_seconds=(
             config.read_timeout_seconds if bounded else ZT_READ_TIMEOUT_SECONDS
         ),
+        reasoning_effort=reasoning_effort,
         api_key=SecretBox(master_key).decrypt(ciphertext) if master_key is not None else "",
     )

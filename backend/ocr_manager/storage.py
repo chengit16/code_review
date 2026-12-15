@@ -1123,15 +1123,26 @@ class Store:
         currency: str = "CNY",
         input_price: str | None = None,
         output_price: str | None = None,
+        reasoning_effort: str = "",
     ) -> int:
         """新增模型不影响运行任务；明确启用后才参与新任务快照。"""
 
         with self.connection() as db:
             cursor = db.execute(
                 """INSERT INTO model_profiles(name, provider, model, base_url, api_key_ciphertext,
-                price_currency, input_price_per_million, output_price_per_million)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                (name, provider, model, base_url, ciphertext, currency, input_price, output_price),
+                price_currency, input_price_per_million, output_price_per_million, reasoning_effort)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    name,
+                    provider,
+                    model,
+                    base_url,
+                    ciphertext,
+                    currency,
+                    input_price,
+                    output_price,
+                    reasoning_effort,
+                ),
             )
             assert cursor.lastrowid is not None
             return cursor.lastrowid
@@ -1174,6 +1185,7 @@ class Store:
             "price_currency",
             "input_price_per_million",
             "output_price_per_million",
+            "reasoning_effort",
         }
         if not values or not values.keys() <= allowed:
             raise ValueError("模型更新字段无效")

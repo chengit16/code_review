@@ -139,6 +139,9 @@ export interface NotificationTargetInput {
   signing_secret?: string;
 }
 
+/** 模型推理强度档位；空字符串表示沿用模型默认行为。 */
+export type ReasoningEffort = "" | "low" | "medium" | "high" | "max";
+
 /** OCR 模型配置列表；始终不包含 API Key。 */
 export interface ModelConfiguration {
   id: number;
@@ -151,6 +154,7 @@ export interface ModelConfiguration {
   price_currency: "CNY" | "USD";
   input_price_per_million: string | null;
   output_price_per_million: string | null;
+  reasoning_effort?: ReasoningEffort;
   version: number;
 }
 

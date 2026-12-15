@@ -48,6 +48,7 @@ from ocr_manager.gitlab import project_web_url
 from ocr_manager.gitlab_gate_sync import register_gitlab_gate
 from ocr_manager.model_catalog import fetch_model_catalog
 from ocr_manager.model_pricing import estimate_cost
+from ocr_manager.model_reasoning_proxy import ReasoningEffort, normalize_reasoning_effort
 from ocr_manager.operations_api import register_operations
 from ocr_manager.premerge import (
     enqueue_premerge,
@@ -180,6 +181,7 @@ class ModelProfileCreate(BaseModel):
     price_currency: Literal["CNY", "USD"] = "CNY"
     input_price_per_million: str | int | float | None = None
     output_price_per_million: str | int | float | None = None
+    reasoning_effort: ReasoningEffort = ""
 
     model_config = {"extra": "forbid"}
 
@@ -195,6 +197,7 @@ class ModelProfileUpdate(BaseModel):
     price_currency: Literal["CNY", "USD"] | None = None
     input_price_per_million: str | int | float | None = None
     output_price_per_million: str | int | float | None = None
+    reasoning_effort: ReasoningEffort | None = None
 
     model_config = {"extra": "forbid"}
 
@@ -1294,6 +1297,7 @@ def create_app(
             str(payload.output_price_per_million)
             if payload.output_price_per_million is not None
             else None,
+            normalize_reasoning_effort(payload.reasoning_effort),
         )
         row = next(row for row in store.list_model_profiles() if row["id"] == profile_id)
         return public_model_profile(row)
@@ -1310,6 +1314,8 @@ def create_app(
                 values[field] = None
             elif values.get(field) is not None:
                 values[field] = str(values[field])
+        if "reasoning_effort" in payload.model_fields_set:
+            values["reasoning_effort"] = normalize_reasoning_effort(payload.reasoning_effort)
         current = next(
             (row for row in store.list_model_profiles() if row["id"] == profile_id), None
         )

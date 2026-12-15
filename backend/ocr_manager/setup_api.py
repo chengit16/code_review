@@ -34,6 +34,7 @@ def effective_configuration(store: Store, settings: Settings, repository_id: int
         "model": {"id": profile["id"] if profile else None,
                   "name": profile["name"] if profile else None,
                   "model": profile["model"] if profile else None,
+                  "reasoning_effort": (profile.get("reasoning_effort") or "") if profile else "",
                   "complete": bool(profile and profile["model"] and profile["api_key_ciphertext"]),
                   "source": "project" if limits["model_profile_id"] else "global"},
         "timeout_seconds": {"value": limits["timeout_seconds"] or settings.ocr_timeout_seconds,

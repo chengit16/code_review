@@ -66,7 +66,8 @@ def premerge_policy(db: sqlite3.Connection, repository_id: int) -> str:
         (repository_id,),
     ).fetchone()
     model = db.execute(
-        "SELECT id,version,provider,model,base_url FROM model_profiles WHERE id=COALESCE("
+        "SELECT id,version,provider,model,base_url,reasoning_effort "
+        "FROM model_profiles WHERE id=COALESCE("
         "(SELECT model_profile_id FROM project_review_limits WHERE repository_id=?),"
         "(SELECT id FROM model_profiles WHERE enabled=1))",
         (repository_id,),

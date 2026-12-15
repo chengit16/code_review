@@ -1,13 +1,13 @@
 /** @description 管理 OCR 模型配置与连接测试；密钥只留在编辑草稿，启用约束和写入授权由服务端执行。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AutoComplete, Button, Card, Collapse, Divider, Input, Space, Tag, Tooltip } from "antd";
+import { AutoComplete, Button, Card, Collapse, Divider, Input, Select, Space, Tag, Tooltip } from "antd";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { apiRequest } from "../api/client";
-import type { ModelConfiguration } from "../api/types";
+import type { ModelConfiguration, ReasoningEffort } from "../api/types";
 import { ConnectionChecks, ConnectionCheckStatus } from "../ui/ConnectionChecks";
 import { ConfigurationCards } from "../ui/ConfigurationCards";
 import { ListSearch, ListStatusNav } from "../ui/ListControls";
@@ -29,9 +29,18 @@ interface ModelForm {
   price_currency: "CNY" | "USD";
   input_price_per_million: string;
   output_price_per_million: string;
+  reasoning_effort: ReasoningEffort;
 }
 
-const initial: ModelForm = { name: "", provider: "dashscope", model: "", base_url: "", api_key: "", price_currency: "CNY", input_price_per_million: "", output_price_per_million: "" };
+const REASONING_EFFORT_OPTIONS: { value: ReasoningEffort; label: string }[] = [
+  { value: "", label: "默认（跟随模型）" },
+  { value: "low", label: "低（low）" },
+  { value: "medium", label: "中（medium）" },
+  { value: "high", label: "高（high）" },
+  { value: "max", label: "最高（max）" },
+];
+
+const initial: ModelForm = { name: "", provider: "dashscope", model: "", base_url: "", api_key: "", price_currency: "CNY", input_price_per_million: "", output_price_per_million: "", reasoning_effort: "" };
 
 /** 将输入输出单价格式化为卡片直出文案；价格未配置时不按零计算。 */
 function formatModelPricing(profile: ModelConfiguration): { text: string; title?: string } {
@@ -132,7 +141,7 @@ export function SettingsPage({ token, embedded = false }: {
   function beginEdit(profile: ModelConfiguration) {
     catalog.reset();
     setEditing(profile);
-    const draft: ModelForm = { name: profile.name, provider: profile.provider, model: profile.model, base_url: profile.base_url, api_key: "", price_currency: profile.price_currency, input_price_per_million: profile.input_price_per_million ?? "", output_price_per_million: profile.output_price_per_million ?? "" };
+    const draft: ModelForm = { name: profile.name, provider: profile.provider, model: profile.model, base_url: profile.base_url, api_key: "", price_currency: profile.price_currency, input_price_per_million: profile.input_price_per_million ?? "", output_price_per_million: profile.output_price_per_million ?? "", reasoning_effort: profile.reasoning_effort ?? "" };
     setBaseline(draft);
     setForm(draft);
     create.reset();
@@ -172,6 +181,7 @@ export function SettingsPage({ token, embedded = false }: {
                 <p className="mono">{profile.model || "尚未填写模型标识"}</p>
               </div>
               <div className="configuration-card-tags">
+                {profile.reasoning_effort && <Tag color="geekblue">推理: {profile.reasoning_effort}</Tag>}
                 {isDraft && <Tag color="orange">草稿待补全</Tag>}
                 <Tag color={profile.enabled ? "blue" : "default"}>{profile.enabled ? "全局默认" : "非默认"}</Tag>
               </div>
@@ -228,6 +238,16 @@ export function SettingsPage({ token, embedded = false }: {
         </label>
         {catalogMatches && catalog.error && <p className="form-error" role="alert">{catalog.error.message}</p>}
         {catalogModels.length > 0 && <p className="form-success" role="status">已获取 {catalogModels.length} 个模型，可在上方输入或下拉选择</p>}
+        <label htmlFor="model-reasoning-effort">推理强度
+          <Select
+            id="model-reasoning-effort"
+            aria-label="推理强度"
+            style={{ width: "100%" }}
+            value={form.reasoning_effort}
+            options={REASONING_EFFORT_OPTIONS}
+            onChange={(value: ReasoningEffort) => setForm((current) => ({ ...current, reasoning_effort: value }))}
+          />
+        </label>
         <Collapse items={[{ key: "pricing", label: "可选：费用估算单价", children: <div className="form-fields">
           <SelectField label="计费币种" value={form.price_currency} onValueChange={(value) => setForm((current) => ({ ...current, price_currency: value === "USD" ? "USD" : "CNY" }))} options={[{ value: "CNY", label: "人民币 CNY" }, { value: "USD", label: "美元 USD" }]} />
           <label>输入单价（每百万 Token）<Input type="text" inputMode="decimal" value={form.input_price_per_million} onChange={(event) => setForm((current) => ({ ...current, input_price_per_million: event.target.value }))} placeholder="可选" /></label>

@@ -220,6 +220,8 @@ class ChatPageModel:
             "model": config.model, "messages": messages,
             "response_format": {"type": "json_object"},
         }
+        if config.reasoning_effort:
+            request["reasoning_effort"] = config.reasoning_effort
         if config.enforce_token_budget:
             request[config.output_limit_field] = config.max_output_tokens
         call_id = None

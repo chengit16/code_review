@@ -78,6 +78,7 @@ def run_connection_check(store: Store, settings: Settings, check: dict[str, Any]
                     ocr_provider=profile["provider"],
                     ocr_model=profile["model"],
                     ocr_base_url=profile["base_url"],
+                    ocr_reasoning_effort=profile.get("reasoning_effort") or "",
                     ocr_api_key=SecretBox(settings.master_key).decrypt(
                         profile["api_key_ciphertext"]
                     )

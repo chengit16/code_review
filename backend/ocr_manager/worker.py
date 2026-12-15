@@ -136,6 +136,7 @@ def review_settings(
         ocr_model=profile["model"],
         ocr_api_key=key,
         ocr_base_url=profile["base_url"],
+        ocr_reasoning_effort=profile.get("reasoning_effort") or "",
     ), int(profile["version"])
 
 
@@ -166,6 +167,11 @@ def configuration_snapshot(
         "max_tokens_budget": model_settings.ocr_max_tokens_budget,
         "concurrency": model_settings.ocr_concurrency,
         "effort": model_settings.ocr_effort,
+        **(
+            {"reasoning_effort": model_settings.ocr_reasoning_effort}
+            if model_settings.ocr_reasoning_effort
+            else {}
+        ),
         "review_policy": REVIEW_POLICY.copy(),
         "finding_policy_version": FINDING_POLICY_VERSION,
         "input_policy": input_policy(bool(project_limits["newline_filter_enabled"])),

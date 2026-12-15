@@ -126,3 +126,40 @@ it("编辑时留空密钥可以获取模型，并展示具体鉴权错误", asyn
   expect(catalogBody).toEqual({ profile_id: 7, provider: "openai", base_url: "https://model.test/v1", api_key: "" });
   expect(screen.getByLabelText("模型标识")).toHaveValue("model-a");
 });
+
+it("支持在模型表单中选择、展示并重置推理强度", async () => {
+  const writes: Record<string, unknown>[] = [];
+  let profiles: Record<string, unknown>[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+    if (String(url).includes("connection-checks")) return new Response("[]");
+    if (String(url).includes("model-profile-usage")) return new Response("{}");
+    if (String(url).includes("model-profiles") && options?.method === "POST") {
+      const body = JSON.parse(String(options.body));
+      writes.push(body);
+      const profile = { id: 3, enabled: 1, has_api_key: true, version: writes.length, ...body };
+      profiles = [profile];
+      return new Response(JSON.stringify(profile));
+    }
+    return new Response(JSON.stringify(profiles));
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter([{ path: "/", element: <SettingsPage token="" /> }]);
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("button", { name: "新增模型" }));
+  await user.type(screen.getByLabelText("配置名称"), "GLM 主力");
+  await user.type(screen.getByLabelText("模型标识"), "glm-5.4");
+  const effortSelect = screen.getByLabelText("推理强度");
+  fireEvent.mouseDown(effortSelect);
+  fireEvent.click(await screen.findByText("低（low）"));
+  await user.click(screen.getByRole("button", { name: "保存模型" }));
+  expect(await screen.findByText("推理: low")).toBeVisible();
+  expect(writes[0]).toMatchObject({ model: "glm-5.4", reasoning_effort: "low" });
+
+  await user.click(await screen.findByRole("button", { name: "编辑 GLM 主力" }));
+  fireEvent.mouseDown(screen.getByLabelText("推理强度"));
+  fireEvent.click(await screen.findByText("默认（跟随模型）"));
+  await user.click(screen.getByRole("button", { name: "保存模型" }));
+  expect(await screen.findByText("模型配置已更新")).toBeVisible();
+  expect(writes[1]).toMatchObject({ reasoning_effort: "" });
+});

@@ -116,7 +116,8 @@ def _public_revisions(rows: list[Any], kind: str) -> list[dict[str, Any]]:
         before = json.loads(row["before_json"] or "{}")
         after = json.loads(row["after_json"] or "{}")
         changes = []
-        fields = (CONFIG_FIELDS[kind][1] + (PRICE_FIELDS if kind == "model_profile" else ())
+        fields = (CONFIG_FIELDS[kind][1]
+                  + (PRICE_FIELDS + ("reasoning_effort",) if kind == "model_profile" else ())
                   + (("target_branches",) if kind == "repository" else ()))
         for field in fields:
             if before.get(field) == after.get(field):
@@ -161,7 +162,8 @@ def restore_config(
     if kind == "notification_target":
         return store.update_notification_target(object_id, values)
     values.pop("enabled", None)
-    # 旧版本创建于单价字段引入之前，恢复它应清除后续填入的单价。
+    # 旧版本创建于单价或推理强度字段引入之前，恢复它应重置为默认值。
     for field in PRICE_FIELDS:
         values.setdefault(field, "CNY" if field == "price_currency" else None)
+    values.setdefault("reasoning_effort", "")
     return store.update_model_profile(object_id, values)

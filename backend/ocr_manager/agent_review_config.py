@@ -57,6 +57,7 @@ class AgentReviewConfig:
     managed_pilot: bool = False
     enforce_token_budget: bool = True
     read_timeout_seconds: int | None = None
+    reasoning_effort: str = ""
 
     def snapshot(self, ocr_rule_sha256: str | None = None) -> str:
         """冻结执行参数与 Skill 版本，凭据可安全轮换而不影响身份。"""
@@ -73,6 +74,8 @@ class AgentReviewConfig:
             del values["enforce_token_budget"]
         if self.read_timeout_seconds is None:
             del values["read_timeout_seconds"]
+        if not self.reasoning_effort:
+            del values["reasoning_effort"]
         policy = POLICY
         if ocr_rule_sha256 is not None:
             values["ocr_rule_sha256"] = ocr_rule_sha256

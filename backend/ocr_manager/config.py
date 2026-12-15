@@ -39,6 +39,7 @@ class Settings:
     ocr_max_tokens_budget: int = 0
     ocr_concurrency: int = 4
     ocr_effort: str = "low"
+    ocr_reasoning_effort: str = ""
     review_language: str = "zh-CN"
     ocr_newline_filter_enabled: bool = False
     review_recovery_max_batches: int = 3

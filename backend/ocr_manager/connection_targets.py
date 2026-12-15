@@ -16,8 +16,11 @@ def connection_fingerprint(
 
     row: sqlite3.Row | None
     if kind == "model":
-        row = db.execute("SELECT provider,model,base_url,api_key_ciphertext FROM model_profiles "
-                         "WHERE id=?", (model_profile_id,)).fetchone()
+        row = db.execute(
+            "SELECT provider,model,base_url,api_key_ciphertext,reasoning_effort "
+            "FROM model_profiles WHERE id=?",
+            (model_profile_id,),
+        ).fetchone()
     elif kind == "feishu":
         if notification_target_id is None:
             repo = db.execute("SELECT feishu_target_id,feishu_webhook FROM repositories WHERE id=?",

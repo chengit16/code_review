@@ -7,13 +7,20 @@ import os
 import re
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from ocr_manager.config import Settings
 from ocr_manager.finding_policy import review_background
+from ocr_manager.model_reasoning_proxy import (
+    append_no_proxy_loopback,
+    normalize_reasoning_effort,
+    reasoning_effort_proxy,
+    resolve_openai_compatible_base_url,
+    validate_https_endpoint,
+)
 from ocr_manager.newline_filter import (
     VERIFIED_OCR_VERSION,
     prepare_filtered_preview,
@@ -85,10 +92,14 @@ def _ocr_environment(settings: Settings, home: Path) -> dict[str, str]:
 def _prepare_custom_provider(
     settings: Settings, env: dict[str, str], home: Path, timeout: float,
     execute: Command | None = None,
+    *,
+    endpoint_override: str | None = None,
 ) -> str:
     """OCR 使用 OpenAI 兼容协议读取自定义端点；只把非密钥 URL 写入隔离 HOME。"""
 
-    endpoint = _validated_model_endpoint(settings.ocr_base_url)
+    endpoint = endpoint_override if endpoint_override is not None else _validated_model_endpoint(
+        settings.ocr_base_url
+    )
     if not endpoint:
         return settings.ocr_provider
     provider = "managed-gateway"
@@ -109,24 +120,27 @@ def _prepare_custom_provider(
 def _validated_model_endpoint(base_url: str) -> str:
     """仅在真正测试或调用模型时检查自定义端点，保存草稿不受限制。"""
 
-    endpoint = base_url.strip().rstrip("/")
-    if not endpoint:
-        return ""
-    try:
-        parsed = urlparse(endpoint)
-        valid = (
-            parsed.scheme == "https"
-            and bool(parsed.hostname)
-            and parsed.username is None
-            and parsed.password is None
-            and not parsed.query
-            and not parsed.fragment
-        )
-    except ValueError:
-        valid = False
-    if not valid:
-        raise ValueError("OCR 自定义 Base URL 必须是无凭据的 HTTPS 地址")
-    return endpoint
+    return validate_https_endpoint(base_url)
+
+
+@contextmanager
+def _ocr_runtime_channel(
+    settings: Settings, env: dict[str, str], *, timeout_seconds: float
+) -> Iterator[tuple[dict[str, str], str | None]]:
+    """按需启动临时本地代理注入 reasoning_effort；未配置推理强度时直连原端点。"""
+
+    effort = normalize_reasoning_effort(settings.ocr_reasoning_effort)
+    if not effort:
+        yield env, None
+        return
+    upstream = resolve_openai_compatible_base_url(settings.ocr_provider, settings.ocr_base_url)
+    with reasoning_effort_proxy(
+        upstream, settings.ocr_api_key, effort, timeout_seconds=timeout_seconds
+    ) as proxy:
+        proxied_env = append_no_proxy_loopback(env)
+        proxied_env["OCR_LLM_TOKEN"] = proxy.local_token
+        proxied_env.pop("DASHSCOPE_API_KEY", None)
+        yield proxied_env, proxy.base_url
 
 
 def _prepare_review_language(
@@ -301,25 +315,36 @@ def check_model_connection(settings: Settings, run_dir: Path) -> None:
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     env = _ocr_environment(settings, home)
     timeout = min(max(settings.ocr_timeout_seconds, 10), 90)
-    provider = _prepare_custom_provider(settings, env, home, timeout)
-    # llm test 没有 provider/model 参数，先在本次诊断专用 HOME 中写入非密钥配置。
-    for args in (
-        ["config", "set", "provider", provider],
-        ["config", "set", "model", settings.ocr_model],
-        ["llm", "test"],
+    with _ocr_runtime_channel(settings, env, timeout_seconds=timeout) as (
+        run_env,
+        endpoint_override,
     ):
-        code, stderr = run_ocr_command([settings.ocr_command, *args], env, home, timeout)
-        if code:
-            if args[0] == "llm":
-                # 仅提取 HTTP 状态码，不把可能含密钥或服务响应的 stderr 写入数据库。
-                status = re.search(r"\b([45][0-9]{2})\s+[A-Za-z]", stderr)
-                detail = f"HTTP {status.group(1)}" if status else f"退出码 {code}"
-                if status and status.group(1) == "401":
-                    detail += "，API Key 鉴权失败，请检查密钥是否完整以及是否属于当前端点"
-                elif status and status.group(1) == "502":
-                    detail += "，模型网关或上游服务暂时不可用；这不是保存配置时的字段校验"
-                raise RuntimeError(f"OCR 模型连接测试失败（{detail}）")
-            raise RuntimeError("OCR 模型测试配置失败")
+        provider = _prepare_custom_provider(
+            settings, run_env, home, timeout, endpoint_override=endpoint_override
+        )
+        # llm test 没有 provider/model 参数，先在本次诊断专用 HOME 中写入非密钥配置。
+        for args in (
+            ["config", "set", "provider", provider],
+            ["config", "set", "model", settings.ocr_model],
+            ["llm", "test"],
+        ):
+            code, stderr = run_ocr_command([settings.ocr_command, *args], run_env, home, timeout)
+            if code:
+                if args[0] == "llm":
+                    # 仅提取 HTTP 状态码，不把可能含密钥或服务响应的 stderr 写入数据库。
+                    status = re.search(r"\b([45][0-9]{2})\s+[A-Za-z]", stderr)
+                    detail = f"HTTP {status.group(1)}" if status else f"退出码 {code}"
+                    if status and status.group(1) == "400" and settings.ocr_reasoning_effort:
+                        detail += (
+                            "，当前模型或端点可能不支持所选推理强度"
+                            f"（{settings.ocr_reasoning_effort}），请更换档位或设为默认"
+                        )
+                    elif status and status.group(1) == "401":
+                        detail += "，API Key 鉴权失败，请检查密钥是否完整以及是否属于当前端点"
+                    elif status and status.group(1) == "502":
+                        detail += "，模型网关或上游服务暂时不可用；这不是保存配置时的字段校验"
+                    raise RuntimeError(f"OCR 模型连接测试失败（{detail}）")
+                raise RuntimeError("OCR 模型测试配置失败")
 
 
 def _review_arguments(settings: Settings, checkout: Path, run_dir: Path, sha: str,
@@ -415,85 +440,102 @@ def run_review(
         global_dir = isolated_home / ".opencodereview"
         global_dir.mkdir(exist_ok=True, mode=0o700)
         (global_dir / "rule.json").write_text(global_rule, encoding="utf-8")
-    env = _ocr_environment(settings, isolated_home)
-    _prepare_review_language(settings, env, isolated_home, settings.ocr_timeout_seconds, configure)
-    provider = _prepare_custom_provider(
-        settings, env, isolated_home, settings.ocr_timeout_seconds, configure)
-    scope_analysis = _filter_scope(settings, configuration, env, checkout, run_dir, sha,
-                                   base_sha, scope_analysis)
-    if recovery_selection is not None:
-        code, _ = configuration.run([settings.ocr_command, "--version"], env, checkout,
-                                     "recovery-version")
-        version = (run_dir / "recovery-version.stdout.log").read_text().strip()
-        if code or not (version == VERIFIED_OCR_VERSION or
-                        version.startswith(VERIFIED_OCR_VERSION + " ")):
-            raise ReviewFailure("recovery_scope", "当前 OCR 版本未经补审子集验证，未调用模型")
-        from ocr_manager.recovery_budget import OCR_1129_MINIMUM
+    base_env = _ocr_environment(settings, isolated_home)
+    with _ocr_runtime_channel(
+        settings, base_env, timeout_seconds=settings.ocr_timeout_seconds
+    ) as (env, endpoint_override):
+        _prepare_review_language(
+            settings, env, isolated_home, settings.ocr_timeout_seconds, configure
+        )
+        provider = _prepare_custom_provider(
+            settings,
+            env,
+            isolated_home,
+            settings.ocr_timeout_seconds,
+            configure,
+            endpoint_override=endpoint_override,
+        )
+        scope_analysis = _filter_scope(settings, configuration, env, checkout, run_dir, sha,
+                                       base_sha, scope_analysis)
+        if recovery_selection is not None:
+            code, _ = configuration.run([settings.ocr_command, "--version"], env, checkout,
+                                         "recovery-version")
+            version = (run_dir / "recovery-version.stdout.log").read_text().strip()
+            if code or not (version == VERIFIED_OCR_VERSION or
+                            version.startswith(VERIFIED_OCR_VERSION + " ")):
+                raise ReviewFailure("recovery_scope", "当前 OCR 版本未经补审子集验证，未调用模型")
+            from ocr_manager.recovery_budget import OCR_1129_MINIMUM
 
-        if 0 < settings.ocr_max_tokens_budget < OCR_1129_MINIMUM:
-            raise ReviewFailure("budget_insufficient", "补审预算低于已验证执行器的最低启动估算，"
-                                "正式审核未调用模型；请先确认预算")
-    # 2. 预览和正式评审复用固定 SHA、规则、背景及模型参数，避免范围漂移。
-    base = _review_arguments(settings, checkout, run_dir, sha, base_sha, provider,
-                             project_rule, background)
-    # 3. 两次预览共享六十秒，精确集合核对通过后才使用过滤后数量检查限额。
-    preview_runner = ReviewCommands(run_ocr_command, run_dir, settings.ocr_api_key,
-                                    min(deadline, time.monotonic() + 60))
-
-    def run_preview(arguments: list[str], name: str) -> dict[str, Any]:
-        code, _ = preview_runner.run(
-            [*arguments, "--preview", "--output", str(run_dir / "preview.json")],
-            env, checkout, name)
-        if code:
-            raise ReviewFailure("preview", "OCR 预览失败，请查看受控诊断工件")
-        return read_preview(run_dir / "preview.json")
-
-    expected: set[str] | None = None
-    for name in ("preview", "result"):
-        if on_stage:
-            on_stage("preview" if name == "preview" else "review")
-        # 配置、预览和正式评审共用截止时间，所有退出路径保留脱敏诊断。
-        if name == "preview":
-            preview = run_preview(base, name)
-            if settings.ocr_newline_filter_enabled and scope_analysis is not None:
-                base, preview, expected = prepare_filtered_preview(
-                    checkout, run_dir, scope_analysis, preview, base,
-                    global_rule, project_rule, run_preview)
-            if recovery_selection is not None:
-                selected, remaining = recovery_selection
-                base, preview = subset_preview(checkout, run_dir, base, preview, selected,
-                                                remaining, global_rule, run_preview)
-                expected = remaining
-            if on_stage:
-                on_stage("scope_validation")
-            if settings.ocr_max_files and preview["reviewable_count"] > settings.ocr_max_files:
-                raise ReviewFailure("scope_limit", "可审查文件超过项目上限，未调用模型；"
-                                    f"选中 {preview['reviewable_count']} 个，上限 "
-                                    f"{settings.ocr_max_files} 个，请拆分范围或调整项目限额")
-            if preview["reviewable_count"] == 0:
-                # 只在明确的零文件预览下跳过，保留文件及排除原因供管理页查看。
-                payload = skipped_result(preview, sha, base_sha)
-                if expected is not None:
-                    assert scope_analysis is not None
-                    payload["input_filter"] = {"excluded_count": scope_analysis["excluded_count"]}
-                (run_dir / "result.json").write_text(
-                    json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+            if 0 < settings.ocr_max_tokens_budget < OCR_1129_MINIMUM:
+                raise ReviewFailure(
+                    "budget_insufficient",
+                    "补审预算低于已验证执行器的最低启动估算，正式审核未调用模型；请先确认预算",
                 )
-                return "skipped", payload
-        if name == "result":
-            # 4. 正式评审沿用最终预览的完整参数；原始 manifest 不得被平台修补。
-            returncode, _stderr = commands.run(
-                [*base, "--audience", "agent", "--output", str(run_dir / "result.json")],
+        # 2. 预览和正式评审复用固定 SHA、规则、背景及模型参数，避免范围漂移。
+        base = _review_arguments(settings, checkout, run_dir, sha, base_sha, provider,
+                                 project_rule, background)
+        # 3. 两次预览共享六十秒，精确集合核对通过后才使用过滤后数量检查限额。
+        preview_runner = ReviewCommands(run_ocr_command, run_dir, settings.ocr_api_key,
+                                        min(deadline, time.monotonic() + 60))
+
+        def run_preview(arguments: list[str], name: str) -> dict[str, Any]:
+            code, _ = preview_runner.run(
+                [*arguments, "--preview", "--output", str(run_dir / "preview.json")],
                 env, checkout, name)
+            if code:
+                raise ReviewFailure("preview", "OCR 预览失败，请查看受控诊断工件")
+            return read_preview(run_dir / "preview.json")
+
+        expected: set[str] | None = None
+        for name in ("preview", "result"):
             if on_stage:
-                on_stage("validation")
-            status, payload = _load_review_result(run_dir / "result.json", sha, base_sha,
-                                                  returncode)
-            if expected is not None:
-                validate_filtered_manifest(payload, expected)
+                on_stage("preview" if name == "preview" else "review")
+            # 配置、预览和正式评审共用截止时间，所有退出路径保留脱敏诊断。
+            if name == "preview":
+                preview = run_preview(base, name)
                 if settings.ocr_newline_filter_enabled and scope_analysis is not None:
-                    payload["input_filter"] = {"excluded_count": scope_analysis["excluded_count"]}
-            # 原始工件保持 OCR 输出；数据库结果补入同一输入的范围预览供管理页核对。
-            payload["preview"] = preview
-            return status, payload
+                    base, preview, expected = prepare_filtered_preview(
+                        checkout, run_dir, scope_analysis, preview, base,
+                        global_rule, project_rule, run_preview)
+                if recovery_selection is not None:
+                    selected, remaining = recovery_selection
+                    base, preview = subset_preview(checkout, run_dir, base, preview, selected,
+                                                    remaining, global_rule, run_preview)
+                    expected = remaining
+                if on_stage:
+                    on_stage("scope_validation")
+                if settings.ocr_max_files and preview["reviewable_count"] > settings.ocr_max_files:
+                    raise ReviewFailure("scope_limit", "可审查文件超过项目上限，未调用模型；"
+                                        f"选中 {preview['reviewable_count']} 个，上限 "
+                                        f"{settings.ocr_max_files} 个，请拆分范围或调整项目限额")
+                if preview["reviewable_count"] == 0:
+                    # 只在明确的零文件预览下跳过，保留文件及排除原因供管理页查看。
+                    payload = skipped_result(preview, sha, base_sha)
+                    if expected is not None:
+                        assert scope_analysis is not None
+                        payload["input_filter"] = {
+                            "excluded_count": scope_analysis["excluded_count"]
+                        }
+                    (run_dir / "result.json").write_text(
+                        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+                    )
+                    return "skipped", payload
+            if name == "result":
+                # 4. 正式评审沿用最终预览的完整参数；原始 manifest 不得被平台修补。
+                returncode, _stderr = commands.run(
+                    [*base, "--audience", "agent", "--output", str(run_dir / "result.json")],
+                    env, checkout, name)
+                if on_stage:
+                    on_stage("validation")
+                status, payload = _load_review_result(run_dir / "result.json", sha, base_sha,
+                                                      returncode)
+                if expected is not None:
+                    validate_filtered_manifest(payload, expected)
+                    if settings.ocr_newline_filter_enabled and scope_analysis is not None:
+                        payload["input_filter"] = {
+                            "excluded_count": scope_analysis["excluded_count"]
+                        }
+                # 原始工件保持 OCR 输出；数据库结果补入同一输入的范围预览供管理页核对。
+                payload["preview"] = preview
+                return status, payload
     raise ReviewFailure("result_format", "OCR 未返回结果")

@@ -115,6 +115,8 @@ def execute_recovery(store: Store, settings: Settings, task: dict[str, Any]) -> 
                 }
                 if (
                     any(snapshot.get(key) != value for key, value in actual.items())
+                    or (snapshot.get("reasoning_effort") or "")
+                    != model_settings.ocr_reasoning_effort
                     or snapshot["input_policy"]["filter_enabled"]
                     != model_settings.ocr_newline_filter_enabled
                 ):
