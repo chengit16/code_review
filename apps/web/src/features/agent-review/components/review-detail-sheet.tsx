@@ -100,7 +100,28 @@ export function ReviewDetailSheet({
                   Shadow 对照: {query.data.legacyJobId}
                 </Badge>
               ) : null}
+              {query.data.mode === 'PRIMARY' ||
+              query.data.publicationStatus !== 'SKIPPED' ? (
+                <Badge
+                  variant={
+                    query.data.publicationStatus === 'PUBLISHED'
+                      ? 'success'
+                      : query.data.publicationStatus === 'FAILED'
+                        ? 'destructive'
+                        : 'secondary'
+                  }
+                >
+                  回写: {query.data.publicationStatus}
+                </Badge>
+              ) : null}
             </div>
+
+            {query.data.publicationMessage &&
+            query.data.publicationStatus !== 'SKIPPED' ? (
+              <p className="rounded-lg border border-border bg-bg p-2 text-xs text-muted">
+                回写说明：{query.data.publicationMessage}
+              </p>
+            ) : null}
 
             {query.data.summary ? (
               <p className="rounded-lg border border-border bg-bg p-3 text-sm leading-relaxed">

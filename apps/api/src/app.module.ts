@@ -53,6 +53,7 @@ import { PrismaModule } from './platform/prisma';
             '*.accessToken',
             '*.refreshToken',
             '*.apiKey',
+            '*.gitlabToken',
           ],
           censor: '[REDACTED]',
         },

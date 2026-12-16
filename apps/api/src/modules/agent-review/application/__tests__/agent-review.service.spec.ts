@@ -12,6 +12,7 @@ import type {
   AgentReviewRepository,
 } from '../../domain/agent-review.repository';
 import type { ReviewExecutor } from '../../domain/review-executor.port';
+import type { ReviewPublisher } from '../../domain/review-publisher.port';
 import { AgentReviewService } from '../agent-review.service';
 
 class InMemoryAgentReviewRepository implements AgentReviewRepository {
@@ -118,16 +119,42 @@ class InMemoryAgentReviewRepository implements AgentReviewRepository {
     this.runs.set(run.id, run);
     return run;
   }
+
+  async savePublication(
+    id: string,
+    publication: {
+      status: string;
+      message: string | null;
+      publishedAt: Date | null;
+    },
+  ): Promise<void> {
+    const existing = this.runs.get(id);
+    if (existing === undefined) return;
+    this.runs.set(
+      id,
+      AgentReviewRun.restore({
+        ...existing.toJSON(),
+        publicationStatus: publication.status,
+        publicationMessage: publication.message,
+        publishedAt: publication.publishedAt,
+      }),
+    );
+  }
 }
 
 describe('AgentReviewService', () => {
   let repo: InMemoryAgentReviewRepository;
   let executeMock: ReturnType<typeof vi.fn<ReviewExecutor['execute']>>;
+  let publishMock: ReturnType<typeof vi.fn<ReviewPublisher['publish']>>;
   let service: AgentReviewService;
 
   beforeEach(() => {
     repo = new InMemoryAgentReviewRepository();
     executeMock = vi.fn<ReviewExecutor['execute']>();
+    publishMock = vi.fn<ReviewPublisher['publish']>().mockResolvedValue({
+      status: 'SKIPPED',
+      message: 'SHADOW 模式不触发外部回写',
+    });
     const schemeService = {
       resolveForExecution: vi.fn().mockResolvedValue({
         id: '11111111-1111-4111-8111-111111111111',
@@ -149,6 +176,7 @@ describe('AgentReviewService', () => {
     service = new AgentReviewService(
       repo,
       { execute: executeMock },
+      { publish: publishMock },
       schemeService,
     );
   });
@@ -171,6 +199,14 @@ describe('AgentReviewService', () => {
       repositoryPath: 'group/service',
       commitSha: 'abcdef123456',
       diffContent: '+++ b/src/query.ts\n+prisma.$queryRawUnsafe(sql);',
+      reviewRulesText: '严禁拼接原始 SQL 语句。',
+      contextFiles: [
+        {
+          path: 'src/query.ts',
+          content: 'export function run(sql: string) {}',
+        },
+      ],
+      mode: 'PRIMARY',
     });
 
     executeMock.mockResolvedValueOnce({
@@ -193,12 +229,30 @@ describe('AgentReviewService', () => {
         },
       ],
     });
+    publishMock.mockResolvedValueOnce({
+      status: 'PUBLISHED',
+      message: '已回写: feishu',
+    });
 
     const processed = await service.processNextQueuedRun('worker-1', 60_000);
     expect(processed).toEqual({ id: first.id, status: 'SUCCEEDED' });
+    expect(executeMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reviewRulesText: '严禁拼接原始 SQL 语句。',
+        contextFiles: [
+          {
+            path: 'src/query.ts',
+            content: 'export function run(sql: string) {}',
+          },
+        ],
+      }),
+    );
 
     const detail = await service.getDetail(first.id);
     expect(detail.status).toBe('SUCCEEDED');
+    expect(detail.publicationStatus).toBe('PUBLISHED');
+    expect(detail.publicationMessage).toBe('已回写: feishu');
+    expect(detail.publishedAt).not.toBeNull();
     expect(detail.findings).toHaveLength(1);
     expect(detail.findings[0]?.severity).toBe('HIGH');
 

@@ -12,7 +12,58 @@ import httpx
 
 LOGGER = logging.getLogger(__name__)
 MAX_DIFF_CHARS = 180_000
+MAX_CONTEXT_FILES = 8
+MAX_CONTEXT_FILE_CHARS = 16_000
 DEFAULT_TIMEOUT_SECONDS = 3.0
+
+
+def _collect_context_files(
+    checkout: Path,
+    diff_content: str,
+    *,
+    max_files: int = MAX_CONTEXT_FILES,
+    max_chars: int = MAX_CONTEXT_FILE_CHARS,
+) -> list[dict[str, str]]:
+    """从临时 worktree 采集变更文件的有界文本快照，供 Mastra readContextFile 工具调用。"""
+
+    root = checkout.resolve()
+    paths: list[str] = []
+    seen: set[str] = set()
+    for line in diff_content.splitlines():
+        if not line.startswith("+++ "):
+            continue
+        raw = line[4:].strip()
+        if raw == "/dev/null":
+            continue
+        rel = raw[2:] if raw.startswith("b/") else raw
+        rel = rel.lstrip("/")
+        if not rel or rel in seen:
+            continue
+        seen.add(rel)
+        paths.append(rel)
+        if len(paths) >= max_files:
+            break
+
+    snapshots: list[dict[str, str]] = []
+    for rel in paths:
+        target = (root / rel).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError:
+            continue
+        if not target.is_file():
+            continue
+        try:
+            raw_bytes = target.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw_bytes[:1024]:
+            continue
+        content = raw_bytes.decode("utf-8", errors="replace")
+        if len(content) > max_chars:
+            content = content[:max_chars] + "\n# [truncated]"
+        snapshots.append({"path": rel, "content": content})
+    return snapshots
 
 
 def _extract_unified_diff(checkout: Path, commit_sha: str, base_sha: str | None) -> str:
@@ -46,6 +97,7 @@ def dispatch_mastra_shadow(
     checkout: Path,
     base_sha: str | None,
     *,
+    review_rules_text: str | None = None,
     post: Any | None = None,
 ) -> bool:
     """
@@ -84,6 +136,11 @@ def dispatch_mastra_shadow(
         "mode": "SHADOW",
         "legacyJobId": str(job["id"]),
     }
+    if review_rules_text and review_rules_text.strip():
+        payload["reviewRulesText"] = review_rules_text.strip()[:20_000]
+    context_files = _collect_context_files(checkout, diff_content)
+    if context_files:
+        payload["contextFiles"] = context_files
     scheme_id = os.environ.get("OCR_MASTRA_SCHEME_ID", "").strip()
     if scheme_id:
         payload["schemeId"] = scheme_id

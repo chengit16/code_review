@@ -142,6 +142,8 @@ export class AgentReviewPrismaRepository implements AgentReviewRepository {
         sourceBranch: data.sourceBranch,
         targetBranch: data.targetBranch,
         diffContent: data.diffContent,
+        reviewRulesText: data.reviewRulesText,
+        contextFilesJson: data.contextFilesJson,
         mode: data.mode,
         status: data.status,
         legacyJobId: data.legacyJobId,
@@ -252,6 +254,24 @@ export class AgentReviewPrismaRepository implements AgentReviewRepository {
         },
       });
       return toReviewDetailProps(updated);
+    });
+  }
+
+  async savePublication(
+    runId: string,
+    publication: {
+      status: string;
+      message: string | null;
+      publishedAt: Date | null;
+    },
+  ): Promise<void> {
+    await this.prisma.agentReviewRun.update({
+      where: { id: runId },
+      data: {
+        publicationStatus: publication.status,
+        publicationMessage: publication.message,
+        publishedAt: publication.publishedAt,
+      },
     });
   }
 

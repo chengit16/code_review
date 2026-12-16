@@ -29,6 +29,8 @@ export interface AgentReviewRunProps {
   sourceBranch: string | null;
   targetBranch: string | null;
   diffContent: string;
+  reviewRulesText: string | null;
+  contextFilesJson: string | null;
   mode: ReviewRunMode;
   status: ReviewRunStatus;
   legacyJobId: string | null;
@@ -38,6 +40,9 @@ export interface AgentReviewRunProps {
   promptTokens: number | null;
   completionTokens: number | null;
   durationMs: number | null;
+  publicationStatus: string;
+  publicationMessage: string | null;
+  publishedAt: Date | null;
   workerId: string | null;
   leaseExpiresAt: Date | null;
   startedAt: Date | null;
@@ -64,6 +69,8 @@ export class AgentReviewRun {
     sourceBranch?: string | null;
     targetBranch?: string | null;
     diffContent: string;
+    reviewRulesText?: string | null;
+    contextFilesJson?: string | null;
     mode?: ReviewRunMode;
     legacyJobId?: string | null;
     now: Date;
@@ -91,6 +98,8 @@ export class AgentReviewRun {
       sourceBranch: input.sourceBranch?.trim() || null,
       targetBranch: input.targetBranch?.trim() || null,
       diffContent,
+      reviewRulesText: input.reviewRulesText?.trim() || null,
+      contextFilesJson: input.contextFilesJson ?? null,
       mode: input.mode ?? 'SHADOW',
       status: 'QUEUED',
       legacyJobId: input.legacyJobId?.trim() || null,
@@ -100,6 +109,9 @@ export class AgentReviewRun {
       promptTokens: null,
       completionTokens: null,
       durationMs: null,
+      publicationStatus: 'SKIPPED',
+      publicationMessage: null,
+      publishedAt: null,
       workerId: null,
       leaseExpiresAt: null,
       startedAt: null,
@@ -148,6 +160,14 @@ export class AgentReviewRun {
 
   get targetBranch(): string | null {
     return this.props.targetBranch;
+  }
+
+  get reviewRulesText(): string | null {
+    return this.props.reviewRulesText;
+  }
+
+  get contextFilesJson(): string | null {
+    return this.props.contextFilesJson;
   }
 
   /** 仅允许取消尚未开始执行的排队任务。 */

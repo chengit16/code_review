@@ -99,17 +99,22 @@ model AgentReviewRun {
   commitSha        String
   sourceBranch     String?
   targetBranch     String?
-  diffContent      String
-  mode             ReviewRunMode   @default(SHADOW)
-  status           ReviewRunStatus @default(QUEUED)
-  legacyJobId      String?
-  summary          String?
-  errorMessage     String?
-  modelUsed        String?
-  promptTokens     Int?
-  completionTokens Int?
-  durationMs       Int?
-  workerId         String?
+  diffContent        String
+  reviewRulesText    String?
+  contextFilesJson   String?
+  mode               ReviewRunMode   @default(SHADOW)
+  status             ReviewRunStatus @default(QUEUED)
+  legacyJobId        String?
+  summary            String?
+  errorMessage       String?
+  modelUsed          String?
+  promptTokens       Int?
+  completionTokens   Int?
+  durationMs         Int?
+  publicationStatus  String          @default("SKIPPED")
+  publicationMessage String?
+  publishedAt        DateTime?
+  workerId           String?
   leaseExpiresAt   DateTime?
   startedAt        DateTime?
   finishedAt       DateTime?

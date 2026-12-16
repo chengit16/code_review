@@ -19,6 +19,7 @@ beforeAll(async () => {
     { AgentSchemeService },
     { AgentReviewPrismaRepository },
     { MastraReviewExecutor },
+    { WebhookReviewPublisher },
     { AgentReviewService },
   ] = await Promise.all([
     import('../../platform/prisma/prisma.service'),
@@ -31,6 +32,9 @@ beforeAll(async () => {
       '../../modules/agent-review/infrastructure/agent-review.prisma.repository'
     ),
     import('../../modules/agent-review/infrastructure/mastra-review.executor'),
+    import(
+      '../../modules/agent-review/infrastructure/webhook-review.publisher'
+    ),
     import('../../modules/agent-review/application/agent-review.service'),
   ]);
 
@@ -41,6 +45,7 @@ beforeAll(async () => {
   reviewService = new AgentReviewService(
     new AgentReviewPrismaRepository(prisma),
     new MastraReviewExecutor(new MastraReviewEngine()),
+    new WebhookReviewPublisher(),
     schemeService,
   );
   await prisma.agentReviewFinding.deleteMany();
@@ -81,6 +86,14 @@ describe.skipIf(TEST_DB === undefined)(
         targetBranch: 'main',
         mode: 'SHADOW',
         legacyJobId: 'legacy-job-108',
+        reviewRulesText: '禁止原始 SQL 拼接，禁止保留调试 TODO。',
+        contextFiles: [
+          {
+            path: 'src/report.ts',
+            content:
+              'export function loadReport(id: string) {\n  return id;\n}\n',
+          },
+        ],
         diffContent: [
           'diff --git a/src/report.ts b/src/report.ts',
           '--- a/src/report.ts',
@@ -108,6 +121,10 @@ describe.skipIf(TEST_DB === undefined)(
       const detail = await reviewService.getDetail(run.id);
       expect(detail.status).toBe('SUCCEEDED');
       expect(detail.legacyJobId).toBe('legacy-job-108');
+      expect(detail.publicationStatus).toBe('SKIPPED');
+      expect(detail.reviewRulesText).toContain('禁止原始 SQL');
+      expect(detail.summary).toContain('已加载项目规则');
+      expect(detail.summary).toContain('附带 1 个上下文文件');
       expect(detail.findings.length).toBeGreaterThanOrEqual(2);
       expect(detail.findings.some((item) => item.severity === 'HIGH')).toBe(
         true,

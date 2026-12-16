@@ -50,5 +50,13 @@ export interface AgentReviewRepository {
     run: AgentReviewRun,
     findings: Omit<AgentReviewFindingProps, 'createdAt'>[],
   ): Promise<AgentReviewDetailProps>;
+  savePublication(
+    runId: string,
+    publication: {
+      status: string;
+      message: string | null;
+      publishedAt: Date | null;
+    },
+  ): Promise<void>;
   saveFailed(run: AgentReviewRun): Promise<AgentReviewRun>;
 }

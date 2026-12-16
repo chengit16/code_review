@@ -2,6 +2,11 @@ import type { FindingSeverity, ReasoningEffort } from '@ocr/shared';
 
 export const REVIEW_EXECUTOR = Symbol('REVIEW_EXECUTOR');
 
+export interface ReviewContextFileInput {
+  path: string;
+  content: string;
+}
+
 export interface ReviewExecutionInput {
   repositoryPath: string;
   mrIid: number | null;
@@ -9,6 +14,8 @@ export interface ReviewExecutionInput {
   sourceBranch: string | null;
   targetBranch: string | null;
   diffContent: string;
+  reviewRulesText: string | null;
+  contextFiles: ReviewContextFileInput[];
   scheme: {
     name: string;
     modelName: string;

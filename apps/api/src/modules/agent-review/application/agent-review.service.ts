@@ -14,8 +14,13 @@ import {
 } from '../domain/agent-review.repository';
 import {
   REVIEW_EXECUTOR,
+  type ReviewContextFileInput,
   type ReviewExecutor,
 } from '../domain/review-executor.port';
+import {
+  REVIEW_PUBLISHER,
+  type ReviewPublisher,
+} from '../domain/review-publisher.port';
 
 export interface EnqueueAgentReviewInput {
   schemeId?: string;
@@ -25,8 +30,27 @@ export interface EnqueueAgentReviewInput {
   sourceBranch?: string | null;
   targetBranch?: string | null;
   diffContent: string;
+  reviewRulesText?: string | null;
+  contextFiles?: ReviewContextFileInput[];
   mode?: ReviewRunMode;
   legacyJobId?: string | null;
+}
+
+function parseContextFiles(raw: string | null): ReviewContextFileInput[] {
+  if (raw === null || raw.trim().length === 0) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is ReviewContextFileInput =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as Record<string, unknown>).path === 'string' &&
+        typeof (item as Record<string, unknown>).content === 'string',
+    );
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -41,6 +65,8 @@ export class AgentReviewService {
     private readonly repository: AgentReviewRepository,
     @Inject(REVIEW_EXECUTOR)
     private readonly executor: ReviewExecutor,
+    @Inject(REVIEW_PUBLISHER)
+    private readonly publisher: ReviewPublisher,
     private readonly schemeService: AgentSchemeService,
   ) {}
 
@@ -71,6 +97,11 @@ export class AgentReviewService {
       sourceBranch: input.sourceBranch ?? null,
       targetBranch: input.targetBranch ?? null,
       diffContent: input.diffContent,
+      reviewRulesText: input.reviewRulesText ?? null,
+      contextFilesJson:
+        input.contextFiles !== undefined && input.contextFiles.length > 0
+          ? JSON.stringify(input.contextFiles)
+          : null,
       mode: input.mode ?? 'SHADOW',
       legacyJobId: input.legacyJobId ?? null,
       now: new Date(),
@@ -114,6 +145,8 @@ export class AgentReviewService {
         sourceBranch: claimed.sourceBranch,
         targetBranch: claimed.targetBranch,
         diffContent: claimed.diffContent,
+        reviewRulesText: claimed.reviewRulesText,
+        contextFiles: parseContextFiles(claimed.contextFilesJson),
         scheme: {
           name: scheme.name,
           modelName: scheme.modelName,
@@ -150,7 +183,23 @@ export class AgentReviewService {
         },
         new Date(),
       );
-      await this.repository.saveCompleted(completed, findings);
+      const saved = await this.repository.saveCompleted(completed, findings);
+      try {
+        const publishResult = await this.publisher.publish(saved);
+        await this.repository.savePublication(claimed.id, {
+          status: publishResult.status,
+          message: publishResult.message,
+          publishedAt: publishResult.status === 'PUBLISHED' ? new Date() : null,
+        });
+      } catch (publishError: unknown) {
+        const msg =
+          publishError instanceof Error ? publishError.message : '结果回写异常';
+        await this.repository.savePublication(claimed.id, {
+          status: 'FAILED',
+          message: msg.slice(0, 500),
+          publishedAt: null,
+        });
+      }
       return { id: claimed.id, status: 'SUCCEEDED' };
     } catch (error: unknown) {
       const message =

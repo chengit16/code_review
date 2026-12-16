@@ -64,6 +64,9 @@ export const envSchema = z.object({
   WORKER_LEASE_MS: z.coerce.number().int().positive().default(120_000),
   LEGACY_API_BASE_URL: z.string().url().optional(),
   INTERNAL_SHADOW_TOKEN: z.string().min(16).optional(),
+  MASTRA_FEISHU_WEBHOOK_URL: z.string().url().optional(),
+  MASTRA_GITLAB_BASE_URL: z.string().url().optional(),
+  MASTRA_GITLAB_TOKEN: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

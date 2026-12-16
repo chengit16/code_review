@@ -8,6 +8,11 @@ import {
 } from '@ocr/shared';
 import { z } from 'zod';
 import { env } from '../../config/env';
+import {
+  createReviewTools,
+  parseChangedFilesFromDiff,
+  type ReviewContextFile,
+} from './mastra-review.tools';
 
 const mastraFindingSchema = z.object({
   filePath: z.string().min(1),
@@ -33,6 +38,8 @@ export interface MastraReviewRequest {
   sourceBranch: string | null;
   targetBranch: string | null;
   diffContent: string;
+  reviewRulesText: string | null;
+  contextFiles: ReviewContextFile[];
   scheme: {
     name: string;
     modelName: string;
@@ -76,8 +83,18 @@ function buildReviewPrompt(input: MastraReviewRequest): string {
   ].filter((line): line is string => line !== null);
 
   return [
-    '请基于以下变更信息与 unified diff 执行代码评审，输出严格符合结构化契约的结果：',
+    '请按以下多步工作流执行代码评审，并最终输出严格符合结构化契约的结果：',
+    '1. 先调用 listChangedFiles 与 getReviewRules 获取变更文件清单与仓库规范；',
+    '2. 对存在疑点的文件调用 readContextFile 核验上下文，避免因缺少周边代码导致误报；',
+    '3. 仅输出高置信度、可执行的具体缺陷与修复建议。',
+    '',
     headerLines.join('\n'),
+    input.reviewRulesText && input.reviewRulesText.trim().length > 0
+      ? `\n仓库评审规则摘要：\n${input.reviewRulesText.slice(0, 2000)}`
+      : '',
+    input.contextFiles.length > 0
+      ? `\n已附带 ${input.contextFiles.length} 个变更文件的完整上下文快照，可通过 readContextFile 按需读取。`
+      : '',
     '',
     '```diff',
     input.diffContent,
@@ -149,10 +166,19 @@ function runDeterministicHeuristic(
     }
   }
 
+  const changedFiles = parseChangedFilesFromDiff(input.diffContent);
+  const rulesNote =
+    input.reviewRulesText && input.reviewRulesText.trim().length > 0
+      ? '（已加载项目规则）'
+      : '';
+  const contextNote =
+    input.contextFiles.length > 0
+      ? `，附带 ${input.contextFiles.length} 个上下文文件`
+      : '';
   const summary =
     findings.length === 0
-      ? `[Mastra Mock] 已完成 ${input.repositoryPath}（${input.commitSha.slice(0, 8)}）评审，未发现高危规则命中。`
-      : `[Mastra Mock] 已完成 ${input.repositoryPath}（${input.commitSha.slice(0, 8)}）评审，发现 ${findings.length} 项待关注问题。`;
+      ? `[Mastra Mock] 已完成 ${input.repositoryPath}（${input.commitSha.slice(0, 8)}）${changedFiles.length} 个变更文件评审${rulesNote}${contextNote}，未发现高危规则命中。`
+      : `[Mastra Mock] 已完成 ${input.repositoryPath}（${input.commitSha.slice(0, 8)}）${changedFiles.length} 个变更文件评审${rulesNote}${contextNote}，发现 ${findings.length} 项待关注问题。`;
 
   return {
     summary,
@@ -195,11 +221,18 @@ export class MastraReviewEngine {
       apiKey,
     });
 
+    const tools = createReviewTools({
+      diffContent: input.diffContent,
+      reviewRulesText: input.reviewRulesText,
+      contextFiles: input.contextFiles,
+    });
+
     const agent = new Agent({
       id: `ocr-review-${input.scheme.name}`,
       name: input.scheme.name,
       instructions: input.scheme.systemPrompt,
       model: provider.chatModel(input.scheme.modelName),
+      tools,
     });
 
     const effort = input.scheme.reasoningEffort.toLowerCase();

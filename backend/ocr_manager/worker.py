@@ -556,7 +556,21 @@ def review_job(store: Store, settings: Settings, job: dict[str, Any]) -> None:
         try:
             from ocr_manager.mastra_shadow import dispatch_mastra_shadow
 
-            dispatch_mastra_shadow(repository, job, checkout, base_sha)
+            merged_rules = "\n\n".join(
+                part.strip()
+                for part in (
+                    store.get_review_rule(None),
+                    store.get_review_rule(job["repository_id"]),
+                )
+                if part and part.strip()
+            )
+            dispatch_mastra_shadow(
+                repository,
+                job,
+                checkout,
+                base_sha,
+                review_rules_text=merged_rules or None,
+            )
         except Exception as error:
             LOGGER.warning(
                 "任务 %s 旁路派发 Mastra v2 失败，继续执行正式 OCR：%s",

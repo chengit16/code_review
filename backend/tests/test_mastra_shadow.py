@@ -101,6 +101,7 @@ def test_dispatch_posts_shadow_payload_with_internal_token(
         },
         tmp_path,
         base_sha,
+        review_rules_text="禁止遗留调试 TODO 注释",
         post=fake_post,
     )
     assert ok is True
@@ -110,6 +111,10 @@ def test_dispatch_posts_shadow_payload_with_internal_token(
     assert captured["json"]["legacyJobId"] == "99"
     assert captured["json"]["mrIid"] == 45
     assert "+// TODO: verify" in captured["json"]["diffContent"]
+    assert captured["json"]["reviewRulesText"] == "禁止遗留调试 TODO 注释"
+    assert captured["json"]["contextFiles"] == [
+        {"path": "app.ts", "content": "export const v = 2;\n// TODO: verify\n"}
+    ]
 
 
 def test_dispatch_swallows_network_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
