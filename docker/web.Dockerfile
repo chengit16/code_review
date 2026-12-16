@@ -1,7 +1,7 @@
 # 构建上下文是 workspace 根目录
 ARG NODE_IMAGE=node:24-alpine
 ARG NPM_REGISTRY=https://registry.npmmirror.com
-ARG PNPM_VERSION=12.9.1
+ARG PNPM_VERSION=11.20.0
 
 FROM ${NODE_IMAGE} AS base
 ARG NPM_REGISTRY

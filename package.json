@@ -2,7 +2,7 @@
   "name": "open-code-review",
   "version": "0.1.0",
   "private": true,
-  "packageManager": "pnpm@12.9.1",
+  "packageManager": "pnpm@11.20.0",
   "scripts": {
     "dev": "turbo run dev --ui=tui",
     "dev:api": "turbo run dev --filter @ocr/api",
