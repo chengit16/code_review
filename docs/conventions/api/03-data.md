@@ -3,9 +3,9 @@
 layer: 规范
 temporal: 约束未来
 expires: Prisma schema、SQL 规范、迁移或事务策略变化时
-watch: ["**/prisma/**"]
+watch: ["**/prisma/**", "**/src/platform/prisma/**"]
 scope: api
-rules: [DAT-1, DAT-2, DAT-3, DAT-4, DAT-5]
+rules: [DAT-1, DAT-2, DAT-3, DAT-4, DAT-5, DAT-6]
 ---
 
 # API 数据、SQL 与迁移
@@ -27,3 +27,4 @@ rules: [DAT-1, DAT-2, DAT-3, DAT-4, DAT-5]
 - **DAT-3** 事务边界由 `application` 用例层决定范围、由仓储实现内 `PrismaService.withTransaction` 执行；`controller` 禁止开启事务。
 - **DAT-4** 软删除只置 `deletedAt`，读路径默认过滤 `deletedAt: null`；`prisma/seed.ts` 必须幂等。
 - **DAT-5** 原生 SQL 必须使用 Prisma 参数化模板 `$queryRaw` / `$executeRaw`，严禁字符串拼接 SQL，禁止使用 `$queryRawUnsafe` 拼接用户输入。
+- **DAT-6** 混合演进期 Prisma 独占 `v2` schema（连接串带 `?schema=v2` 且 `PrismaPg` 显式传入 `DATABASE_SCHEMA`），严禁迁移或直写存量 `public` schema。

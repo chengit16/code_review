@@ -4,8 +4,9 @@ import { PrismaClient } from '../src/platform/prisma/generated/client';
 
 const connectionString =
   process.env.DATABASE_URL ?? 'postgresql://localhost:5432/placeholder';
+const schema = process.env.DATABASE_SCHEMA ?? 'v2';
 const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString }),
+  adapter: new PrismaPg({ connectionString }, { schema }),
 });
 
 const NOTES = [

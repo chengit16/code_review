@@ -276,4 +276,22 @@ describe('前端边界', () => {
       dir = parent;
     }
   });
+
+  it('新前端禁止引入 antd 或 @ant-design/*（UI-4）', () => {
+    const offenders: string[] = [];
+    for (const file of files) {
+      for (const spec of extractImports(file, read(file))) {
+        if (
+          spec === 'antd' ||
+          spec.startsWith('antd/') ||
+          spec.startsWith('@ant-design/')
+        ) {
+          offenders.push(
+            `[UI-4] ${file} -> ${spec}（新前端禁止引入 Ant Design）`,
+          );
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
 });

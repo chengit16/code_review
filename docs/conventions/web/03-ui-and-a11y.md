@@ -3,9 +3,9 @@
 layer: 规范
 temporal: 约束未来
 expires: Web 样式方案、Tailwind 写法或无障碍标准变化时
-watch: ["**/src/styles/**", "**/src/components/ui/**", "**/src/features/**/components/**", "**/src/app/**/*.tsx", "**/postcss.config.mjs"]
+watch: ["**/components.json", "**/src/styles/**", "**/src/components/ui/**", "**/src/features/**/components/**", "**/src/app/**/*.tsx", "**/postcss.config.mjs"]
 scope: web
-rules: [UI-1, UI-2, UI-3]
+rules: [UI-1, UI-2, UI-3, UI-4]
 ---
 
 # Web 样式与无障碍
@@ -38,3 +38,4 @@ className={cn(
 - **UI-1** 样式统一使用 Tailwind CSS v4 工具类与 `globals.css` 语义 `@theme` 变量；禁止用内联 `style` 代替常规布局。
 - **UI-2** `components/ui/` 保持无业务语义，严禁 import `features/`；交互表单必须配 `label[htmlFor]` 与 `role="alert"` 错误播报。
 - **UI-3** 超 80 列或跨职责的 Tailwind 类名必须使用 `cn()` 分组换行，禁止单行堆叠长类名字符串。
+- **UI-4** `components/ui/` 采用 shadcn/ui + Tailwind CSS v4 + Radix UI + CVA 风格原语，严禁在 `apps/web` 中引入 `antd` 或 `@ant-design/*`（Ant Design 6 仅限存量 `frontend/`）。

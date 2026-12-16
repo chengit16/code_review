@@ -15,15 +15,15 @@ beforeAll(async () => {
   ]);
   prisma = new PrismaService();
   repository = new NotePrismaRepository(prisma);
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE "Note"');
+  await prisma.note.deleteMany();
 });
 
 beforeEach(async () => {
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE "Note"');
+  await prisma.note.deleteMany();
 });
 
 afterAll(async () => {
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE "Note"');
+  await prisma.note.deleteMany();
   await prisma.$disconnect();
 });
 
@@ -65,5 +65,18 @@ describe.skipIf(TEST_DB === undefined)('NotePrismaRepository（真库）', () =>
     ).rejects.toThrow('boom');
 
     expect(await prisma.note.count()).toBe(0);
+  });
+
+  it('写入物理落库到隔离 schema（v2），不触碰 public schema', async () => {
+    await repository.create({ title: 'schema-check', body: '' });
+    const rows = await prisma.$queryRaw<Array<{ table_schema: string }>>`
+      SELECT table_schema
+      FROM information_schema.tables
+      WHERE table_name = 'notes'
+        AND table_schema NOT IN ('pg_catalog', 'information_schema')
+    `;
+    expect(rows.map((item) => item.table_schema)).toEqual([
+      process.env.DATABASE_SCHEMA ?? 'v2',
+    ]);
   });
 });

@@ -170,4 +170,16 @@ describe('架构约束', () => {
       .flatMap((file) => scanDirtyComments(file, read(file)));
     expect(offenders).toEqual([]);
   });
+
+  it('Prisma 适配器与种子脚本显式绑定隔离 schema（DAT-6）', () => {
+    const service = read('platform/prisma/prisma.service.ts');
+    const seed = readFileSync(join(process.cwd(), 'prisma', 'seed.ts'), 'utf8');
+    const envExample = readFileSync(
+      join(process.cwd(), '.env.example'),
+      'utf8',
+    );
+    expect(service).toContain('schema: env.DATABASE_SCHEMA');
+    expect(seed).toContain('{ schema }');
+    expect(envExample).toMatch(/^DATABASE_SCHEMA=v2$/m);
+  });
 });

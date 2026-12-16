@@ -43,10 +43,11 @@ rules: [OPS-1, DOC-1, DOC-2, PROC-1, PROC-2, PROC-3, PROC-4]
 | SEC-1 / SEC-2 / SEC-3                                                                            | `http-security.spec.ts` + `e2e/auth.spec.ts`     | 机检 |
 | DOC-1 / DOC-2                                                                                    | `docs.spec.ts`                                   | 机检 |
 | WS-1 / WS-2                                                                                      | `turbo.json` + `pnpm sync:contract`              | 机检 |
-| ARC-1 / ARC-2 / ARC-3 / FE-1 / FE-2 / FE-3 / FE-4 / WAPI-1 / UI-1 / UI-2                         | `architecture.spec.ts` + `boundaries.spec.ts`    | 机检 |
+| ARC-1 / ARC-2 / ARC-3 / FE-1 / FE-2 / FE-3 / FE-4 / WAPI-1 / WAPI-4 / UI-1 / UI-2 / UI-4         | `architecture.spec.ts` + `boundaries.spec.ts`    | 机检 |
 | ARC-4 / ARC-5 / FE-5 / WAPI-2 / WAPI-3 / UI-3 / COMP-1 / COMP-2 / COMP-3 / ERR-1 / ERR-2 / ERR-3 | PR Review + `note-form.spec.tsx`                 | 人工 |
 | API-1 / API-2 / API-3 / API-4                                                                    | `e2e/app.spec.ts` + `pnpm export:openapi`        | 机检 |
 | DAT-1 / DAT-2 / DAT-3 / DAT-4 / DAT-5                                                            | PR Review + `prisma migrate status`              | 人工 |
+| DAT-6                                                                                            | `architecture.spec.ts` + `pnpm test:db`          | 机检 |
 | ATEST-1 / ATEST-2 / ATEST-3 / WTEST-1 / WTEST-2 / WTEST-3                                        | `vitest` + `env-example.spec.ts` + `env.spec.ts` | 机检 |
 | ARUN-1 / ARUN-2 / WRUN-1 / WRUN-2                                                                | `env.ts` + `env.spec.ts`                         | 机检 |
 
