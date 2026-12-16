@@ -18,8 +18,25 @@ export interface AgentReviewListFilter extends PageQuery {
   repositoryPath?: string;
 }
 
+export interface AgentReviewMetrics {
+  totalRuns: number;
+  shadowRuns: number;
+  primaryRuns: number;
+  queuedRuns: number;
+  runningRuns: number;
+  succeededRuns: number;
+  failedRuns: number;
+  successRate: number;
+  avgDurationMs: number | null;
+  totalFindings: number;
+  avgFindingsPerRun: number;
+  totalPromptTokens: number;
+  totalCompletionTokens: number;
+}
+
 export interface AgentReviewRepository {
   list(filter: AgentReviewListFilter): Promise<Page<AgentReviewRun>>;
+  summarizeMetrics(): Promise<AgentReviewMetrics>;
   findById(id: string): Promise<AgentReviewRun | null>;
   findDetailById(id: string): Promise<AgentReviewDetailProps | null>;
   saveQueued(run: AgentReviewRun): Promise<AgentReviewRun>;

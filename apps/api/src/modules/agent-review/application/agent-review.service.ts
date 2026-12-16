@@ -9,6 +9,7 @@ import {
 import {
   AGENT_REVIEW_REPOSITORY,
   type AgentReviewListFilter,
+  type AgentReviewMetrics,
   type AgentReviewRepository,
 } from '../domain/agent-review.repository';
 import {
@@ -45,6 +46,10 @@ export class AgentReviewService {
 
   list(filter: AgentReviewListFilter): Promise<Page<AgentReviewRun>> {
     return this.repository.list(filter);
+  }
+
+  getMetrics(): Promise<AgentReviewMetrics> {
+    return this.repository.summarizeMetrics();
   }
 
   async getDetail(id: string): Promise<AgentReviewDetailProps> {

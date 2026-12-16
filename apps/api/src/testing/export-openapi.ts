@@ -39,6 +39,7 @@ function assertContract(document: OpenAPIObject): void {
     'CreateAgentReviewDto',
     'AgentReviewRunResponseDto',
     'AgentReviewDetailResponseDto',
+    'AgentReviewMetricsResponseDto',
     'AgentReviewPageResponseDto',
     'AuditEventPageResponseDto',
   ]) {

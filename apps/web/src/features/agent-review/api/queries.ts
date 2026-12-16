@@ -1,7 +1,11 @@
 import type { ReviewRunStatus } from '@ocr/shared';
 import { queryOptions } from '@tanstack/react-query';
 import { apiClient, type Client } from '@/lib/api';
-import { getAgentReview, listAgentReviews } from '@/lib/api-client';
+import {
+  getAgentReview,
+  getAgentReviewMetrics,
+  listAgentReviews,
+} from '@/lib/api-client';
 import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import { getJobApiJobsJobIdGet } from '@/lib/legacy-api-client';
 import { agentReviewKeys } from './keys';
@@ -38,6 +42,19 @@ export const agentReviewDetailQuery = (
       });
       if (error !== undefined || data === undefined) {
         throw error ?? new Error('评审任务详情响应为空');
+      }
+      return data;
+    },
+    retry: false,
+  });
+
+export const agentReviewMetricsQuery = (client: Client = apiClient) =>
+  queryOptions({
+    queryKey: agentReviewKeys.metrics(),
+    queryFn: async () => {
+      const { data, error } = await getAgentReviewMetrics({ client });
+      if (error !== undefined || data === undefined) {
+        throw error ?? new Error('Mastra 指标响应为空');
       }
       return data;
     },

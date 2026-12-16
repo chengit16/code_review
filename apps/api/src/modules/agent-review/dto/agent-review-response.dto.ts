@@ -71,3 +71,23 @@ export const agentReviewPageResponseSchema = z.object({
 export class AgentReviewPageResponseDto extends createZodDto(
   agentReviewPageResponseSchema,
 ) {}
+
+export const agentReviewMetricsResponseSchema = z.object({
+  totalRuns: z.number().int(),
+  shadowRuns: z.number().int(),
+  primaryRuns: z.number().int(),
+  queuedRuns: z.number().int(),
+  runningRuns: z.number().int(),
+  succeededRuns: z.number().int(),
+  failedRuns: z.number().int(),
+  successRate: z.number(),
+  avgDurationMs: z.number().int().nullable(),
+  totalFindings: z.number().int(),
+  avgFindingsPerRun: z.number(),
+  totalPromptTokens: z.number().int(),
+  totalCompletionTokens: z.number().int(),
+});
+
+export class AgentReviewMetricsResponseDto extends createZodDto(
+  agentReviewMetricsResponseSchema,
+) {}

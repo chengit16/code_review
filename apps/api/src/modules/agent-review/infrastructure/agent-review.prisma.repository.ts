@@ -8,6 +8,7 @@ import type {
 } from '../domain/agent-review-run.entity';
 import type {
   AgentReviewListFilter,
+  AgentReviewMetrics,
   AgentReviewRepository,
 } from '../domain/agent-review.repository';
 import { toReviewDetailProps, toReviewRunDomain } from './agent-review.mapper';
@@ -46,6 +47,66 @@ export class AgentReviewPrismaRepository implements AgentReviewRepository {
       page: filter.page,
       pageSize: filter.pageSize,
       total,
+    };
+  }
+
+  async summarizeMetrics(): Promise<AgentReviewMetrics> {
+    const [statusGroups, modeGroups, aggregate, totalFindings] =
+      await Promise.all([
+        this.prisma.agentReviewRun.groupBy({
+          by: ['status'],
+          _count: { _all: true },
+        }),
+        this.prisma.agentReviewRun.groupBy({
+          by: ['mode'],
+          _count: { _all: true },
+        }),
+        this.prisma.agentReviewRun.aggregate({
+          _avg: { durationMs: true },
+          _sum: { promptTokens: true, completionTokens: true },
+        }),
+        this.prisma.agentReviewFinding.count(),
+      ]);
+
+    const byStatus = new Map(
+      statusGroups.map((item) => [item.status, item._count._all]),
+    );
+    const byMode = new Map(
+      modeGroups.map((item) => [item.mode, item._count._all]),
+    );
+
+    const queuedRuns = byStatus.get('QUEUED') ?? 0;
+    const runningRuns = byStatus.get('RUNNING') ?? 0;
+    const succeededRuns = byStatus.get('SUCCEEDED') ?? 0;
+    const failedRuns = byStatus.get('FAILED') ?? 0;
+    const cancelledRuns = byStatus.get('CANCELLED') ?? 0;
+    const totalRuns =
+      queuedRuns + runningRuns + succeededRuns + failedRuns + cancelledRuns;
+    const terminalCount = succeededRuns + failedRuns;
+
+    return {
+      totalRuns,
+      shadowRuns: byMode.get('SHADOW') ?? 0,
+      primaryRuns: byMode.get('PRIMARY') ?? 0,
+      queuedRuns,
+      runningRuns,
+      succeededRuns,
+      failedRuns,
+      successRate:
+        terminalCount === 0
+          ? 0
+          : Number((succeededRuns / terminalCount).toFixed(4)),
+      avgDurationMs:
+        aggregate._avg.durationMs === null
+          ? null
+          : Math.round(aggregate._avg.durationMs),
+      totalFindings,
+      avgFindingsPerRun:
+        succeededRuns === 0
+          ? 0
+          : Number((totalFindings / succeededRuns).toFixed(2)),
+      totalPromptTokens: aggregate._sum.promptTokens ?? 0,
+      totalCompletionTokens: aggregate._sum.completionTokens ?? 0,
     };
   }
 

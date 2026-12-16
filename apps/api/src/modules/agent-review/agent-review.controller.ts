@@ -21,10 +21,12 @@ import type {
   AgentReviewDetailProps,
   AgentReviewRun,
 } from './domain/agent-review-run.entity';
+import type { AgentReviewMetrics } from './domain/agent-review.repository';
 import { AgentReviewIdParamDto } from './dto/agent-review-id-param.dto';
 import { AgentReviewQueryDto } from './dto/agent-review-query.dto';
 import {
   AgentReviewDetailResponseDto,
+  AgentReviewMetricsResponseDto,
   AgentReviewPageResponseDto,
   AgentReviewRunResponseDto,
 } from './dto/agent-review-response.dto';
@@ -45,6 +47,17 @@ export class AgentReviewController {
   @ApiOkResponse({ type: AgentReviewPageResponseDto })
   list(@Query() query: AgentReviewQueryDto): Promise<Page<AgentReviewRun>> {
     return this.service.list(query);
+  }
+
+  @Public()
+  @Get('metrics')
+  @ApiOperation({
+    operationId: 'getAgentReviewMetrics',
+    summary: '汇总 Mastra 影子与主审运行指标，支撑切流决策',
+  })
+  @ApiOkResponse({ type: AgentReviewMetricsResponseDto })
+  metrics(): Promise<AgentReviewMetrics> {
+    return this.service.getMetrics();
   }
 
   @Public()

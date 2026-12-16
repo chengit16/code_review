@@ -3,8 +3,13 @@ import {
   ArrowRight,
   Bot,
   FileCode2,
+  FolderGit2,
+  History,
   ListChecks,
+  MessageSquareText,
+  Settings,
   ShieldAlert,
+  Wrench,
 } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
@@ -36,9 +41,21 @@ const ENTRY_CARDS = [
     icon: ShieldAlert,
   },
   {
+    href: '/issues',
+    title: '待跟进问题',
+    description: '跨任务去重问题清单、人工确认修复与状态流转',
+    icon: Wrench,
+  },
+  {
+    href: '/feedback',
+    title: '反馈与有效性分析',
+    description: '提交优化反馈单、查看反馈质量统计与近 7/14/30 天有效性分析',
+    icon: MessageSquareText,
+  },
+  {
     href: '/agent-reviews',
     title: 'Mastra 代码评审',
-    description: '触发异步评审、审查结构化 Findings 与 Shadow 双栏对照',
+    description: '切流准入指标、触发异步评审与 Shadow 双栏对照',
     icon: FileCode2,
   },
   {
@@ -46,6 +63,24 @@ const ENTRY_CARDS = [
     title: 'Agent 评审方案',
     description: '管理模型网关、推理强度、密钥变量名与系统提示词方案',
     icon: Bot,
+  },
+  {
+    href: '/repositories',
+    title: '仓库配置',
+    description: '查看已接入 GitLab 项目、Webhook 入口与生效配置快照',
+    icon: FolderGit2,
+  },
+  {
+    href: '/settings',
+    title: '系统设置',
+    description: '集中查看与切换模型档案、飞书通知目标及评审规则',
+    icon: Settings,
+  },
+  {
+    href: '/audit-logs',
+    title: '审计与配置历史',
+    description: '查看 v2 控制面持久化审计、存量审计与脱敏配置差异',
+    icon: History,
   },
 ] as const;
 

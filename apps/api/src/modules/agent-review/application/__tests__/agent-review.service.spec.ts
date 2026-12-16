@@ -8,6 +8,7 @@ import {
 } from '../../domain/agent-review-run.entity';
 import type {
   AgentReviewListFilter,
+  AgentReviewMetrics,
   AgentReviewRepository,
 } from '../../domain/agent-review.repository';
 import type { ReviewExecutor } from '../../domain/review-executor.port';
@@ -26,6 +27,35 @@ class InMemoryAgentReviewRepository implements AgentReviewRepository {
       page: filter.page,
       pageSize: filter.pageSize,
       total: items.length,
+    };
+  }
+
+  async summarizeMetrics(): Promise<AgentReviewMetrics> {
+    const all = [...this.runs.values()].map((item) => item.toJSON());
+    const succeededRuns = all.filter((r) => r.status === 'SUCCEEDED').length;
+    const failedRuns = all.filter((r) => r.status === 'FAILED').length;
+    const totalFindings = [...this.findings.values()].reduce(
+      (sum, list) => sum + list.length,
+      0,
+    );
+    return {
+      totalRuns: all.length,
+      shadowRuns: all.filter((r) => r.mode === 'SHADOW').length,
+      primaryRuns: all.filter((r) => r.mode === 'PRIMARY').length,
+      queuedRuns: all.filter((r) => r.status === 'QUEUED').length,
+      runningRuns: all.filter((r) => r.status === 'RUNNING').length,
+      succeededRuns,
+      failedRuns,
+      successRate:
+        succeededRuns + failedRuns === 0
+          ? 0
+          : succeededRuns / (succeededRuns + failedRuns),
+      avgDurationMs: null,
+      totalFindings,
+      avgFindingsPerRun:
+        succeededRuns === 0 ? 0 : totalFindings / succeededRuns,
+      totalPromptTokens: 0,
+      totalCompletionTokens: 0,
     };
   }
 

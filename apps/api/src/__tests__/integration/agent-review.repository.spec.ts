@@ -112,6 +112,13 @@ describe.skipIf(TEST_DB === undefined)(
       expect(detail.findings.some((item) => item.severity === 'HIGH')).toBe(
         true,
       );
+
+      const metrics = await reviewService.getMetrics();
+      expect(metrics.totalRuns).toBe(1);
+      expect(metrics.shadowRuns).toBe(1);
+      expect(metrics.succeededRuns).toBe(1);
+      expect(metrics.successRate).toBe(1);
+      expect(metrics.totalFindings).toBeGreaterThanOrEqual(2);
     });
   },
 );
