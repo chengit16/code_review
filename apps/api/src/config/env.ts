@@ -62,6 +62,8 @@ export const envSchema = z.object({
   MASTRA_DEFAULT_API_KEY: z.string().optional(),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(3_000),
   WORKER_LEASE_MS: z.coerce.number().int().positive().default(120_000),
+  LEGACY_API_BASE_URL: z.string().url().optional(),
+  INTERNAL_SHADOW_TOKEN: z.string().min(16).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

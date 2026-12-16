@@ -42,6 +42,7 @@ import { PrismaModule } from './platform/prisma';
             'req.headers.authorization',
             'req.headers.cookie',
             'req.headers["x-csrf-token"]',
+            'req.headers["x-internal-token"]',
             'res.headers["set-cookie"]',
             'req.body.password',
             'req.body.refreshToken',

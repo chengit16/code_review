@@ -13,8 +13,10 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { parseProblemDetails } from '@/lib/api';
 import { agentReviewDetailQuery } from '../api/queries';
+import { ShadowComparisonPanel } from './shadow-comparison-panel';
 
 const SEVERITY_VARIANT: Record<FindingSeverity, BadgeProps['variant']> = {
   CRITICAL: 'destructive',
@@ -39,9 +41,22 @@ export function ReviewDetailSheet({
     enabled: runId !== null,
   });
 
+  const legacyJobNumber =
+    query.data?.legacyJobId !== null &&
+    query.data?.legacyJobId !== undefined &&
+    /^\d+$/.test(query.data.legacyJobId)
+      ? Number(query.data.legacyJobId)
+      : null;
+
   return (
     <Sheet onOpenChange={onOpenChange} open={runId !== null}>
-      <SheetContent className="overflow-y-auto">
+      <SheetContent
+        className={
+          legacyJobNumber === null
+            ? 'overflow-y-auto'
+            : 'max-w-4xl overflow-y-auto'
+        }
+      >
         <SheetHeader>
           <SheetTitle>Mastra 评审详情</SheetTitle>
           <SheetDescription>
@@ -104,46 +119,103 @@ export function ReviewDetailSheet({
 
             <Separator />
 
-            <section className="space-y-3">
-              <h4 className="text-sm font-semibold">
-                结构化 Findings（{query.data.findings.length}）
-              </h4>
+            {legacyJobNumber === null ? (
+              <section className="space-y-3">
+                <h4 className="text-sm font-semibold">
+                  结构化 Findings（{query.data.findings.length}）
+                </h4>
 
-              {query.data.findings.length === 0 ? (
-                <p className="text-sm text-muted">本次评审未产出问题项。</p>
-              ) : (
-                <div className="space-y-3">
-                  {query.data.findings.map((finding) => (
-                    <article
-                      className="space-y-2 rounded-lg border border-border bg-bg p-3"
-                      key={finding.id}
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={SEVERITY_VARIANT[finding.severity]}>
-                          {finding.severity}
-                        </Badge>
-                        <Badge variant="outline">{finding.category}</Badge>
-                        <span className="font-mono text-xs text-muted">
-                          {finding.filePath}
-                          {finding.lineStart === null
-                            ? ''
-                            : `:${finding.lineStart}`}
-                        </span>
-                      </div>
-                      <h5 className="text-sm font-medium">{finding.title}</h5>
-                      <p className="text-xs leading-relaxed text-muted">
-                        {finding.description}
-                      </p>
-                      {finding.suggestion ? (
-                        <p className="rounded bg-secondary/70 p-2 text-xs text-foreground">
-                          修复建议：{finding.suggestion}
+                {query.data.findings.length === 0 ? (
+                  <p className="text-sm text-muted">本次评审未产出问题项。</p>
+                ) : (
+                  <div className="space-y-3">
+                    {query.data.findings.map((finding) => (
+                      <article
+                        className="space-y-2 rounded-lg border border-border bg-bg p-3"
+                        key={finding.id}
+                      >
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant={SEVERITY_VARIANT[finding.severity]}>
+                            {finding.severity}
+                          </Badge>
+                          <Badge variant="outline">{finding.category}</Badge>
+                          <span className="font-mono text-xs text-muted">
+                            {finding.filePath}
+                            {finding.lineStart === null
+                              ? ''
+                              : `:${finding.lineStart}`}
+                          </span>
+                        </div>
+                        <h5 className="text-sm font-medium">{finding.title}</h5>
+                        <p className="text-xs leading-relaxed text-muted">
+                          {finding.description}
                         </p>
-                      ) : null}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
+                        {finding.suggestion ? (
+                          <p className="rounded bg-secondary/70 p-2 text-xs text-foreground">
+                            修复建议：{finding.suggestion}
+                          </p>
+                        ) : null}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : (
+              <Tabs defaultValue="findings">
+                <TabsList>
+                  <TabsTrigger value="findings">
+                    Mastra Findings（{query.data.findings.length}）
+                  </TabsTrigger>
+                  <TabsTrigger value="shadow">
+                    Shadow 双栏对比（#{legacyJobNumber}）
+                  </TabsTrigger>
+                </TabsList>
+                <TabsContent value="findings">
+                  {query.data.findings.length === 0 ? (
+                    <p className="text-sm text-muted">本次评审未产出问题项。</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {query.data.findings.map((finding) => (
+                        <article
+                          className="space-y-2 rounded-lg border border-border bg-bg p-3"
+                          key={finding.id}
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={SEVERITY_VARIANT[finding.severity]}>
+                              {finding.severity}
+                            </Badge>
+                            <Badge variant="outline">{finding.category}</Badge>
+                            <span className="font-mono text-xs text-muted">
+                              {finding.filePath}
+                              {finding.lineStart === null
+                                ? ''
+                                : `:${finding.lineStart}`}
+                            </span>
+                          </div>
+                          <h5 className="text-sm font-medium">
+                            {finding.title}
+                          </h5>
+                          <p className="text-xs leading-relaxed text-muted">
+                            {finding.description}
+                          </p>
+                          {finding.suggestion ? (
+                            <p className="rounded bg-secondary/70 p-2 text-xs text-foreground">
+                              修复建议：{finding.suggestion}
+                            </p>
+                          ) : null}
+                        </article>
+                      ))}
+                    </div>
+                  )}
+                </TabsContent>
+                <TabsContent value="shadow">
+                  <ShadowComparisonPanel
+                    legacyJobId={legacyJobNumber}
+                    run={query.data}
+                  />
+                </TabsContent>
+              </Tabs>
+            )}
           </div>
         )}
       </SheetContent>

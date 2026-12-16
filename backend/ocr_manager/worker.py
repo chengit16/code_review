@@ -552,6 +552,17 @@ def review_job(store: Store, settings: Settings, job: dict[str, Any]) -> None:
                 type(error).__name__,
                 exc_info=True,
             )
+        # 混合演进期可选旁路：配置 OCR_MASTRA_API_URL 时同步派发 Mastra v2 影子评审，故障完全隔离。
+        try:
+            from ocr_manager.mastra_shadow import dispatch_mastra_shadow
+
+            dispatch_mastra_shadow(repository, job, checkout, base_sha)
+        except Exception as error:
+            LOGGER.warning(
+                "任务 %s 旁路派发 Mastra v2 失败，继续执行正式 OCR：%s",
+                job["id"],
+                type(error).__name__,
+            )
 
         def record_stage(stage: str) -> None:
             set_job_stage(store, job["id"], stage)

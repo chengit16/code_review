@@ -38,29 +38,67 @@ const tokens = {
 describe('JwtAuthGuard', () => {
   const guard = new JwtAuthGuard(new Reflector(), tokens);
 
-  it('@Public 路由直接放行', () => {
+  it('@Public 路由直接放行', async () => {
     const handler = (): void => undefined;
     Reflect.defineMetadata(IS_PUBLIC_KEY, true, handler);
-    expect(guard.canActivate(contextWith({}, handler))).toBe(true);
+    await expect(guard.canActivate(contextWith({}, handler))).resolves.toBe(
+      true,
+    );
   });
 
-  it('缺少或非法令牌返回 401 Problem Details 码', () => {
-    expect(() => guard.canActivate(contextWith({ headers: {} }))).toThrow(
-      UnauthorizedException,
-    );
-    expect(() =>
+  it('缺少或非法令牌返回 401 Problem Details 码', async () => {
+    await expect(
+      guard.canActivate(contextWith({ headers: {} })),
+    ).rejects.toThrow(UnauthorizedException);
+    await expect(
       guard.canActivate(
         contextWith({ headers: { authorization: 'Bearer bad' } }),
       ),
-    ).toThrow(UnauthorizedException);
+    ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('合法令牌把主体挂到 request.user', () => {
+  it('合法令牌把主体挂到 request.user', async () => {
     const request: Partial<Request> & { user?: unknown } = {
       headers: { authorization: 'Bearer good' },
     };
-    expect(guard.canActivate(contextWith(request))).toBe(true);
+    await expect(guard.canActivate(contextWith(request))).resolves.toBe(true);
     expect(request.user).toEqual({ sub: 'user-1', role: 'USER' });
+  });
+
+  it('合法内部旁路令牌放行并挂载 worker 管理员身份', async () => {
+    const bridgeGuard = new JwtAuthGuard(new Reflector(), tokens, {
+      internalShadowToken: 'internal-secret-token-0001',
+    });
+    const request: Partial<Request> & { user?: unknown } = {
+      headers: { 'x-internal-token': 'internal-secret-token-0001' },
+    };
+    await expect(bridgeGuard.canActivate(contextWith(request))).resolves.toBe(
+      true,
+    );
+    expect(request.user).toEqual({
+      sub: 'internal-python-worker',
+      role: 'ADMIN',
+    });
+  });
+
+  it('混合过渡期经存量 /api/auth/me 校验 Session Cookie 并映射角色', async () => {
+    const fakeFetch = (async () =>
+      new Response(JSON.stringify({ username: 'alice', role: 'admin' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+
+    const bridgeGuard = new JwtAuthGuard(new Reflector(), tokens, {
+      legacyApiBaseUrl: 'http://127.0.0.1:8781',
+      fetchImpl: fakeFetch,
+    });
+    const request: Partial<Request> & { user?: unknown } = {
+      headers: { cookie: 'ocr_session=valid-cookie' },
+    };
+    await expect(bridgeGuard.canActivate(contextWith(request))).resolves.toBe(
+      true,
+    );
+    expect(request.user).toEqual({ sub: 'legacy:alice', role: 'ADMIN' });
   });
 });
 

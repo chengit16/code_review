@@ -59,7 +59,7 @@ describe('parseEnv', () => {
 
   it('非生产环境提供存量 FastAPI 默认内网地址并支持自定义覆写', () => {
     const devEnv = parseEnv({ NODE_ENV: 'development' });
-    expect(devEnv.legacyApiInternalUrl).toBe('http://127.0.0.1:8000');
+    expect(devEnv.legacyApiInternalUrl).toBe('http://127.0.0.1:8781');
 
     const customEnv = parseEnv({
       NODE_ENV: 'production',

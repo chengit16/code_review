@@ -2,6 +2,8 @@ import type { ReviewRunStatus } from '@ocr/shared';
 import { queryOptions } from '@tanstack/react-query';
 import { apiClient, type Client } from '@/lib/api';
 import { getAgentReview, listAgentReviews } from '@/lib/api-client';
+import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
+import { getJobApiJobsJobIdGet } from '@/lib/legacy-api-client';
 import { agentReviewKeys } from './keys';
 
 export const agentReviewListQuery = (
@@ -36,6 +38,25 @@ export const agentReviewDetailQuery = (
       });
       if (error !== undefined || data === undefined) {
         throw error ?? new Error('评审任务详情响应为空');
+      }
+      return data;
+    },
+    retry: false,
+  });
+
+export const legacyJobDetailQuery = (
+  jobId: number,
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: agentReviewKeys.legacyJob(jobId),
+    queryFn: async () => {
+      const { data, error } = await getJobApiJobsJobIdGet({
+        client,
+        path: { job_id: jobId },
+      });
+      if (error !== undefined || data === undefined) {
+        throw error ?? new Error('存量任务详情响应为空');
       }
       return data;
     },

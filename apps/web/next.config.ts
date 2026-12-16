@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 
 const legacyApiOrigin = (
   process.env.LEGACY_API_INTERNAL_URL ??
-  (process.env.NODE_ENV === 'production' ? '' : 'http://127.0.0.1:8000')
+  (process.env.NODE_ENV === 'production' ? '' : 'http://127.0.0.1:8781')
 ).replace(/\/+$/, '');
 
 const nextConfig: NextConfig = {

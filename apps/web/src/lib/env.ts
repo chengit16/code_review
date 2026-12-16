@@ -40,7 +40,7 @@ export function parseEnv(input: Record<string, string | undefined>): AppEnv {
     ...(input.LEGACY_API_INTERNAL_URL === undefined
       ? fallback === undefined
         ? {}
-        : { LEGACY_API_INTERNAL_URL: 'http://127.0.0.1:8000' }
+        : { LEGACY_API_INTERNAL_URL: 'http://127.0.0.1:8781' }
       : { LEGACY_API_INTERNAL_URL: input.LEGACY_API_INTERNAL_URL }),
   });
 
