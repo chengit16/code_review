@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/.next
+.turbo
+.git
+coverage
+*.log
+.env
+.env.*
+!.env.example
+**/src/lib/api-client
+**/src/platform/prisma/generated

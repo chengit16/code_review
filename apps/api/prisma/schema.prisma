@@ -1,0 +1,42 @@
+// 数据模型：业务模型按模块追加，迁移经 prisma migrate 管理。
+// Prisma 7：连接串在 prisma.config.ts，不写在 schema。
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/platform/prisma/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id               String   @id @default(uuid())
+  email            String   @unique
+  passwordHash     String
+  role             Role     @default(USER)
+  // 只存 refresh token 的哈希：轮换时覆盖，登出时清空
+  refreshTokenHash String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("users")
+}
+
+model Note {
+  id        String    @id @default(uuid())
+  title     String
+  body      String    @default("")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  // 软删除：只置位，不物理删除；查询默认过滤
+  deletedAt DateTime?
+
+  @@index([createdAt])
+  @@map("notes")
+}

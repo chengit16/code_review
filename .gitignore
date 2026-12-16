@@ -12,3 +12,23 @@ frontend/playwright-report/
 frontend/test-results/
 *.pyc
 .DS_Store
+
+# Workspace（apps/ + packages/）依赖与构建产物
+node_modules/
+.env
+.env.local
+apps/*/.env
+apps/*/.env.local
+apps/api/dist/
+packages/shared/dist/
+coverage/
+*.log
+*.tgz
+**/.turbo/
+**/.next/
+next-env.d.ts
+.agents/worktrees/
+apps/api/src/platform/prisma/generated/
+apps/web/src/lib/api-client/
+apps/web/src/lib/legacy-api-client/
+apps/web/openapi/api.json

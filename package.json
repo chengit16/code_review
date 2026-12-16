@@ -1,0 +1,43 @@
+{
+  "name": "open-code-review",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@12.9.1",
+  "scripts": {
+    "dev": "turbo run dev --ui=tui",
+    "dev:api": "turbo run dev --filter @ocr/api",
+    "dev:web": "turbo run dev --filter @ocr/web",
+    "build": "pnpm sync:contract && turbo run build",
+    "test": "turbo run test",
+    "test:db": "pnpm --filter @ocr/api run test:db",
+    "typecheck": "turbo run typecheck",
+    "generate": "pnpm --filter @ocr/api generate",
+    "migrate": "pnpm --filter @ocr/api exec prisma migrate deploy",
+    "seed": "pnpm --filter @ocr/api run seed",
+    "codegen": "pnpm --filter @ocr/web codegen",
+    "export:openapi": "pnpm --filter @ocr/api export:openapi",
+    "sync:contract": "pnpm --filter @ocr/shared build && OPENAPI_OUTPUT=../../apps/web/openapi/api.json pnpm --filter @ocr/api export:openapi && OPENAPI_INPUT=./openapi/api.json pnpm --filter @ocr/web codegen",
+    "setup": "node -e \"const fs=require('node:fs');for(const d of ['apps/api','apps/web']){if(!fs.existsSync(d+'/.env')&&fs.existsSync(d+'/.env.example'))fs.copyFileSync(d+'/.env.example',d+'/.env')}\" && pnpm generate && pnpm sync:contract",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "check": "pnpm lint && pnpm setup && pnpm typecheck && pnpm test",
+    "check:watch": "node scripts/check-watch.mjs",
+    "prepare": "husky"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@commitlint/cli": "^21.2.4",
+    "@commitlint/config-conventional": "^21.2.4",
+    "@commitlint/types": "^21.2.3",
+    "@types/node": "^26.6.6",
+    "gray-matter": "^4.0.3",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
+    "tsx": "^4.23.15",
+    "turbo": "^2.11.10",
+    "typescript": "^5.9.3"
+  },
+  "lint-staged": {
+    "{apps,packages}/**/*.{ts,tsx,json,css}": "biome check --write --no-errors-on-unmatched"
+  }
+}

@@ -1,0 +1,30 @@
+---
+
+layer: 规范
+temporal: 约束未来
+expires: Web 契约消费或错误处理变化时
+watch: ["**/openapi/**", "**/src/lib/api.ts", "**/src/features/**/api/**"]
+scope: web
+rules: [WAPI-1, WAPI-2, WAPI-3]
+---
+
+# Web 契约消费
+
+## 范围
+
+管 OpenAPI 来源、`@/lib/api-client` 消费、`createApiClient()` 工厂、Query 四态与 `ProblemDetails` 错误解析。
+
+## 契约来源分工
+
+- `openapi/demo.json`：仅单包 `next` 模板保留该离线示例契约，保证无后端时 `pnpm check` 与 `pnpm build` 可独立通过。
+- `workspace` 模式：不包含 `demo.json`，唯一由 `apps/api` 经 `pnpm sync:contract` 导出 `apps/web/openapi/api.json` 并生成客户端。
+
+## 数据四态防卫
+
+- 列表与详情消费组件必须显式处理 **加载态（`isPending`/Skeleton）、错误态（`isError` + 重试操作）、空态（`items.length === 0`）、数据态**，禁止把空列表或异常静默渲染为空白区域。
+
+## 硬约束
+
+- **WAPI-1** 业务代码只从 `@/lib/api-client` 根出口或 `@/lib/api` 导入，禁止直连 `api-client/*.gen`，禁止手写 `fetch` 与服务端响应类型。
+- **WAPI-2** 基地址与 5 秒超时（`AbortSignal.any` 合并信号）统一在 `createApiClient()` 设置；SSR 按请求新建实例，禁止修改全局单例。
+- **WAPI-3** 统一经 `parseProblemDetails()` 提取主提示与 `fieldErrors` 回填表单；服务端预取与客户端查询失败必须有兜底 UI。

@@ -1,0 +1,76 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: open_code_review
+      POSTGRES_PASSWORD: change-me
+      POSTGRES_DB: open_code_review
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U open_code_review -d open_code_review"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # 迁移先行：api 只在迁移成功后启动
+  migrate:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: build
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
+    command: ["pnpm", "--filter", "@ocr/api", "exec", "prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: postgresql://open_code_review:change-me@postgres:5432/open_code_review?schema=v2
+      DATABASE_SCHEMA: v2
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
+    environment:
+      NODE_ENV: production
+      PORT: "3011"
+      DATABASE_URL: postgresql://open_code_review:change-me@postgres:5432/open_code_review?schema=v2
+      DATABASE_SCHEMA: v2
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3010}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET (openssl rand -hex 32)}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?set JWT_REFRESH_SECRET (openssl rand -hex 32)}
+    ports:
+      - "3011:3011"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:24-alpine}
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:3011}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3010}
+    environment:
+      # SSR 在容器内走内网 api 地址，浏览器仍用构建期内联的公网地址
+      API_INTERNAL_URL: http://api:3011
+      # 过渡期可选：指向存量 Python FastAPI 服务
+      LEGACY_API_INTERNAL_URL: ${LEGACY_API_INTERNAL_URL:-http://host.docker.internal:8000}
+    ports:
+      - "3010:3010"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
