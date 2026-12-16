@@ -1,14 +1,23 @@
 'use client';
 
-import { Bot, FileCode2, Layers, NotebookText } from 'lucide-react';
+import {
+  Activity,
+  Bot,
+  FileCode2,
+  Layers,
+  ListChecks,
+  ShieldAlert,
+} from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 
 const NAV_ITEMS = [
+  { href: '/overview', label: '运行概览', icon: Activity },
+  { href: '/jobs', label: '评审任务', icon: ListChecks },
+  { href: '/findings', label: 'Findings', icon: ShieldAlert },
   { href: '/agent-reviews', label: 'Mastra 评审', icon: FileCode2 },
   { href: '/agent-schemes', label: 'Agent 方案', icon: Bot },
-  { href: '/notes', label: '契约示例', icon: NotebookText },
 ] as const;
 
 /** 管理台侧边与顶部导航叶子组件。 */
