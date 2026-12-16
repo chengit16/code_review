@@ -1,0 +1,12 @@
+import { ReviewIssuesTable } from '@/features/review-issues/components/review-issues-table';
+
+export const dynamic = 'force-dynamic';
+
+export default function IssuesPage() {
+  return (
+    <main className="space-y-6">
+      <h1 className="text-2xl font-bold tracking-tight">待跟进问题</h1>
+      <ReviewIssuesTable />
+    </main>
+  );
+}
