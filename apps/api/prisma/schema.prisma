@@ -145,3 +145,19 @@ model AgentReviewFinding {
   @@index([runId, severity])
   @@map("agent_review_findings")
 }
+
+model AuditEvent {
+  id         String   @id @default(uuid())
+  requestId  String
+  actorId    String?
+  method     String
+  path       String
+  statusCode Int
+  ip         String?
+  durationMs Int
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_events")
+}

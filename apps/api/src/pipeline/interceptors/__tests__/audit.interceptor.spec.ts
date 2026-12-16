@@ -105,4 +105,31 @@ describe('AuditInterceptor', () => {
 
     expect(logSpy).not.toHaveBeenCalled();
   });
+
+  it('persists audit payload to optional sink without failing request on sink error', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const recordMock = vi.fn().mockRejectedValueOnce(new Error('db down'));
+    const interceptor = new AuditInterceptor({ record: recordMock });
+    const ctx = createHttpContext({
+      method: 'DELETE',
+      url: '/api/v1/agent-schemes/1',
+      statusCode: 204,
+      userId: 'admin-1',
+    });
+    const next: CallHandler = { handle: () => of(undefined) };
+
+    await expect(
+      lastValueFrom(interceptor.intercept(ctx, next)),
+    ).resolves.toBeUndefined();
+    expect(recordMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        method: 'DELETE',
+        path: '/api/v1/agent-schemes/1',
+        statusCode: 204,
+        actorId: 'admin-1',
+      }),
+    );
+  });
 });

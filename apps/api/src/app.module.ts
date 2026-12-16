@@ -6,12 +6,14 @@ import { LoggerModule } from 'nestjs-pino';
 import { env } from './config/env';
 import { AgentReviewModule } from './modules/agent-review/agent-review.module';
 import { AgentSchemeModule } from './modules/agent-scheme/agent-scheme.module';
+import { AuditEventService } from './modules/audit-event/application/audit-event.service';
+import { AuditEventModule } from './modules/audit-event/audit-event.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { NoteModule } from './modules/note/note.module';
 import { ProblemDetailsExceptionFilter } from './pipeline/filters';
 import { JwtAuthGuard, RolesGuard } from './pipeline/guards';
-import { AuditInterceptor } from './pipeline/interceptors';
+import { AUDIT_EVENT_SINK, AuditInterceptor } from './pipeline/interceptors';
 import { ZodValidationPipe } from './pipeline/pipes';
 import { MastraModule } from './platform/mastra';
 import { PrismaModule } from './platform/prisma';
@@ -84,8 +86,10 @@ import { PrismaModule } from './platform/prisma';
     NoteModule,
     AgentSchemeModule,
     AgentReviewModule,
+    AuditEventModule,
   ],
   providers: [
+    { provide: AUDIT_EVENT_SINK, useExisting: AuditEventService },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },

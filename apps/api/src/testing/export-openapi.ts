@@ -40,6 +40,7 @@ function assertContract(document: OpenAPIObject): void {
     'AgentReviewRunResponseDto',
     'AgentReviewDetailResponseDto',
     'AgentReviewPageResponseDto',
+    'AuditEventPageResponseDto',
   ]) {
     if (schemas[name] === undefined) {
       throw new Error('OpenAPI 契约缺 components.schemas.' + name);
