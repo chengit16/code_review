@@ -24,6 +24,7 @@ packages/shared/dist/
 coverage/
 *.log
 *.tgz
+*.tsbuildinfo
 **/.turbo/
 **/.next/
 next-env.d.ts

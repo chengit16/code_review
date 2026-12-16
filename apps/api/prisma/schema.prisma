@@ -40,3 +40,108 @@ model Note {
   @@index([createdAt])
   @@map("notes")
 }
+
+enum ReasoningEffort {
+  NONE
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum ReviewRunMode {
+  SHADOW
+  PRIMARY
+}
+
+enum ReviewRunStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum FindingSeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+  INFO
+}
+
+model AgentScheme {
+  id              String          @id @default(uuid())
+  name            String          @unique
+  description     String          @default("")
+  modelName       String
+  baseUrl         String?
+  apiKeyEnvVar    String          @default("MASTRA_DEFAULT_API_KEY")
+  reasoningEffort ReasoningEffort @default(MEDIUM)
+  systemPrompt    String
+  maxSteps        Int             @default(6)
+  isDefault       Boolean         @default(false)
+  isActive        Boolean         @default(true)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  deletedAt       DateTime?
+
+  runs AgentReviewRun[]
+
+  @@index([isActive, isDefault])
+  @@map("agent_schemes")
+}
+
+model AgentReviewRun {
+  id               String          @id @default(uuid())
+  schemeId         String
+  repositoryPath   String
+  mrIid            Int?
+  commitSha        String
+  sourceBranch     String?
+  targetBranch     String?
+  diffContent      String
+  mode             ReviewRunMode   @default(SHADOW)
+  status           ReviewRunStatus @default(QUEUED)
+  legacyJobId      String?
+  summary          String?
+  errorMessage     String?
+  modelUsed        String?
+  promptTokens     Int?
+  completionTokens Int?
+  durationMs       Int?
+  workerId         String?
+  leaseExpiresAt   DateTime?
+  startedAt        DateTime?
+  finishedAt       DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  scheme   AgentScheme          @relation(fields: [schemeId], references: [id])
+  findings AgentReviewFinding[]
+
+  @@index([status, createdAt])
+  @@index([repositoryPath, mrIid])
+  @@index([legacyJobId])
+  @@index([schemeId])
+  @@map("agent_review_runs")
+}
+
+model AgentReviewFinding {
+  id          String          @id @default(uuid())
+  runId       String
+  filePath    String
+  lineStart   Int?
+  lineEnd     Int?
+  severity    FindingSeverity
+  category    String
+  title       String
+  description String
+  suggestion  String?
+  confidence  Float           @default(0.8)
+  createdAt   DateTime        @default(now())
+
+  run AgentReviewRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+
+  @@index([runId, severity])
+  @@map("agent_review_findings")
+}

@@ -4,6 +4,8 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { LoggerModule } from 'nestjs-pino';
 import { env } from './config/env';
+import { AgentReviewModule } from './modules/agent-review/agent-review.module';
+import { AgentSchemeModule } from './modules/agent-scheme/agent-scheme.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { NoteModule } from './modules/note/note.module';
@@ -11,6 +13,7 @@ import { ProblemDetailsExceptionFilter } from './pipeline/filters';
 import { JwtAuthGuard, RolesGuard } from './pipeline/guards';
 import { AuditInterceptor } from './pipeline/interceptors';
 import { ZodValidationPipe } from './pipeline/pipes';
+import { MastraModule } from './platform/mastra';
 import { PrismaModule } from './platform/prisma';
 
 @Module({
@@ -46,6 +49,7 @@ import { PrismaModule } from './platform/prisma';
             '*.token',
             '*.accessToken',
             '*.refreshToken',
+            '*.apiKey',
           ],
           censor: '[REDACTED]',
         },
@@ -73,9 +77,12 @@ import { PrismaModule } from './platform/prisma';
       },
     }),
     PrismaModule,
+    MastraModule,
     AuthModule,
     HealthModule,
     NoteModule,
+    AgentSchemeModule,
+    AgentReviewModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

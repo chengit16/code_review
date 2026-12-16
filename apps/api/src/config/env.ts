@@ -57,6 +57,11 @@ export const envSchema = z.object({
         .map((item) => item.trim())
         .filter((item) => item.length > 0),
     ),
+  MASTRA_MOCK_MODE: z.stringbool().default(false),
+  MASTRA_DEFAULT_BASE_URL: z.string().url().optional(),
+  MASTRA_DEFAULT_API_KEY: z.string().optional(),
+  WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(3_000),
+  WORKER_LEASE_MS: z.coerce.number().int().positive().default(120_000),
 });
 
 export type Env = z.infer<typeof envSchema>;
