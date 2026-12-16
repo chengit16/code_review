@@ -4,11 +4,15 @@ import {
   Bot,
   FileCode2,
   FolderGit2,
+  GitPullRequest,
   History,
   ListChecks,
   MessageSquareText,
+  Radio,
+  ServerCog,
   Settings,
   ShieldAlert,
+  Users,
   Wrench,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -53,6 +57,18 @@ const ENTRY_CARDS = [
     icon: MessageSquareText,
   },
   {
+    href: '/premerge',
+    title: '预合入评审',
+    description: '查看 MR 预合入门禁结果、原始详情快照并触发取消或重试',
+    icon: GitPullRequest,
+  },
+  {
+    href: '/events',
+    title: '事件中心',
+    description: '查看 GitLab Webhook 接收记录、异常原因与重试或全量评审触发',
+    icon: Radio,
+  },
+  {
     href: '/agent-reviews',
     title: 'Mastra 代码评审',
     description: '切流准入指标、触发异步评审与 Shadow 双栏对照',
@@ -67,7 +83,7 @@ const ENTRY_CARDS = [
   {
     href: '/repositories',
     title: '仓库配置',
-    description: '查看已接入 GitLab 项目、Webhook 入口与生效配置快照',
+    description: '接入新 GitLab 项目、查看 Webhook 入口与生效配置快照',
     icon: FolderGit2,
   },
   {
@@ -75,6 +91,18 @@ const ENTRY_CARDS = [
     title: '系统设置',
     description: '集中查看与切换模型档案、飞书通知目标及评审规则',
     icon: Settings,
+  },
+  {
+    href: '/operations',
+    title: '运维与监控',
+    description: '查看 Worker 运行指标、告警投递重试与调度器并发参数',
+    icon: ServerCog,
+  },
+  {
+    href: '/users',
+    title: '用户与权限',
+    description: '查看鉴权模式、管理本地账号角色与测试 LDAP 连通性',
+    icon: Users,
   },
   {
     href: '/audit-logs',

@@ -5,12 +5,16 @@ import {
   Bot,
   FileCode2,
   FolderGit2,
+  GitPullRequest,
   History,
   Layers,
   ListChecks,
   MessageSquareText,
+  Radio,
+  ServerCog,
   Settings,
   ShieldAlert,
+  Users,
   Wrench,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -22,11 +26,15 @@ const NAV_ITEMS = [
   { href: '/jobs', label: '任务', icon: ListChecks },
   { href: '/findings', label: 'Findings', icon: ShieldAlert },
   { href: '/issues', label: '问题', icon: Wrench },
-  { href: '/feedback', label: '反馈分析', icon: MessageSquareText },
+  { href: '/feedback', label: '反馈', icon: MessageSquareText },
+  { href: '/premerge', label: '预合入', icon: GitPullRequest },
+  { href: '/events', label: '事件', icon: Radio },
   { href: '/agent-reviews', label: 'Mastra 评审', icon: FileCode2 },
   { href: '/agent-schemes', label: 'Agent 方案', icon: Bot },
   { href: '/repositories', label: '仓库', icon: FolderGit2 },
   { href: '/settings', label: '设置', icon: Settings },
+  { href: '/operations', label: '运维', icon: ServerCog },
+  { href: '/users', label: '用户', icon: Users },
   { href: '/audit-logs', label: '审计', icon: History },
 ] as const;
 
