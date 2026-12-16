@@ -15,12 +15,21 @@ from contextvars import ContextVar
 from pathlib import Path
 
 _worker_descriptor: int | None = None
-_stopping: ContextVar[threading.Event | None] = ContextVar("worker_stopping", default=None)
+_stopping: ContextVar[tuple[threading.Event, ...]] = ContextVar("worker_stopping", default=())
 _resources: ContextVar[tuple[int, ...]] = ContextVar("execution_resources", default=())
+FENCE_READY_TIMEOUT_SECONDS = 20.0
 
 
 class WorkerStopping(BaseException):
     """正常停止不能被业务的 Exception 捕获后误写为用户取消或普通失败。"""
+
+
+class ExecutionFenceError(RuntimeError):
+    """本机执行栅栏未能正常建立，拒绝在无保护状态下启动外部子进程。"""
+
+
+class ExecutionFenceTimeoutError(ExecutionFenceError, TimeoutError):
+    """本机执行栅栏在限时内未就绪，通常由宿主机 CPU 或磁盘 I/O 过载引起。"""
 
 
 @contextmanager
@@ -67,10 +76,18 @@ def execution_group() -> Iterator[int | None]:
         assert guardian.stdout is not None and guardian.stdin is not None
         try:
             # 先确认组长已忽略 SIGTERM，避免宽限清理提前释放锁而命令后代仍存活。
-            if not select.select([guardian.stdout], [], [], 5)[0] or (
-                guardian.stdout.readline() != b"ready\n"
-            ):
-                raise RuntimeError("执行栅栏无法就绪，拒绝启动外部命令")
+            deadline = time.monotonic() + FENCE_READY_TIMEOUT_SECONDS
+            while True:
+                check_stopping()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ExecutionFenceTimeoutError(
+                        f"执行栅栏在 {FENCE_READY_TIMEOUT_SECONDS:.0f} 秒内未就绪，拒绝启动外部命令"
+                    )
+                if select.select([guardian.stdout], [], [], min(0.25, remaining))[0]:
+                    if guardian.stdout.readline() != b"ready\n":
+                        raise ExecutionFenceError("执行栅栏未返回就绪信号，拒绝启动外部命令")
+                    break
             yield guardian.pid
         finally:
             guardian.stdin.close()
@@ -82,10 +99,10 @@ def execution_group() -> Iterator[int | None]:
 
 
 @contextmanager
-def stopping_scope(event: threading.Event) -> Iterator[None]:
-    """线程各自绑定停止检查，避免跨任务污染用户取消检查器。"""
+def stopping_scope(*events: threading.Event) -> Iterator[None]:
+    """线程各自绑定一个或多个停止/失租事件，支持嵌套而不覆盖外层边界。"""
 
-    token = _stopping.set(event)
+    token = _stopping.set((*_stopping.get(), *events))
     try:
         yield
     finally:
@@ -93,10 +110,9 @@ def stopping_scope(event: threading.Event) -> Iterator[None]:
 
 
 def check_stopping() -> None:
-    """在有界外部命令循环中停止执行，保留 running 供独占恢复记录真实中断。"""
+    """在有界外部命令循环中停止执行，保留 running 供独占恢复或租约接管处理。"""
 
-    event = _stopping.get()
-    if event is not None and event.is_set():
+    if any(event.is_set() for event in _stopping.get()):
         raise WorkerStopping()
 
 

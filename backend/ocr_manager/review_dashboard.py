@@ -19,6 +19,7 @@ FAILURE_REASONS = {
     "validation": "输入或结果校验失败", "result_format": "结果格式异常",
     "preview": "范围预览失败", "configuration": "配置异常",
     "interrupted": "执行中断", "git": "Git 准备失败",
+    "execution_fence": "执行栅栏异常",
     "ocr_failed": "评审命令失败", "other": "其他或原因未记录",
 }
 COMPLETED_SCOPE = "j.superseded=0 AND j.status IN ('complete','partial','failed')"

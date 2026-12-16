@@ -337,11 +337,18 @@ class MultiWorkerScheduler:
 
     def _run_task(self, claimed: ClaimedLease, cancel_event: threading.Event) -> None:
         handler = self._handlers[claimed.task_kind]
-        with stopping_scope(self.stopping):
-            check_stopping()
-            if cancel_event.is_set():
-                raise StaleLeaseError("执行前租约已失效")
-            handler(self.leases, self.artifacts, self.settings, claimed)
+        # 绑定进程停止与单任务失租事件；失租时立即中止在途子进程并释放本机文件锁。
+        with stopping_scope(self.stopping, cancel_event):
+            try:
+                check_stopping()
+                handler(self.leases, self.artifacts, self.settings, claimed)
+            except WorkerStopping:
+                if cancel_event.is_set() and not self.stopping.is_set():
+                    raise StaleLeaseError(
+                        f"执行期间失去租约，已中止本机任务："
+                        f"{claimed.task_kind}#{claimed.task_id} gen={claimed.generation}"
+                    ) from None
+                raise
 
     def _renew_in_flight(self, now: float) -> None:
         interval = max(0.25, self.leases.lease_seconds / 3.0)
@@ -350,6 +357,8 @@ class MultiWorkerScheduler:
         self.leases.heartbeat_worker()
         for slot in self._slots:
             if slot.future is not None and not slot.future.done() and slot.claimed is not None:
+                if slot.cancel_event is not None and slot.cancel_event.is_set():
+                    continue
                 try:
                     self.leases.renew_lease(
                         slot.claimed.task_kind, slot.claimed.task_id, slot.claimed.generation

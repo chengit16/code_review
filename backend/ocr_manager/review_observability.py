@@ -32,6 +32,7 @@ REASONS = {
     "result_format": "OCR 结果格式无效，不能确认评审结论",
     "preview": "OCR 范围预览失败，未进入正式评审",
     "configuration": "OCR 配置失败，请检查模型与端点",
+    "execution_fence": "本机执行栅栏未能建立，未启动外部评审命令",
 }
 
 
@@ -46,7 +47,7 @@ def reason_code(status: str, result: dict[str, Any] | None, error: str | None) -
         category = error[1:].split("]", 1)[0]
         if category in {"scope_limit", "timeout", "provider_http", "validation", "result_format",
                         "preview", "configuration", "network", "unknown", "ocr_failed",
-                        "scope_filter"}:
+                        "scope_filter", "execution_fence"}:
             return category
     if status == "skipped":
         filtering = result.get("input_filter")

@@ -10,14 +10,16 @@ import os
 import signal
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
+import psycopg
 from cryptography.fernet import InvalidToken
+from psycopg_pool import PoolTimeout
 
 from ocr_manager.artifact_lock import artifact_lock
 from ocr_manager.attempt_history import save_snapshot
@@ -57,6 +59,67 @@ from ocr_manager.task_control import cancellation_requested
 from ocr_manager.tasks import set_job_stage
 
 LOGGER = logging.getLogger(__name__)
+TRANSIENT_DB_ERROR_MARKERS = ("（55P03）", "（40P01）", "（PoolTimeout）")
+MAX_CONSECUTIVE_LOCK_ERRORS = 5
+MAX_LOCK_BACKOFF_SECONDS = 5.0
+
+
+class _TickScheduler(Protocol):
+    """主循环所需的最小调度器契约，兼容单协调器与多 Worker 调度器。"""
+
+    def tick(self) -> bool: ...
+
+
+def _is_transient_db_lock_error(error: BaseException) -> bool:
+    """仅识别数据库锁等待、死锁和连接池瞬态超时，不吞掉所有权丢失或结构错误。"""
+
+    if isinstance(
+        error,
+        (psycopg.errors.LockNotAvailable, psycopg.errors.DeadlockDetected, PoolTimeout),
+    ):
+        return True
+    if isinstance(error, sqlite3.OperationalError):
+        message = str(error)
+        return any(marker in message for marker in TRANSIENT_DB_ERROR_MARKERS)
+    return False
+
+
+def run_scheduler_loop(
+    scheduler: _TickScheduler,
+    *,
+    poll_interval: float = 0.25,
+    max_consecutive_lock_errors: int = MAX_CONSECUTIVE_LOCK_ERRORS,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """持续驱动调度轮询；瞬态数据库锁超时做有限退避，连续超限时抛出重启。"""
+
+    consecutive_lock_errors = 0
+    while True:
+        try:
+            scheduler.tick()
+            consecutive_lock_errors = 0
+        except Exception as error:
+            if not _is_transient_db_lock_error(error):
+                raise
+            consecutive_lock_errors += 1
+            if consecutive_lock_errors > max_consecutive_lock_errors:
+                LOGGER.error(
+                    "调度轮询连续 %d 次遇到数据库锁/连接池超时，退出交由进程管理器重启：%s",
+                    consecutive_lock_errors,
+                    type(error).__name__,
+                )
+                raise
+            delay = min(MAX_LOCK_BACKOFF_SECONDS, poll_interval * (2**consecutive_lock_errors))
+            LOGGER.warning(
+                "调度轮询遇到瞬态数据库锁/连接池超时（第 %d/%d 次），%.2f 秒后重试：%s",
+                consecutive_lock_errors,
+                max_consecutive_lock_errors,
+                delay,
+                type(error).__name__,
+            )
+            sleep(delay)
+            continue
+        sleep(poll_interval)
 
 
 def stop_worker(_signal: int, _frame: Any) -> None:
@@ -1126,18 +1189,14 @@ def main() -> None:
                 raise RuntimeError("多 Worker 模式必须使用 PostgreSQL 存储")
             store.require_multi_worker_schema()
             with MultiWorkerScheduler(store, settings) as scheduler:
-                while True:
-                    scheduler.tick()
-                    time.sleep(0.25)
+                run_scheduler_loop(scheduler)
         else:
             from ocr_manager.worker_scheduler import WorkerScheduler
 
             with store.worker_owner():
                 store.recover()
                 with WorkerScheduler(store, settings) as scheduler:
-                    while True:
-                        scheduler.tick()
-                        time.sleep(0.25)
+                    run_scheduler_loop(scheduler)
 
 
 if __name__ == "__main__":

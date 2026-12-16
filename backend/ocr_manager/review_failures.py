@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from ocr_manager.execution_guard import ExecutionFenceError, ExecutionFenceTimeoutError
 from ocr_manager.range_preflight import input_policy
 
 REVIEW_POLICY = {"version": 2, "max_attempts": 2, "retry_on_timeout": False}
@@ -81,6 +82,12 @@ def classify_review_error(error: Exception) -> ReviewFailure:
 
     if isinstance(error, ReviewFailure):
         return error
+    if isinstance(error, ExecutionFenceTimeoutError):
+        return ReviewFailure(
+            "timeout", "本机执行栅栏在限时内未就绪，可能因主机负载过高，不自动整批重试"
+        )
+    if isinstance(error, ExecutionFenceError):
+        return ReviewFailure("execution_fence", "本机执行栅栏启动失败，拒绝启动外部命令")
     if isinstance(error, httpx.HTTPStatusError):
         return http_failure(error.response.status_code, _retry_after(error.response))
     if isinstance(error, (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError)):
