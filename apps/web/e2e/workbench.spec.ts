@@ -515,6 +515,58 @@ async function installWorkbenchMocks(page: Page) {
       return;
     }
 
+    if (pathname === '/api/task-search') {
+      await route.fulfill(
+        jsonResponse({
+          items: [
+            {
+              id: 99,
+              repository_id: 1,
+              repository_name: 'seakoi/open-code-review',
+              mr_iid: 88,
+              target_branch: 'main',
+              commit_sha: '9f8e7d6c5b4a',
+              commit_author: 'alice',
+              status: 'complete',
+              gate_decision: 'blocked_findings',
+              finding_count: 1,
+              pending_feedback_count: 1,
+              attempts: 1,
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 25,
+          status_counts: { total: 1, complete: 1 },
+          feedback_counts: { pending: 1, handled: 0 },
+          gate_blocked_count: 1,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/jobs/99/neighbors') {
+      await route.fulfill(jsonResponse({ previous_id: null, next_id: null }));
+      return;
+    }
+
+    if (pathname === '/api/jobs/99/recovery-eligibility') {
+      await route.fulfill(
+        jsonResponse({ eligible: false, reason: '无失败文件' }),
+      );
+      return;
+    }
+
+    if (
+      pathname === '/api/jobs/99/recoveries' ||
+      pathname === '/api/jobs/99/recovery-deliveries' ||
+      pathname === '/api/mr-backfills' ||
+      pathname === '/api/review-authors'
+    ) {
+      await route.fulfill(jsonResponse([]));
+      return;
+    }
+
     if (
       pathname === '/api/audit-logs' ||
       pathname === '/api/config-history' ||
@@ -598,6 +650,18 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       page.getByRole('cell', { name: 'admin', exact: true }).first(),
     ).toBeVisible();
+
+    await page.goto('/jobs');
+    await expect(
+      page.getByRole('heading', { name: '评审任务', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('seakoi/open-code-review').first(),
+    ).toBeVisible();
+    await page.getByRole('link', { name: '详情' }).first().click();
+    await expect(page.getByRole('heading', { name: /任务 #99/ })).toBeVisible();
+    await page.getByRole('tab', { name: /文件与历史/ }).click();
+    await expect(page.getByText('变更文件清单')).toBeVisible();
 
     await page.goto('/repositories');
     await page.getByRole('button', { name: '新增仓库' }).click();

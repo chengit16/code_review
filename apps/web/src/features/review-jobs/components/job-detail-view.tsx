@@ -1,0 +1,1492 @@
+'use client';
+
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  RotateCcw,
+  Send,
+  StopCircle,
+  Trash2,
+} from 'lucide-react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+import { useWorkspaceSession } from '@/components/layout/workspace-shell';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { legacyFetchNoStoreJson } from '@/lib/legacy-api';
+import { reviewJobsKeys } from '../api/keys';
+import {
+  useCancelReviewJob,
+  useClearJobFindingFeedback,
+  useDeleteReviewJob,
+  usePrepareGitlabPublications,
+  useRetryGitlabPublication,
+  useRetryJobNotification,
+  useRetryReviewJob,
+  useSaveJobFindingFeedback,
+} from '../api/mutations';
+import {
+  reviewJobComparisonQuery,
+  reviewJobDetailQuery,
+  reviewJobNeighborsQuery,
+  reviewJobsRepositoriesQuery,
+  type TaskNeighborsQueryParams,
+} from '../api/queries';
+import { type GitlabGateInfo, JobGatePanel } from './job-gate-panel';
+import { JobRecoveryPanel } from './job-recovery-panel';
+
+type JobDetailTab = 'result' | 'comparison' | 'execution' | 'history';
+
+const TAB_HASH: Record<JobDetailTab, string> = {
+  result: '#job-result',
+  comparison: '#job-agent-comparison',
+  execution: '#job-execution',
+  history: '#job-history',
+};
+
+const HASH_TO_TAB: Record<string, JobDetailTab> = {
+  '#job-result': 'result',
+  '#job-agent-comparison': 'comparison',
+  '#job-execution': 'execution',
+  '#job-cost': 'execution',
+  '#job-notifications': 'execution',
+  '#job-history': 'history',
+};
+
+const BLOCKING_GATE_DECISIONS = new Set([
+  'blocked_findings',
+  'blocked_partial',
+  'blocked_failed',
+]);
+
+const SEVERITY_VARIANT: Record<
+  string,
+  'destructive' | 'warning' | 'secondary' | 'outline'
+> = {
+  critical: 'destructive',
+  high: 'destructive',
+  medium: 'warning',
+  low: 'secondary',
+};
+
+const FAILURE_STAGE_LABELS: Record<string, string> = {
+  configuration: '配置校验',
+  git: 'Git 拉取与提交准备',
+  ocr_configuration: 'OCR 模型配置',
+  preflight: '固定范围预检',
+  preview: '范围预览',
+  review: '模型评审',
+  validation: '结果校验',
+};
+
+interface JobFindingItem {
+  id?: string;
+  file?: string;
+  path?: string;
+  line?: number;
+  severity?: string;
+  title?: string;
+  message?: string;
+  body?: string;
+  suggestion?: string;
+  code_snippet?: string;
+  issue_id?: number;
+  issue_status?: string;
+  verdict?: string | null;
+  feedback?: string | null;
+  feedback_reason?: string | null;
+}
+
+function formatTime(value?: unknown): string {
+  if (typeof value !== 'string' || !value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString('zh-CN');
+}
+
+function triggerJsonDownload(filename: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** 评审任务 4 标签独立详情页：1:1 对齐 8781 结论与发现、双评审对比、执行与费用、文件与历史。 */
+export function JobDetailView({ jobId }: { jobId: number }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const queryClient = useQueryClient();
+  const session = useWorkspaceSession();
+
+  const [activeTab, setActiveTab] = useState<JobDetailTab>('result');
+  const [severityFilter, setSeverityFilter] = useState('all');
+  const [feedbackFilter, setFeedbackFilter] = useState('all');
+  const [fileFilter, setFileFilter] = useState('');
+  const [gateMergePrompt, setGateMergePrompt] = useState<
+    'pass' | 'overridden' | null
+  >(null);
+  const [fpDialog, setFpDialog] = useState<{
+    findingId: string;
+    previousDecision?: string;
+  } | null>(null);
+  const [fpReason, setFpReason] = useState('');
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [compareOtherJobId, setCompareOtherJobId] = useState('');
+  const [compareBaseAttempt, setCompareBaseAttempt] = useState('');
+  const [compareTargetAttempt, setCompareTargetAttempt] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      const mapped = HASH_TO_TAB[window.location.hash];
+      if (mapped) setActiveTab(mapped);
+      else if (searchParams.has('agent_comparison')) setActiveTab('comparison');
+    };
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
+  }, [searchParams]);
+
+  function selectTab(tab: JobDetailTab, hashOverride?: string) {
+    setActiveTab(tab);
+    const targetHash = hashOverride ?? TAB_HASH[tab];
+    if (window.location.hash !== targetHash) {
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}${targetHash}`,
+      );
+    }
+    if (hashOverride) {
+      window.requestAnimationFrame(() => {
+        document
+          .getElementById(hashOverride.slice(1))
+          ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }
+
+  const listParams = useMemo(() => {
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete('finding_state');
+    next.delete('agent_comparison');
+    return next;
+  }, [searchParams]);
+
+  const backHref = listParams.size ? `/jobs?${listParams.toString()}` : '/jobs';
+
+  const neighborFilter = useMemo<TaskNeighborsQueryParams>(() => {
+    const repoId = listParams.get('repository_id');
+    const status = listParams.get('status');
+    const view = listParams.get('view');
+    const source = listParams.get('source');
+    const feedbackState = listParams.get('feedback_state');
+    return {
+      ...(repoId && /^\d+$/.test(repoId)
+        ? { repository_id: Number(repoId) }
+        : {}),
+      ...(status
+        ? { status: status as TaskNeighborsQueryParams['status'] }
+        : {}),
+      ...(view ? { view: view as TaskNeighborsQueryParams['view'] } : {}),
+      ...(source
+        ? { source: source as TaskNeighborsQueryParams['source'] }
+        : {}),
+      ...(feedbackState
+        ? {
+            feedback_state:
+              feedbackState as TaskNeighborsQueryParams['feedback_state'],
+          }
+        : {}),
+    };
+  }, [listParams]);
+
+  const detailQuery = useQuery(reviewJobDetailQuery(jobId));
+  const neighborsQuery = useQuery(
+    reviewJobNeighborsQuery(jobId, neighborFilter),
+  );
+  const repositoriesQuery = useQuery(reviewJobsRepositoriesQuery());
+
+  const comparisonEnabled =
+    activeTab === 'history' &&
+    (compareOtherJobId.trim().length > 0 ||
+      compareBaseAttempt.trim().length > 0 ||
+      compareTargetAttempt.trim().length > 0);
+
+  const comparisonQuery = useQuery({
+    ...reviewJobComparisonQuery(jobId, {
+      before:
+        compareBaseAttempt && /^\d+$/.test(compareBaseAttempt)
+          ? Number(compareBaseAttempt)
+          : 1,
+      after:
+        compareTargetAttempt && /^\d+$/.test(compareTargetAttempt)
+          ? Number(compareTargetAttempt)
+          : Math.max(
+              1,
+              Number(
+                (detailQuery.data as Record<string, unknown> | undefined)
+                  ?.attempts ?? 1,
+              ),
+            ),
+      ...(compareOtherJobId && /^\d+$/.test(compareOtherJobId)
+        ? { otherJobId: Number(compareOtherJobId) }
+        : {}),
+    }),
+    enabled: comparisonEnabled,
+  });
+
+  const retryJob = useRetryReviewJob();
+  const cancelJob = useCancelReviewJob();
+  const deleteJob = useDeleteReviewJob();
+  const resendNotify = useRetryJobNotification();
+  const preparePubs = usePrepareGitlabPublications();
+  const retryPub = useRetryGitlabPublication();
+  const saveFeedback = useSaveJobFindingFeedback();
+  const clearFeedback = useClearJobFindingFeedback();
+
+  const job = detailQuery.data as Record<string, unknown> | undefined;
+  const status = String(job?.effective_status ?? job?.status ?? 'unknown');
+  const rawStatus = String(job?.status ?? 'unknown');
+  const attempts = Number(job?.attempts ?? 1);
+  const repositoryId =
+    typeof job?.repository_id === 'number' ? job.repository_id : undefined;
+  const repoName =
+    (typeof job?.repository_name === 'string' && job.repository_name) ||
+    repositoriesQuery.data?.find((r) => r.id === repositoryId)?.name ||
+    '';
+
+  const resultObj = (job?.result ?? {}) as Record<string, unknown>;
+  const effectiveDoc = (job?.effective_document ?? null) as {
+    findings?: JobFindingItem[];
+  } | null;
+  const rawComments = Array.isArray(resultObj.comments)
+    ? (resultObj.comments as JobFindingItem[])
+    : [];
+  const findings = effectiveDoc?.findings ?? rawComments;
+  const feedbackMap = (job?.feedback ?? {}) as Record<string, string>;
+  const feedbackReasonsMap = (job?.feedback_reasons ?? {}) as Record<
+    string,
+    string
+  >;
+  const issueIdsMap = (job?.issue_ids ?? {}) as Record<string, number>;
+  const gate = (job?.gitlab_gate ?? null) as GitlabGateInfo | null;
+  const delivery = (job?.delivery ?? null) as Record<string, unknown> | null;
+  const timing = (job?.timing ?? null) as Record<string, unknown> | null;
+  const preview = (resultObj.preview ?? null) as {
+    files?: Array<{
+      path: string;
+      will_review?: boolean;
+      exclude_reason?: string;
+    }>;
+  } | null;
+  const excludedFiles =
+    preview?.files?.filter((file) => file.will_review === false) ?? [];
+  const publications = Array.isArray(job?.gitlab_publications)
+    ? (job.gitlab_publications as Array<Record<string, unknown>>)
+    : [];
+  const attemptRecords = Array.isArray(job?.attempt_records)
+    ? (job.attempt_records as Array<Record<string, unknown>>)
+    : [];
+
+  const changedFiles = useMemo(() => {
+    if (!job?.changed_files) return [] as string[];
+    if (Array.isArray(job.changed_files)) {
+      return job.changed_files.map((item) =>
+        typeof item === 'string'
+          ? item
+          : String((item as Record<string, unknown>).path ?? ''),
+      );
+    }
+    if (typeof job.changed_files === 'string') {
+      try {
+        const parsed = JSON.parse(job.changed_files) as unknown;
+        if (Array.isArray(parsed)) {
+          return parsed
+            .map((item) =>
+              typeof item === 'string'
+                ? item
+                : String((item as Record<string, unknown>).path ?? ''),
+            )
+            .filter(Boolean);
+        }
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }, [job?.changed_files]);
+
+  const filteredFindings = useMemo(() => {
+    return findings
+      .map((item, index) => {
+        const findingId = item.id ?? `j${jobId}:a${attempts}:c${index}`;
+        const currentFeedback =
+          item.verdict ?? item.feedback ?? feedbackMap[String(index)] ?? null;
+        const currentReason =
+          item.feedback_reason ?? feedbackReasonsMap[String(index)] ?? null;
+        const issueId = item.issue_id ?? issueIdsMap[String(index)];
+        return {
+          ...item,
+          index,
+          findingId,
+          currentFeedback,
+          currentReason,
+          issueId,
+        };
+      })
+      .filter((item) => {
+        if (
+          severityFilter !== 'all' &&
+          (item.severity ?? '').toLowerCase() !== severityFilter
+        ) {
+          return false;
+        }
+        if (feedbackFilter === 'pending' && item.currentFeedback) return false;
+        if (
+          feedbackFilter !== 'all' &&
+          feedbackFilter !== 'pending' &&
+          item.currentFeedback !== feedbackFilter
+        ) {
+          return false;
+        }
+        const pathText = (item.file ?? item.path ?? '').toLowerCase();
+        if (
+          fileFilter.trim() &&
+          !pathText.includes(fileFilter.trim().toLowerCase())
+        ) {
+          return false;
+        }
+        return true;
+      });
+  }, [
+    attempts,
+    feedbackFilter,
+    feedbackMap,
+    feedbackReasonsMap,
+    fileFilter,
+    findings,
+    issueIdsMap,
+    jobId,
+    severityFilter,
+  ]);
+
+  async function checkGateTransition(previousDecision: string | undefined) {
+    if (!previousDecision || !BLOCKING_GATE_DECISIONS.has(previousDecision)) {
+      return;
+    }
+    const latest = (await queryClient.fetchQuery(
+      reviewJobDetailQuery(jobId),
+    )) as Record<string, unknown>;
+    const latestGate = latest.gitlab_gate as GitlabGateInfo | undefined;
+    const nextDecision = latestGate?.decision;
+    if (
+      latest.mr_url &&
+      !latest.superseded &&
+      latest.mr_state !== 'merged' &&
+      (nextDecision === 'pass' || nextDecision === 'overridden')
+    ) {
+      setGateMergePrompt(nextDecision);
+    }
+  }
+
+  async function handleDownloadReport(attempt?: number) {
+    setDownloading(true);
+    setActionError(null);
+    try {
+      const qs = attempt ? `?attempt=${attempt}` : '';
+      const payload = await legacyFetchNoStoreJson(
+        `/api/jobs/${jobId}/report${qs}`,
+      );
+      triggerJsonDownload(
+        `review-job-${jobId}${attempt ? `-attempt-${attempt}` : ''}.json`,
+        payload,
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '下载脱敏报告失败');
+    } finally {
+      setDownloading(false);
+    }
+  }
+
+  async function handleFeedbackChoice(
+    findingId: string,
+    currentVerdict: string | null,
+    nextVerdict: 'helpful' | 'false_positive' | 'ignored',
+  ) {
+    setActionError(null);
+    const previousDecision = gate?.decision ?? undefined;
+    if (currentVerdict === nextVerdict) {
+      try {
+        await clearFeedback.mutateAsync({
+          jobId,
+          findingId,
+          sourceAttempt: attempts,
+          revision: 0,
+        });
+        await checkGateTransition(previousDecision);
+      } catch (err) {
+        setActionError(err instanceof Error ? err.message : '清除反馈失败');
+      }
+      return;
+    }
+
+    if (nextVerdict === 'false_positive') {
+      setFpReason('');
+      setFpDialog({ findingId, previousDecision });
+      return;
+    }
+
+    try {
+      await saveFeedback.mutateAsync({
+        jobId,
+        findingId,
+        body: {
+          verdict: nextVerdict,
+          source_attempt: attempts,
+          revision: 0,
+        },
+      });
+      await checkGateTransition(previousDecision);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '保存反馈失败');
+    }
+  }
+
+  async function submitFalsePositive() {
+    if (!fpDialog) return;
+    const trimmed = fpReason.trim();
+    if (trimmed.length < 2) {
+      setActionError('误报理由至少填写 2 个字符');
+      return;
+    }
+    setActionError(null);
+    try {
+      await saveFeedback.mutateAsync({
+        jobId,
+        findingId: fpDialog.findingId,
+        body: {
+          verdict: 'false_positive',
+          reason: trimmed,
+          source_attempt: attempts,
+          revision: 0,
+        },
+      });
+      const prev = fpDialog.previousDecision;
+      setFpDialog(null);
+      setFpReason('');
+      await checkGateTransition(prev);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '提交误报反馈失败');
+    }
+  }
+
+  async function handleDeleteJob() {
+    setActionError(null);
+    const expectedStatus = (
+      ['complete', 'partial', 'failed', 'skipped', 'cancelled'].includes(
+        rawStatus,
+      )
+        ? rawStatus
+        : 'complete'
+    ) as 'complete' | 'partial' | 'failed' | 'skipped' | 'cancelled';
+    try {
+      await deleteJob.mutateAsync({
+        jobId,
+        body: {
+          expected_status: expectedStatus,
+          expected_attempts: attempts,
+          expected_finished_at:
+            typeof job?.finished_at === 'string' ? job.finished_at : null,
+        },
+      });
+      router.push(backHref);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '删除任务失败');
+    }
+  }
+
+  const neighbors = neighborsQuery.data;
+  const listSearchSuffix = listParams.size ? `?${listParams.toString()}` : '';
+  const isTerminal = [
+    'complete',
+    'partial',
+    'failed',
+    'skipped',
+    'cancelled',
+  ].includes(rawStatus);
+  const isActive = rawStatus === 'queued' || rawStatus === 'running';
+  const mrUrl = typeof job?.mr_url === 'string' ? job.mr_url : null;
+  const commitUrl = typeof job?.commit_url === 'string' ? job.commit_url : null;
+
+  return (
+    <div className="space-y-4">
+      {/* 顶部返回与上下条导航 */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button asChild size="sm" variant="ghost">
+          <Link href={backHref}>
+            <ArrowLeft className="mr-1.5 size-4" />
+            返回任务列表
+          </Link>
+        </Button>
+
+        <div className="flex items-center gap-2">
+          <Button
+            asChild={Boolean(neighbors?.previous_id)}
+            disabled={!neighbors?.previous_id}
+            size="sm"
+            variant="outline"
+          >
+            {neighbors?.previous_id ? (
+              <Link href={`/jobs/${neighbors.previous_id}${listSearchSuffix}`}>
+                <ChevronLeft className="mr-1 size-4" />
+                上一条 #{neighbors.previous_id}
+              </Link>
+            ) : (
+              <span>
+                <ChevronLeft className="mr-1 inline size-4" />
+                上一条
+              </span>
+            )}
+          </Button>
+          <Button
+            asChild={Boolean(neighbors?.next_id)}
+            disabled={!neighbors?.next_id}
+            size="sm"
+            variant="outline"
+          >
+            {neighbors?.next_id ? (
+              <Link href={`/jobs/${neighbors.next_id}${listSearchSuffix}`}>
+                下一条 #{neighbors.next_id}
+                <ChevronRight className="ml-1 size-4" />
+              </Link>
+            ) : (
+              <span>
+                下一条
+                <ChevronRight className="ml-1 inline size-4" />
+              </span>
+            )}
+          </Button>
+        </div>
+      </div>
+
+      {/* 页头标题与操作栏 */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-xl font-bold tracking-tight text-foreground">
+            任务 #{jobId}
+            {repoName ? ` · ${repoName}` : ''}
+          </h1>
+          {job ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+              <span>
+                {job.source === 'premerge'
+                  ? '合并前 MR'
+                  : job.source === 'push'
+                    ? '目标分支 Push'
+                    : '合并后 MR'}
+                {typeof job.mr_iid === 'number' && job.mr_iid > 0
+                  ? ` !${job.mr_iid}`
+                  : ''}
+              </span>
+              {typeof job.target_branch === 'string' && job.target_branch ? (
+                <span>· 分支 {job.target_branch}</span>
+              ) : null}
+              {typeof job.commit_sha === 'string' && job.commit_sha ? (
+                <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+                  {job.commit_sha.slice(0, 8)}
+                </code>
+              ) : null}
+              {mrUrl ? (
+                <a
+                  className="inline-flex items-center gap-1 text-accent hover:underline"
+                  href={mrUrl}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  查看 MR <ExternalLink className="size-3" />
+                </a>
+              ) : null}
+              {commitUrl ? (
+                <a
+                  className="inline-flex items-center gap-1 text-accent hover:underline"
+                  href={commitUrl}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  查看提交 <ExternalLink className="size-3" />
+                </a>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        {job ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              disabled={downloading}
+              onClick={() => void handleDownloadReport()}
+              size="sm"
+              variant="outline"
+            >
+              <Download className="mr-1.5 size-3.5" />
+              {downloading ? '下载中…' : '下载脱敏报告'}
+            </Button>
+            {session.canOperate && isTerminal ? (
+              <>
+                <Button
+                  disabled={resendNotify.isPending}
+                  onClick={() => resendNotify.mutate(jobId)}
+                  size="sm"
+                  variant="outline"
+                >
+                  <Send className="mr-1.5 size-3.5" />
+                  重发通知
+                </Button>
+                <Button
+                  disabled={
+                    retryJob.isPending || Boolean(job.active_recovery_id)
+                  }
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        `重新评审任务 #${jobId}？将再次调用模型并可能产生费用。`,
+                      )
+                    ) {
+                      retryJob.mutate(jobId);
+                    }
+                  }}
+                  size="sm"
+                  variant="outline"
+                >
+                  <RotateCcw className="mr-1.5 size-3.5" />
+                  重新评审
+                </Button>
+              </>
+            ) : null}
+            {session.canOperate && isActive ? (
+              <Button
+                disabled={cancelJob.isPending || Boolean(job.cancel_requested)}
+                onClick={() => cancelJob.mutate(jobId)}
+                size="sm"
+                variant="outline"
+              >
+                <StopCircle className="mr-1.5 size-3.5" />
+                {job.cancel_requested ? '停止中…' : '停止任务'}
+              </Button>
+            ) : null}
+            {session.canDelete && isTerminal ? (
+              <Button
+                disabled={Boolean(job.active_recovery_id)}
+                onClick={() => setDeleteOpen(true)}
+                size="sm"
+                variant="destructive"
+              >
+                <Trash2 className="mr-1.5 size-3.5" />
+                删除
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+
+      {actionError ? (
+        <div
+          className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+          role="alert"
+        >
+          {actionError}
+        </div>
+      ) : null}
+
+      {detailQuery.isPending ? (
+        <div className="space-y-3">
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-64 w-full" />
+        </div>
+      ) : detailQuery.isError || !job ? (
+        <Card>
+          <CardContent className="space-y-2 py-8 text-center">
+            <p className="text-sm text-danger">
+              加载任务 #{jobId} 详情失败，请确认任务存在或会话有效。
+            </p>
+            <Button
+              onClick={() => void detailQuery.refetch()}
+              size="sm"
+              variant="outline"
+            >
+              重试
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          {/* 执行摘要卡片 */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <Card>
+              <CardContent className="p-3">
+                <div className="text-[11px] text-muted">评审状态</div>
+                <div className="mt-1 font-semibold text-foreground">
+                  {status}
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3">
+                <div className="text-[11px] text-muted">评审发现</div>
+                <div className="mt-1 font-semibold text-foreground">
+                  {findings.length} 条
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3">
+                <div className="text-[11px] text-muted">提交人</div>
+                <div className="mt-1 truncate font-semibold text-foreground">
+                  {typeof job.commit_author === 'string' && job.commit_author
+                    ? job.commit_author
+                    : '未记录'}
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3">
+                <div className="text-[11px] text-muted">执行耗时</div>
+                <div className="mt-1 font-semibold text-foreground">
+                  {typeof timing?.cumulative_execution_seconds === 'number'
+                    ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
+                    : '—'}
+                  <span className="ml-1 text-xs font-normal text-muted">
+                    ({attempts} 次)
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3">
+                <div className="text-[11px] text-muted">飞书通知</div>
+                <button
+                  className="mt-1 text-left font-semibold text-accent hover:underline"
+                  onClick={() => selectTab('execution', '#job-notifications')}
+                  type="button"
+                >
+                  {String(delivery?.status ?? '未创建')}
+                </button>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-3">
+                <div className="text-[11px] text-muted">完成时间</div>
+                <div className="mt-1 truncate text-xs font-semibold text-foreground">
+                  {formatTime(job.finished_at ?? job.created_at)}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {typeof job.error === 'string' && job.error ? (
+            <div
+              className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger"
+              role="alert"
+            >
+              <div className="font-medium">
+                {typeof job.failure_stage === 'string'
+                  ? `失败阶段：${FAILURE_STAGE_LABELS[job.failure_stage] ?? job.failure_stage}`
+                  : '执行异常'}
+              </div>
+              <p className="mt-1">{job.error}</p>
+            </div>
+          ) : null}
+
+          {/* 4 标签页导航 */}
+          <div
+            aria-label="任务详情分区"
+            className="flex flex-wrap gap-1 border-b border-border pb-2"
+            role="tablist"
+          >
+            {(
+              [
+                ['result', '结论与发现', findings.length],
+                ['comparison', '双评审对比', null],
+                ['execution', '执行与费用', null],
+                ['history', '文件与历史', changedFiles.length || null],
+              ] as const
+            ).map(([key, label, count]) => {
+              const isSelected = activeTab === key;
+              return (
+                <button
+                  aria-selected={isSelected}
+                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                    isSelected
+                      ? 'bg-accent text-white'
+                      : 'text-muted hover:bg-secondary hover:text-foreground'
+                  }`}
+                  key={key}
+                  onClick={() => selectTab(key)}
+                  role="tab"
+                  type="button"
+                >
+                  {label}
+                  {count !== null ? (
+                    <span className="ml-1.5 rounded bg-black/15 px-1.5 py-0.5 text-[11px]">
+                      {count}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Tab 1: 结论与发现 */}
+          {activeTab === 'result' ? (
+            <div className="space-y-4" id="job-result">
+              <JobGatePanel
+                canEdit={session.canEdit}
+                canResync={session.canOperate}
+                gate={gate}
+                jobId={jobId}
+                onGateOverridden={() => {
+                  if (mrUrl && !job.superseded && job.mr_state !== 'merged') {
+                    setGateMergePrompt('overridden');
+                  }
+                }}
+              />
+
+              <Card>
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="text-sm">
+                    评审发现（{filteredFindings.length} / {findings.length}）
+                  </CardTitle>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="严重级别筛选"
+                      className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                      onChange={(e) => setSeverityFilter(e.target.value)}
+                      value={severityFilter}
+                    >
+                      <option value="all">全部级别</option>
+                      <option value="critical">Critical</option>
+                      <option value="high">High</option>
+                      <option value="medium">Medium</option>
+                      <option value="low">Low</option>
+                    </select>
+                    <select
+                      aria-label="反馈状态筛选"
+                      className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                      onChange={(e) => setFeedbackFilter(e.target.value)}
+                      value={feedbackFilter}
+                    >
+                      <option value="all">全部反馈</option>
+                      <option value="pending">待反馈</option>
+                      <option value="helpful">有效</option>
+                      <option value="false_positive">误报</option>
+                      <option value="ignored">忽略</option>
+                    </select>
+                    <Input
+                      aria-label="按文件路径筛选"
+                      className="h-8 w-44 text-xs"
+                      onChange={(e) => setFileFilter(e.target.value)}
+                      placeholder="按文件路径过滤…"
+                      value={fileFilter}
+                    />
+                  </div>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {filteredFindings.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-muted">
+                      {findings.length === 0
+                        ? '本次评审未发现代码问题。'
+                        : '当前筛选条件下无匹配发现。'}
+                    </p>
+                  ) : (
+                    filteredFindings.map((item) => {
+                      const pathStr = item.file ?? item.path ?? '未知文件';
+                      const sev = (item.severity ?? 'medium').toLowerCase();
+                      const ruleDraftHref = `/review-rules?repository=${repositoryId ?? ''}&draft_path=${encodeURIComponent(pathStr)}&draft_rule=${encodeURIComponent(item.title ?? item.message ?? '')}`;
+
+                      return (
+                        <div
+                          className="space-y-2 rounded-lg border border-border bg-surface p-3.5"
+                          key={item.findingId}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Badge
+                                variant={SEVERITY_VARIANT[sev] ?? 'secondary'}
+                              >
+                                {sev}
+                              </Badge>
+                              <code className="font-mono text-xs text-foreground">
+                                {pathStr}
+                                {item.line ? `:${item.line}` : ''}
+                              </code>
+                              {item.issueId ? (
+                                <Link
+                                  className="text-xs text-accent hover:underline"
+                                  href={`/issues?issue=${item.issueId}`}
+                                >
+                                  关联问题 #{item.issueId}
+                                </Link>
+                              ) : null}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {session.canFeedback
+                                ? (
+                                    [
+                                      ['helpful', '有效'],
+                                      ['false_positive', '误报'],
+                                      ['ignored', '忽略'],
+                                    ] as const
+                                  ).map(([verdict, label]) => {
+                                    const active =
+                                      item.currentFeedback === verdict;
+                                    return (
+                                      <Button
+                                        disabled={
+                                          saveFeedback.isPending ||
+                                          clearFeedback.isPending
+                                        }
+                                        key={verdict}
+                                        onClick={() =>
+                                          void handleFeedbackChoice(
+                                            item.findingId,
+                                            item.currentFeedback,
+                                            verdict,
+                                          )
+                                        }
+                                        size="sm"
+                                        variant={active ? 'default' : 'outline'}
+                                      >
+                                        {label}
+                                      </Button>
+                                    );
+                                  })
+                                : null}
+                              {session.canEdit ? (
+                                <Button asChild size="sm" variant="ghost">
+                                  <Link href={ruleDraftHref}>
+                                    沉淀到评审规则 →
+                                  </Link>
+                                </Button>
+                              ) : null}
+                            </div>
+                          </div>
+
+                          {item.title ? (
+                            <div className="text-sm font-medium text-foreground">
+                              {item.title}
+                            </div>
+                          ) : null}
+                          {item.message || item.body ? (
+                            <p className="whitespace-pre-wrap text-xs text-foreground/90">
+                              {item.message ?? item.body}
+                            </p>
+                          ) : null}
+                          {item.suggestion ? (
+                            <div className="rounded-md bg-secondary/40 p-2 text-xs text-foreground">
+                              <span className="font-medium">建议：</span>
+                              {item.suggestion}
+                            </div>
+                          ) : null}
+                          {item.code_snippet ? (
+                            <pre className="overflow-x-auto rounded-md bg-secondary/60 p-2 font-mono text-[11px] text-foreground">
+                              {item.code_snippet}
+                            </pre>
+                          ) : null}
+                          {item.currentReason ? (
+                            <div className="text-xs text-warning">
+                              反馈说明：{item.currentReason}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  )}
+                </CardContent>
+              </Card>
+
+              {/* GitLab 行内评论发布记录 */}
+              <Card>
+                <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                  <CardTitle className="text-sm">
+                    GitLab 行内评论发布（{publications.length}）
+                  </CardTitle>
+                  {session.canOperate ? (
+                    <Button
+                      disabled={preparePubs.isPending}
+                      onClick={() => preparePubs.mutate(jobId)}
+                      size="sm"
+                      variant="outline"
+                    >
+                      {preparePubs.isPending ? '准备中…' : '重新准备发布'}
+                    </Button>
+                  ) : null}
+                </CardHeader>
+                <CardContent>
+                  {publications.length === 0 ? (
+                    <p className="text-xs text-muted">
+                      暂无 GitLab 行内发布记录。
+                    </p>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>ID</TableHead>
+                          <TableHead>文件 / 行号</TableHead>
+                          <TableHead>状态</TableHead>
+                          <TableHead>错误</TableHead>
+                          <TableHead className="text-right">操作</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {publications.map((pub, idx) => {
+                          const pubId = Number(pub.id ?? idx);
+                          const pubStatus = String(pub.status ?? 'unknown');
+                          return (
+                            <TableRow key={pubId}>
+                              <TableCell className="font-mono text-xs">
+                                #{pubId}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs">
+                                {String(pub.file_path ?? pub.path ?? '—')}
+                                {pub.line ? `:${String(pub.line)}` : ''}
+                              </TableCell>
+                              <TableCell>
+                                <Badge
+                                  variant={
+                                    pubStatus === 'published'
+                                      ? 'success'
+                                      : pubStatus === 'failed'
+                                        ? 'destructive'
+                                        : 'secondary'
+                                  }
+                                >
+                                  {pubStatus}
+                                </Badge>
+                              </TableCell>
+                              <TableCell className="text-xs text-danger">
+                                {String(pub.error ?? '')}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {session.canOperate &&
+                                pubStatus === 'failed' ? (
+                                  <Button
+                                    disabled={retryPub.isPending}
+                                    onClick={() =>
+                                      retryPub.mutate({
+                                        jobId,
+                                        publicationId: pubId,
+                                      })
+                                    }
+                                    size="sm"
+                                    variant="outline"
+                                  >
+                                    重试
+                                  </Button>
+                                ) : null}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
+                      </TableBody>
+                    </Table>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          ) : null}
+
+          {/* Tab 2: 双评审对比（S7 将完整接入 AgentComparisonPanel） */}
+          {activeTab === 'comparison' ? (
+            <Card id="job-agent-comparison">
+              <CardHeader className="flex flex-row items-center justify-between gap-2">
+                <CardTitle className="text-sm">自建 Agent 双评审对比</CardTitle>
+                <Button asChild size="sm" variant="outline">
+                  <Link href="/agent">打开自建 Agent 中心</Link>
+                </Button>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs text-muted">
+                <p>
+                  本标签用于对照基线 OCR 评审与自建 Agent
+                  评审的逐条发现、影子历史版本及能力轨迹证据。
+                </p>
+                <Button
+                  onClick={() => selectTab('result')}
+                  size="sm"
+                  variant="secondary"
+                >
+                  切回主结论与发现
+                </Button>
+              </CardContent>
+            </Card>
+          ) : null}
+
+          {/* Tab 3: 执行与费用 */}
+          {activeTab === 'execution' ? (
+            <div className="space-y-4" id="job-execution">
+              <JobRecoveryPanel
+                canEdit={session.canEdit}
+                canOperate={session.canOperate}
+                jobId={jobId}
+                sourceAttempt={attempts}
+              />
+
+              <div
+                className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+                id="job-notifications"
+              >
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-sm">飞书通知投递</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={
+                          delivery?.status === 'sent'
+                            ? 'success'
+                            : delivery?.status === 'failed'
+                              ? 'destructive'
+                              : 'secondary'
+                        }
+                      >
+                        {String(delivery?.status ?? '未创建')}
+                      </Badge>
+                      <span className="text-muted">
+                        尝试 {String(delivery?.attempts ?? 0)} 次
+                      </span>
+                      {delivery?.sent_at ? (
+                        <span className="text-muted">
+                          {formatTime(delivery.sent_at)}
+                        </span>
+                      ) : null}
+                    </div>
+                    {delivery?.error ? (
+                      <p className="text-danger">{String(delivery.error)}</p>
+                    ) : null}
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-sm">执行尝试时间线</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-2 text-xs">
+                    {attemptRecords.length === 0 ? (
+                      <p className="text-muted">
+                        当前共执行 {attempts} 次尝试。
+                      </p>
+                    ) : (
+                      attemptRecords.map((rec, idx) => (
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
+                          key={String(rec.attempt ?? idx)}
+                        >
+                          <span>
+                            第 {String(rec.attempt ?? idx + 1)} 次 ·{' '}
+                            {String(rec.status ?? '—')}
+                          </span>
+                          <span className="text-muted">
+                            {formatTime(rec.finished_at ?? rec.started_at)}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                    {typeof job.correlation_id === 'string' &&
+                    job.correlation_id ? (
+                      <p className="pt-1 text-muted">
+                        诊断 ID：
+                        <code className="font-mono">{job.correlation_id}</code>
+                      </p>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+          ) : null}
+
+          {/* Tab 4: 文件与历史 */}
+          {activeTab === 'history' ? (
+            <div className="space-y-4" id="job-history">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-sm">
+                    变更文件清单（{changedFiles.length}）
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  {changedFiles.length === 0 ? (
+                    <p className="text-xs text-muted">无变更文件记录。</p>
+                  ) : (
+                    <ul className="space-y-1 font-mono text-xs">
+                      {changedFiles.map((file) => (
+                        <li
+                          className="rounded bg-secondary/30 px-2.5 py-1"
+                          key={file}
+                        >
+                          {file}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </CardContent>
+              </Card>
+
+              {excludedFiles.length > 0 ? (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-sm">
+                      排除文件（{excludedFiles.length}）
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>文件</TableHead>
+                          <TableHead>排除原因</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {excludedFiles.map((file) => (
+                          <TableRow key={file.path}>
+                            <TableCell className="font-mono text-xs">
+                              {file.path}
+                            </TableCell>
+                            <TableCell className="text-xs text-muted">
+                              {file.exclude_reason ?? '未说明'}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              ) : null}
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-sm">
+                    尝试报告下载与跨尝试 / 跨任务对比
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {Array.from(
+                      { length: Math.max(1, attempts) },
+                      (_item, offset) => offset + 1,
+                    ).map((attemptNo) => (
+                      <Button
+                        key={`attempt-${attemptNo}`}
+                        onClick={() => void handleDownloadReport(attemptNo)}
+                        size="sm"
+                        variant="outline"
+                      >
+                        <Download className="mr-1 size-3.5" />
+                        下载第 {attemptNo} 次尝试报告
+                      </Button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                    <Input
+                      aria-label="基准尝试号"
+                      className="h-8 w-28 text-xs"
+                      onChange={(e) => setCompareBaseAttempt(e.target.value)}
+                      placeholder="基准尝试号"
+                      value={compareBaseAttempt}
+                    />
+                    <Input
+                      aria-label="目标尝试号"
+                      className="h-8 w-28 text-xs"
+                      onChange={(e) => setCompareTargetAttempt(e.target.value)}
+                      placeholder="目标尝试号"
+                      value={compareTargetAttempt}
+                    />
+                    <Input
+                      aria-label="对比任务 ID"
+                      className="h-8 w-32 text-xs"
+                      onChange={(e) => setCompareOtherJobId(e.target.value)}
+                      placeholder="对比任务 ID"
+                      value={compareOtherJobId}
+                    />
+                    <Button
+                      disabled={
+                        !comparisonEnabled || comparisonQuery.isFetching
+                      }
+                      onClick={() => void comparisonQuery.refetch()}
+                      size="sm"
+                      variant="secondary"
+                    >
+                      执行对比
+                    </Button>
+                  </div>
+
+                  {comparisonQuery.data ? (
+                    <pre className="max-h-72 overflow-auto rounded-lg bg-secondary/40 p-3 font-mono text-[11px]">
+                      {JSON.stringify(comparisonQuery.data, null, 2)}
+                    </pre>
+                  ) : null}
+                </CardContent>
+              </Card>
+            </div>
+          ) : null}
+        </>
+      )}
+
+      {/* 误报理由弹窗（支持 Cmd/Ctrl+Enter 提交） */}
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) setFpDialog(null);
+        }}
+        open={Boolean(fpDialog)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>标记为误报</DialogTitle>
+            <DialogDescription>
+              请说明误报原因（至少 2 个字符），系统将同步沉淀到质量统计，按
+              Cmd/Ctrl + Enter 可快捷提交。
+            </DialogDescription>
+          </DialogHeader>
+          <textarea
+            aria-label="误报原因"
+            className="min-h-24 w-full rounded-lg border border-input bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
+            onChange={(e) => setFpReason(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void submitFalsePositive();
+              }
+            }}
+            placeholder="例如：该处已有上游鉴权中间件拦截，不存在越权风险"
+            value={fpReason}
+          />
+          <DialogFooter>
+            <Button
+              onClick={() => setFpDialog(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={saveFeedback.isPending || fpReason.trim().length < 2}
+              onClick={() => void submitFalsePositive()}
+              type="button"
+            >
+              {saveFeedback.isPending ? '提交中…' : '确认标记误报'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 门禁阻断解除 → 跳转 GitLab 合并提示弹窗 */}
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) setGateMergePrompt(null);
+        }}
+        open={Boolean(gateMergePrompt && mrUrl)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {gateMergePrompt === 'overridden'
+                ? '已强制放行 MR 门禁'
+                : 'MR 门禁已放行'}
+            </DialogTitle>
+            <DialogDescription>
+              {gateMergePrompt === 'overridden'
+                ? '当前提交已人工放行，门禁状态正在同步至 GitLab，确定新开页面前往 GitLab 合并页吗？'
+                : '当前提交的阻断项已全部处理完成，门禁状态正在同步至 GitLab，确定新开页面前往 GitLab 合并页吗？'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setGateMergePrompt(null)}
+              type="button"
+              variant="outline"
+            >
+              留在当前页
+            </Button>
+            <Button
+              onClick={() => {
+                if (mrUrl) {
+                  window.open(mrUrl, '_blank', 'noopener,noreferrer');
+                }
+                setGateMergePrompt(null);
+                void queryClient.invalidateQueries({
+                  queryKey: reviewJobsKeys.detail(jobId),
+                });
+              }}
+              type="button"
+            >
+              前往 GitLab 合并
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除任务确认弹窗 */}
+      <Dialog onOpenChange={setDeleteOpen} open={deleteOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认删除任务 #{jobId}</DialogTitle>
+            <DialogDescription>
+              删除后该任务的结论、发现及报告将被永久移除，并返回任务列表。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setDeleteOpen(false)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={deleteJob.isPending}
+              onClick={() => void handleDeleteJob()}
+              type="button"
+              variant="destructive"
+            >
+              {deleteJob.isPending ? '删除中…' : '确认删除'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

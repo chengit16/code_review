@@ -1,0 +1,435 @@
+'use client';
+
+import { useQuery } from '@tanstack/react-query';
+import { PlayCircle, RefreshCw, Settings2, StopCircle } from 'lucide-react';
+import { useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { createCommandId } from '@/lib/legacy-api';
+import {
+  useCancelJobRecovery,
+  useCreateJobRecovery,
+  useRetryRecoveryDelivery,
+  useUpdateJobRecoveryBudget,
+} from '../api/mutations';
+import {
+  reviewJobRecoveriesQuery,
+  reviewJobRecoveryDeliveriesQuery,
+  reviewJobRecoveryEligibilityQuery,
+} from '../api/queries';
+
+export interface JobRecoveryPanelProps {
+  jobId: number;
+  sourceAttempt: number;
+  canOperate: boolean;
+  canEdit: boolean;
+}
+
+/** 失败文件补审与额度管理面板：支持额度调整（乐观锁）、幂等发起补审、历史取消与通知重发。 */
+export function JobRecoveryPanel({
+  jobId,
+  sourceAttempt,
+  canOperate,
+  canEdit,
+}: JobRecoveryPanelProps) {
+  const eligibilityQuery = useQuery(reviewJobRecoveryEligibilityQuery(jobId));
+  const recoveriesQuery = useQuery(reviewJobRecoveriesQuery(jobId));
+  const deliveriesQuery = useQuery(reviewJobRecoveryDeliveriesQuery(jobId));
+
+  const createRecovery = useCreateJobRecovery();
+  const updateBudget = useUpdateJobRecoveryBudget();
+  const cancelRecovery = useCancelJobRecovery();
+  const retryDelivery = useRetryRecoveryDelivery();
+
+  const [triggerOpen, setTriggerOpen] = useState(false);
+  const [budgetOpen, setBudgetOpen] = useState(false);
+  const [timeoutSeconds, setTimeoutSeconds] = useState('300');
+  const [tokenBudget, setTokenBudget] = useState('120000');
+  const [maxBatches, setMaxBatches] = useState('3');
+  const [maxTotalTokens, setMaxTotalTokens] = useState('300000');
+  const [budgetReason, setBudgetReason] = useState('');
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  const eligibility = eligibilityQuery.data;
+  const recoveries = recoveriesQuery.data ?? [];
+  const deliveries = deliveriesQuery.data ?? [];
+
+  const eligible = Boolean(eligibility?.eligible);
+  const failedFiles = Array.isArray(eligibility?.failed_files)
+    ? (eligibility.failed_files as string[])
+    : [];
+  const sourceRevision = Number(eligibility?.source_revision ?? 0);
+  const budgetVersion = Number(eligibility?.budget_version ?? 0);
+
+  async function handleCreateRecovery(event: React.FormEvent) {
+    event.preventDefault();
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await createRecovery.mutateAsync({
+        jobId,
+        body: {
+          client_key: createCommandId(),
+          source_attempt: sourceAttempt,
+          source_revision: sourceRevision,
+          timeout_seconds: Math.max(30, Number(timeoutSeconds) || 300),
+          token_budget: Math.max(1000, Number(tokenBudget) || 120000),
+        },
+      });
+      setTriggerOpen(false);
+      setActionSuccess('已发起失败文件补审任务');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '发起补审失败');
+    }
+  }
+
+  async function handleBudgetSave(event: React.FormEvent) {
+    event.preventDefault();
+    if (budgetReason.trim().length < 2) {
+      setActionError('请填写额度调整原因（至少 2 个字符）');
+      return;
+    }
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await updateBudget.mutateAsync({
+        jobId,
+        body: {
+          expected_version: budgetVersion,
+          max_batches: Math.max(1, Number(maxBatches) || 3),
+          max_total_tokens: Math.max(10000, Number(maxTotalTokens) || 300000),
+          reason: budgetReason.trim(),
+        },
+      });
+      setBudgetOpen(false);
+      setBudgetReason('');
+      setActionSuccess('补审额度已更新');
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? `${err.message}（若提示版本冲突请刷新后重试）`
+          : '更新补审额度失败',
+      );
+    }
+  }
+
+  if (!eligibility && recoveries.length === 0 && deliveries.length === 0) {
+    return null;
+  }
+
+  return (
+    <>
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
+          <div className="flex items-center gap-2">
+            <CardTitle className="text-sm">失败文件补审</CardTitle>
+            {eligibility ? (
+              <Badge variant={eligible ? 'warning' : 'secondary'}>
+                {eligible
+                  ? `可补审 ${failedFiles.length} 个文件`
+                  : String(eligibility.reason ?? '当前无需补审')}
+              </Badge>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {canEdit && eligibility ? (
+              <Button
+                onClick={() => {
+                  setActionError(null);
+                  setMaxBatches(String(eligibility.max_batches ?? 3));
+                  setMaxTotalTokens(
+                    String(eligibility.max_total_tokens ?? 300000),
+                  );
+                  setBudgetOpen(true);
+                }}
+                size="sm"
+                variant="outline"
+              >
+                <Settings2 className="mr-1.5 size-3.5" />
+                调整补审额度
+              </Button>
+            ) : null}
+            {canOperate && eligible ? (
+              <Button
+                onClick={() => {
+                  setActionError(null);
+                  setTriggerOpen(true);
+                }}
+                size="sm"
+              >
+                <PlayCircle className="mr-1.5 size-3.5" />
+                发起失败文件补审
+              </Button>
+            ) : null}
+          </div>
+        </CardHeader>
+
+        <CardContent className="space-y-3 text-xs">
+          {actionError ? (
+            <p className="text-danger" role="alert">
+              {actionError}
+            </p>
+          ) : null}
+          {actionSuccess ? (
+            <p className="text-success">{actionSuccess}</p>
+          ) : null}
+
+          {failedFiles.length > 0 ? (
+            <div className="rounded-lg border border-border bg-secondary/20 p-2.5">
+              <div className="mb-1 font-medium text-foreground">
+                待补审文件（{failedFiles.length}）
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {failedFiles.slice(0, 12).map((path) => (
+                  <code
+                    className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]"
+                    key={path}
+                  >
+                    {path}
+                  </code>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {recoveries.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="font-medium text-foreground">补审执行记录</div>
+              {recoveries.map((rec, idx) => {
+                const recId = Number(rec.id ?? idx);
+                const status = String(rec.status ?? 'unknown');
+                const active = status === 'queued' || status === 'running';
+                return (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
+                    key={recId}
+                  >
+                    <div>
+                      <span className="font-medium text-foreground">
+                        补审 #{recId}
+                      </span>
+                      <span className="ml-2 text-muted">
+                        Token 预算：{String(rec.token_budget ?? '-')} · 超时：
+                        {String(rec.timeout_seconds ?? '-')}s
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={
+                          status === 'complete' || status === 'completed'
+                            ? 'success'
+                            : status === 'failed'
+                              ? 'destructive'
+                              : 'secondary'
+                        }
+                      >
+                        {status}
+                      </Badge>
+                      {canOperate && active ? (
+                        <Button
+                          disabled={cancelRecovery.isPending}
+                          onClick={() =>
+                            cancelRecovery.mutate({ jobId, recoveryId: recId })
+                          }
+                          size="sm"
+                          variant="outline"
+                        >
+                          <StopCircle className="mr-1 size-3.5" />
+                          取消
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {deliveries.length > 0 ? (
+            <div className="space-y-1.5">
+              <div className="font-medium text-foreground">补审通知投递</div>
+              {deliveries.map((del, idx) => {
+                const delId = Number(del.id ?? idx);
+                const status = String(del.status ?? 'unknown');
+                return (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
+                    key={delId}
+                  >
+                    <div>
+                      <span className="font-medium text-foreground">
+                        通知 #{delId}
+                      </span>
+                      {del.error ? (
+                        <span className="ml-2 text-danger">
+                          {String(del.error)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={
+                          status === 'sent'
+                            ? 'success'
+                            : status === 'failed'
+                              ? 'destructive'
+                              : 'secondary'
+                        }
+                      >
+                        {status}
+                      </Badge>
+                      {canOperate && status === 'failed' ? (
+                        <Button
+                          disabled={retryDelivery.isPending}
+                          onClick={() =>
+                            retryDelivery.mutate({ jobId, deliveryId: delId })
+                          }
+                          size="sm"
+                          variant="outline"
+                        >
+                          <RefreshCw className="mr-1 size-3.5" />
+                          重发
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Dialog onOpenChange={setTriggerOpen} open={triggerOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>发起失败文件补审</DialogTitle>
+            <DialogDescription>
+              仅针对未覆盖的失败文件再次调用模型，系统会自动附带幂等键防止重复扣费。
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-3" onSubmit={handleCreateRecovery}>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label
+                  className="text-xs font-medium"
+                  htmlFor="recovery-timeout"
+                >
+                  超时（秒）
+                </label>
+                <Input
+                  id="recovery-timeout"
+                  min={30}
+                  onChange={(e) => setTimeoutSeconds(e.target.value)}
+                  type="number"
+                  value={timeoutSeconds}
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  className="text-xs font-medium"
+                  htmlFor="recovery-tokens"
+                >
+                  Token 预算
+                </label>
+                <Input
+                  id="recovery-tokens"
+                  min={1000}
+                  onChange={(e) => setTokenBudget(e.target.value)}
+                  type="number"
+                  value={tokenBudget}
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button
+                onClick={() => setTriggerOpen(false)}
+                type="button"
+                variant="outline"
+              >
+                取消
+              </Button>
+              <Button disabled={createRecovery.isPending} type="submit">
+                {createRecovery.isPending ? '提交中…' : '确认发起补审'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog onOpenChange={setBudgetOpen} open={budgetOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>调整补审额度</DialogTitle>
+            <DialogDescription>
+              修改当前任务的最大补审批次和总 Token 上限（带乐观锁版本号校验）。
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-3" onSubmit={handleBudgetSave}>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-xs font-medium" htmlFor="budget-batches">
+                  最大批次数
+                </label>
+                <Input
+                  id="budget-batches"
+                  min={1}
+                  onChange={(e) => setMaxBatches(e.target.value)}
+                  type="number"
+                  value={maxBatches}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-medium" htmlFor="budget-tokens">
+                  总 Token 上限
+                </label>
+                <Input
+                  id="budget-tokens"
+                  min={10000}
+                  onChange={(e) => setMaxTotalTokens(e.target.value)}
+                  type="number"
+                  value={maxTotalTokens}
+                />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-medium" htmlFor="budget-reason">
+                调整原因
+              </label>
+              <Input
+                id="budget-reason"
+                onChange={(e) => setBudgetReason(e.target.value)}
+                placeholder="说明扩大额度的必要性"
+                required
+                value={budgetReason}
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                onClick={() => setBudgetOpen(false)}
+                type="button"
+                variant="outline"
+              >
+                取消
+              </Button>
+              <Button disabled={updateBudget.isPending} type="submit">
+                {updateBudget.isPending ? '保存中…' : '保存额度'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
