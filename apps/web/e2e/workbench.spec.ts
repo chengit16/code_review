@@ -217,9 +217,77 @@ async function installWorkbenchMocks(page: Page) {
       await route.fulfill(
         jsonResponse({
           status: 'ok',
-          auth_mode: 'local',
+          auth_mode: 'users',
           ldap_enabled: false,
-          worker: 'healthy',
+          worker: 'running',
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/auth/me') {
+      await route.fulfill(
+        jsonResponse({
+          id: 1,
+          username: 'admin',
+          role: 'admin',
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/review-effectiveness') {
+      await route.fulfill(
+        jsonResponse({
+          days: 7,
+          quality: {
+            summary: {
+              total: 10,
+              helpful: 6,
+              false_positive: 1,
+              ignored: 1,
+              unmarked: 2,
+            },
+            trend: [
+              {
+                day: '2026-12-16',
+                total: 10,
+                helpful: 6,
+                false_positive: 1,
+                ignored: 1,
+                unmarked: 2,
+              },
+            ],
+            categories: [],
+            projects: [
+              {
+                id: 1,
+                name: 'seakoi/open-code-review',
+                total: 10,
+                helpful: 6,
+                false_positive: 1,
+                ignored: 1,
+                unmarked: 2,
+              },
+            ],
+          },
+          dashboard: {
+            current: {
+              completion: { numerator: 9, denominator: 10 },
+              publication: { numerator: 8, denominator: 10 },
+              helpful: { numerator: 6, denominator: 7 },
+              feedback: { numerator: 8, denominator: 10 },
+              coverage: { numerator: 18, denominator: 20 },
+            },
+            previous: {
+              completion: { numerator: 8, denominator: 10 },
+              publication: { numerator: 8, denominator: 10 },
+              helpful: { numerator: 5, denominator: 7 },
+              feedback: { numerator: 7, denominator: 10 },
+              coverage: { numerator: 18, denominator: 20 },
+            },
+            timings: [{ key: 'elapsed', samples: 9, p50: 45, p90: 120 }],
+          },
         }),
       );
       return;
@@ -462,24 +530,19 @@ async function installWorkbenchMocks(page: Page) {
 }
 
 test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
-  test('首页展示全部 14 个控制台入口且支持进入运行概览', async ({ page }) => {
+  test('首页直接呈现 1:1 左侧可折叠侧边栏与项目总览', async ({ page }) => {
     await installWorkbenchMocks(page);
     await page.goto('/');
 
     await expect(
-      page.getByRole('heading', { name: 'OpenCodeReview' }),
+      page.getByRole('heading', { name: '项目总览', exact: true }),
     ).toBeVisible();
-    await expect(page.getByText('Mastra 代码评审')).toBeVisible();
-    await expect(page.getByText('预合入评审')).toBeVisible();
-    await expect(page.getByText('事件中心')).toBeVisible();
-    await expect(page.getByText('运维与监控')).toBeVisible();
-    await expect(page.getByText('用户与权限')).toBeVisible();
-
-    await page.getByRole('link', { name: /运行概览/ }).click();
-    await expect(page).toHaveURL(/\/overview$/);
     await expect(
-      page.getByRole('heading', { name: '运行概览', exact: true }),
+      page.getByRole('link', { name: '评审任务' }).first(),
     ).toBeVisible();
+    await expect(page.getByRole('link', { name: '自建 Agent' })).toBeVisible();
+    await expect(page.getByRole('link', { name: '运行监控' })).toBeVisible();
+    await expect(page.getByText('评审完成率')).toBeVisible();
     await expect(
       page.getByText('seakoi/open-code-review').first(),
     ).toBeVisible();

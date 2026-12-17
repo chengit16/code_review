@@ -68,3 +68,113 @@ export const overviewSchema = z.object({
 });
 
 export type OverviewData = z.infer<typeof overviewSchema>;
+
+export const overviewRepositoryOptionSchema = z
+  .object({
+    id: z.coerce.number(),
+    name: z.string(),
+  })
+  .passthrough();
+
+export const overviewRepositoryListSchema = z.array(
+  overviewRepositoryOptionSchema,
+);
+
+const ratioSchema = z.object({
+  numerator: z.number().default(0),
+  denominator: z.number().default(0),
+});
+
+const qualityCountsSchema = z.object({
+  total: z.number().default(0),
+  helpful: z.number().default(0),
+  false_positive: z.number().default(0),
+  ignored: z.number().default(0),
+  unmarked: z.number().default(0),
+});
+
+const severityCountsSchema = z.object({
+  critical: z.number().default(0),
+  high: z.number().default(0),
+  medium: z.number().default(0),
+  low: z.number().default(0),
+  unclassified: z.number().default(0),
+});
+
+export const effectivenessSnapshotSchema = z
+  .object({
+    days: z.number().default(7),
+    summary: z
+      .object({
+        reviews: z.number().default(0),
+        failed_reviews: z.number().default(0),
+        generated: z.number().default(0),
+        published: z.number().default(0),
+        feedback_marked: z.number().default(0),
+        false_positive: z.number().default(0),
+      })
+      .passthrough()
+      .optional(),
+    quality: z
+      .object({
+        summary: qualityCountsSchema,
+        pending_severity: severityCountsSchema.optional(),
+        trend: z
+          .array(qualityCountsSchema.extend({ day: z.string() }))
+          .default([]),
+        categories: z
+          .array(qualityCountsSchema.extend({ name: z.string() }))
+          .default([]),
+        projects: z
+          .array(
+            qualityCountsSchema.extend({
+              id: z.coerce.number(),
+              name: z.string(),
+            }),
+          )
+          .default([]),
+        unavailable_sources: z.number().default(0),
+      })
+      .passthrough()
+      .optional(),
+    dashboard: z
+      .object({
+        current: z.object({
+          completion: ratioSchema,
+          publication: ratioSchema,
+          helpful: ratioSchema,
+          feedback: ratioSchema,
+          coverage: ratioSchema,
+        }),
+        previous: z.object({
+          completion: ratioSchema,
+          publication: ratioSchema,
+          helpful: ratioSchema,
+          feedback: ratioSchema,
+          coverage: ratioSchema,
+        }),
+        coverage: z
+          .object({
+            covered: z.number().default(0),
+            pending: z.number().default(0),
+            waived: z.number().default(0),
+            unknown_jobs: z.number().default(0),
+          })
+          .optional(),
+        timings: z
+          .array(
+            z.object({
+              key: z.string(),
+              samples: z.number().default(0),
+              p50: z.number().nullable().default(null),
+              p90: z.number().nullable().default(null),
+            }),
+          )
+          .default([]),
+      })
+      .passthrough()
+      .optional(),
+  })
+  .passthrough();
+
+export type EffectivenessSnapshot = z.infer<typeof effectivenessSnapshotSchema>;

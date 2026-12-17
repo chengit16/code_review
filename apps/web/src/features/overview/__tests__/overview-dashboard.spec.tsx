@@ -11,6 +11,64 @@ vi.mock('@/lib/legacy-api-client', () => ({
     data: { status: 'ok', auth_mode: 'users', worker: 'running' },
     error: undefined,
   }),
+  listRepositoriesApiRepositoriesGet: vi.fn().mockResolvedValue({
+    data: [{ id: 1, name: 'seakoi/core-api' }],
+    error: undefined,
+  }),
+  effectivenessApiReviewEffectivenessGet: vi.fn().mockResolvedValue({
+    data: {
+      days: 7,
+      quality: {
+        summary: {
+          total: 10,
+          helpful: 6,
+          false_positive: 1,
+          ignored: 1,
+          unmarked: 2,
+        },
+        trend: [
+          {
+            day: '2026-12-16',
+            total: 10,
+            helpful: 6,
+            false_positive: 1,
+            ignored: 1,
+            unmarked: 2,
+          },
+        ],
+        categories: [],
+        projects: [
+          {
+            id: 1,
+            name: 'seakoi/core-api',
+            total: 10,
+            helpful: 6,
+            false_positive: 1,
+            ignored: 1,
+            unmarked: 2,
+          },
+        ],
+      },
+      dashboard: {
+        current: {
+          completion: { numerator: 9, denominator: 10 },
+          publication: { numerator: 8, denominator: 10 },
+          helpful: { numerator: 6, denominator: 7 },
+          feedback: { numerator: 8, denominator: 10 },
+          coverage: { numerator: 18, denominator: 20 },
+        },
+        previous: {
+          completion: { numerator: 8, denominator: 10 },
+          publication: { numerator: 8, denominator: 10 },
+          helpful: { numerator: 5, denominator: 7 },
+          feedback: { numerator: 7, denominator: 10 },
+          coverage: { numerator: 18, denominator: 20 },
+        },
+        timings: [{ key: 'elapsed', samples: 9, p50: 45, p90: 120 }],
+      },
+    },
+    error: undefined,
+  }),
   overviewApiOverviewGet: vi.fn().mockResolvedValue({
     data: {
       summary: {
@@ -58,13 +116,15 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('OverviewDashboard', () => {
-  it('渲染健康状态、KPI 汇总与最近评审任务', async () => {
+  it('渲染 1:1 项目总览、核心比率环比、反馈趋势与最近评审任务', async () => {
     renderWithQuery(<OverviewDashboard />);
 
-    expect(await screen.findByText('存量 API: ok')).toBeInTheDocument();
-    expect(screen.getByText('Python Worker: running')).toBeInTheDocument();
-    expect(await screen.findByText('seakoi/core-api')).toBeInTheDocument();
+    expect(await screen.findByText('API: ok')).toBeInTheDocument();
+    expect(screen.getByText('Worker: 运行中')).toBeInTheDocument();
+    expect(await screen.findByText('评审完成率')).toBeInTheDocument();
+    expect(screen.getAllByText('90%').length).toBeGreaterThan(0);
     expect(screen.getByText('42')).toBeInTheDocument();
     expect(screen.getByText('严重 1')).toBeInTheDocument();
+    expect(screen.getAllByText('seakoi/core-api').length).toBeGreaterThan(0);
   });
 });

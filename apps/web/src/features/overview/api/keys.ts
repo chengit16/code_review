@@ -1,5 +1,8 @@
 export const overviewKeys = {
-  all: ['overview'] as const,
-  summary: () => ['overview', 'summary'] as const,
-  health: () => ['overview', 'health'] as const,
+  all: ['legacy', 'overview'] as const,
+  summary: () => [...overviewKeys.all, 'summary'] as const,
+  health: () => [...overviewKeys.all, 'health'] as const,
+  repositories: () => [...overviewKeys.all, 'repositories'] as const,
+  effectiveness: (days: number, repositoryId: string) =>
+    [...overviewKeys.all, 'effectiveness', days, repositoryId] as const,
 };
