@@ -60,11 +60,14 @@ export function useSaveWorkerSchedulerMutation() {
         body,
       });
       if (error !== undefined) throw error;
-      return data;
+      return data as Record<string, unknown>;
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: operationsKeys.scheduler(),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: operationsKeys.overview(),
       });
     },
   });
@@ -73,17 +76,16 @@ export function useSaveWorkerSchedulerMutation() {
 export function usePruneArtifactsMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => {
+    mutationFn: async (days?: number) => {
       const { data, error } = await maintenancePruneApiMaintenancePrunePost({
         client: legacyApiClient,
+        ...(days != null ? { query: { days } } : {}),
       });
       if (error !== undefined) throw error;
       return data as Record<string, unknown>;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: operationsKeys.maintenancePreview(),
-      });
+      void queryClient.invalidateQueries({ queryKey: operationsKeys.all });
     },
   });
 }
@@ -99,9 +101,7 @@ export function usePruneOrphansMutation() {
       return data as Record<string, unknown>;
     },
     onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: operationsKeys.maintenancePreview(),
-      });
+      void queryClient.invalidateQueries({ queryKey: operationsKeys.all });
     },
   });
 }

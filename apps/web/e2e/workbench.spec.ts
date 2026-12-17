@@ -480,7 +480,90 @@ async function installWorkbenchMocks(page: Page) {
     }
 
     if (pathname === '/api/operations') {
-      await route.fulfill(jsonResponse({ active_workers: 2, queued_jobs: 0 }));
+      await route.fulfill(
+        jsonResponse({
+          execution_jobs: { queued: 0, running: 1 },
+          jobs: { failed: 0, partial: 0 },
+          deliveries: { sent: 8, failed: 0 },
+          disk_free_bytes: 50 * 1024 ** 3,
+          backup: { healthy: true, age_seconds: 1800 },
+          alerts: [],
+          scheduler: {
+            running_model_tasks: 1,
+            applied_concurrency: 4,
+            config_version: 1,
+            worker_nodes: [
+              {
+                worker_id: 'worker-e2e-1',
+                host_label: 'mac-mini',
+                pid: 4321,
+                alive: true,
+                heartbeat_age_seconds: 2,
+              },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/operations/performance') {
+      await route.fulfill(
+        jsonResponse({
+          window: '7d',
+          generated_at: '2026-12-17T08:00:00Z',
+          summary: {
+            total_jobs: 12,
+            completed_jobs: 11,
+            failed_jobs: 1,
+            failure_rate: 0.083,
+            retried_jobs: 1,
+            retry_rate: 0.083,
+            rate_limited_jobs: 0,
+            e2e_p50_seconds: 32,
+            e2e_p95_seconds: 95,
+            e2e_samples: 11,
+            queue_p50_seconds: 3,
+            queue_p95_seconds: 12,
+            queue_samples: 11,
+            execution_p50_seconds: 29,
+            execution_p95_seconds: 83,
+            execution_samples: 11,
+            total_tokens: 120000,
+            total_costs: [{ currency: 'CNY', total: '3.20' }],
+          },
+          stage_breakdown: [
+            {
+              key: 'model_review',
+              label: '模型评审',
+              avg_seconds: 28,
+              p50_seconds: 25,
+              p95_seconds: 78,
+              share: 0.85,
+              samples: 11,
+            },
+          ],
+          bottleneck: '主要耗时集中在模型评审阶段',
+          slowest_jobs: [],
+          system_health: {
+            api: {
+              sample_count: 20,
+              p50_ms: 15,
+              p95_ms: 48,
+              slow_count: 0,
+              slow_threshold_ms: 500,
+              slow_routes: [],
+            },
+            database: null,
+            workers: {
+              active_nodes: 1,
+              model_concurrency_limit: 4,
+              running_jobs: 1,
+              queued_jobs: 0,
+            },
+          },
+        }),
+      );
       return;
     }
 
@@ -777,14 +860,12 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByText('合并请求 MR')).toBeVisible();
 
     await page.goto('/operations');
-    await expect(
-      page.getByText('active_workers', { exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByText('max_concurrency', { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByText('初审排队')).toBeVisible();
+    await expect(page.getByText('worker-e2e-1')).toBeVisible();
+    await expect(page.getByText('模型任务并发设置')).toBeVisible();
     await page.getByRole('tab', { name: '性能分析' }).click();
-    await expect(page.getByText(/性能与成本瓶颈快照/)).toBeVisible();
+    await expect(page.getByText('全链路耗时拆解')).toBeVisible();
+    await expect(page.getByText('最慢任务 Top 10')).toBeVisible();
 
     await page.goto('/users');
     await expect(page.getByText('当前鉴权模式: local')).toBeVisible();
@@ -804,7 +885,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await page.getByRole('tab', { name: /双评审对比/ }).click();
     await expect(page.getByText('禁止 $queryRawUnsafe')).toBeVisible();
     await page.getByRole('tab', { name: /文件与历史/ }).click();
-    await expect(page.getByText('变更文件清单')).toBeVisible();
+    await expect(page.getByText('历史报告与对比')).toBeVisible();
 
     await page.goto('/agent');
     await expect(page.getByText('存量安全审查基线 v1')).toBeVisible();

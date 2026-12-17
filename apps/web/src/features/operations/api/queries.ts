@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import {
   alertsApiAlertsGet,
+  deploymentApiDeploymentSummaryGet,
   listNotificationTargetsApiNotificationTargetsGet,
   maintenancePreviewApiMaintenancePreviewGet,
   operationsApiOperationsGet,
@@ -24,7 +25,7 @@ export const operationsOverviewQuery = (
       }
       return data as Record<string, unknown>;
     },
-    refetchInterval: 15_000,
+    refetchInterval: 30_000,
     retry: false,
   });
 
@@ -43,6 +44,7 @@ export const operationsPerformanceQuery = (
       if (error !== undefined || data === undefined) return null;
       return data as Record<string, unknown>;
     },
+    refetchInterval: 30_000,
     retry: false,
   });
 
@@ -56,6 +58,7 @@ export const operationsAlertsQuery = (client: LegacyClient = legacyApiClient) =>
       }
       return data as Record<string, unknown>;
     },
+    refetchInterval: 30_000,
     retry: false,
   });
 
@@ -69,17 +72,20 @@ export const workerSchedulerQuery = (client: LegacyClient = legacyApiClient) =>
       }
       return data as Record<string, unknown>;
     },
+    refetchInterval: 10_000,
     retry: false,
   });
 
 export const maintenancePreviewQuery = (
+  days = 90,
   client: LegacyClient = legacyApiClient,
 ) =>
   queryOptions({
-    queryKey: operationsKeys.maintenancePreview(),
+    queryKey: operationsKeys.maintenancePreview(days),
     queryFn: async () => {
       const { data, error } = await maintenancePreviewApiMaintenancePreviewGet({
         client,
+        query: { days },
       });
       if (error !== undefined || data === undefined) return null;
       return data as Record<string, unknown>;
@@ -109,6 +115,22 @@ export const operationsServiceAddressesQuery = (
     queryKey: operationsKeys.serviceAddresses(),
     queryFn: async () => {
       const { data, error } = await serviceAddressesApiServiceAddressesGet({
+        client,
+      });
+      if (error !== undefined || data === undefined) return null;
+      return data as Record<string, unknown>;
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export const operationsDeploymentSummaryQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: operationsKeys.deploymentSummary(),
+    queryFn: async () => {
+      const { data, error } = await deploymentApiDeploymentSummaryGet({
         client,
       });
       if (error !== undefined || data === undefined) return null;

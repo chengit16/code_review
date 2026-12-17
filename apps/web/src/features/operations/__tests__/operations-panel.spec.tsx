@@ -25,7 +25,32 @@ vi.mock('@/components/layout/workspace-shell', () => ({
 
 vi.mock('@/lib/legacy-api-client', () => ({
   operationsApiOperationsGet: vi.fn().mockResolvedValue({
-    data: { active_workers: 2, queued_jobs: 4 },
+    data: {
+      execution_jobs: { queued: 2, running: 1 },
+      jobs: { failed: 0, partial: 1 },
+      deliveries: { sent: 12, failed: 0 },
+      disk_free_bytes: 50 * 1024 ** 3,
+      backup: {
+        healthy: true,
+        age_seconds: 1800,
+        last_at: '2026-12-17T08:00:00Z',
+      },
+      alerts: [],
+      scheduler: {
+        running_model_tasks: 1,
+        applied_concurrency: 4,
+        config_version: 2,
+        worker_nodes: [
+          {
+            worker_id: 'worker-01',
+            host_label: 'mac-mini',
+            pid: 1234,
+            alive: true,
+            heartbeat_age_seconds: 3,
+          },
+        ],
+      },
+    },
     error: undefined,
   }),
   operationsPerformanceApiOperationsPerformanceGet: vi.fn().mockResolvedValue({
@@ -33,16 +58,20 @@ vi.mock('@/lib/legacy-api-client', () => ({
     error: undefined,
   }),
   alertsApiAlertsGet: vi.fn().mockResolvedValue({
-    data: { deliveries: [] },
+    data: {
+      config: { enabled: false, target_id: null, queue_minutes: 15 },
+      deliveries: [],
+    },
     error: undefined,
   }),
   readApiWorkerSchedulerConfigGet: vi.fn().mockResolvedValue({
-    data: { max_concurrency: 4, model_task_concurrency: 4, version: 1 },
+    data: { model_task_concurrency: 4, version: 2 },
     error: undefined,
   }),
   maintenancePreviewApiMaintenancePreviewGet: vi.fn(),
   reconciliationReportApiReconciliationGet: vi.fn(),
   serviceAddressesApiServiceAddressesGet: vi.fn(),
+  deploymentApiDeploymentSummaryGet: vi.fn(),
   listNotificationTargetsApiNotificationTargetsGet: vi.fn(),
   retryApiAlertsDeliveryIdRetryPost: vi.fn(),
   saveApiAlertsConfigPut: vi.fn(),
@@ -56,7 +85,7 @@ afterEach(() => {
 });
 
 describe('OperationsPanel', () => {
-  it('渲染四标签运维监控面板与实时运行/并发指标', async () => {
+  it('渲染四标签运维监控面板与中文语义化运行指标', async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -66,7 +95,9 @@ describe('OperationsPanel', () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByText('active_workers')).toBeInTheDocument();
+    expect(await screen.findByText('初审排队')).toBeInTheDocument();
+    expect(screen.getByText('worker-01')).toBeInTheDocument();
+    expect(screen.getByText('模型任务并发设置')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '性能分析' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '告警与通知' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '维护与审计' })).toBeInTheDocument();

@@ -5,8 +5,10 @@ export const operationsKeys = {
     ['operations', 'performance', window] as const,
   alerts: () => ['operations', 'alerts'] as const,
   scheduler: () => ['operations', 'scheduler'] as const,
-  maintenancePreview: () => ['operations', 'maintenance-preview'] as const,
+  maintenancePreview: (days = 90) =>
+    ['operations', 'maintenance-preview', String(days)] as const,
   reconciliation: () => ['operations', 'reconciliation'] as const,
   serviceAddresses: () => ['operations', 'service-addresses'] as const,
+  deploymentSummary: () => ['operations', 'deployment-summary'] as const,
   notificationTargets: () => ['operations', 'notification-targets'] as const,
 };

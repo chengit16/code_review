@@ -67,13 +67,17 @@ export const agentSchemeTrialsQuery = (
   });
 
 export const agentEvolutionDashboardQuery = (
+  days = 30,
   client: LegacyClient = legacyApiClient,
 ) =>
   queryOptions({
-    queryKey: agentCenterKeys.evolutionDashboard(),
+    queryKey: agentCenterKeys.evolutionDashboard(days),
     queryFn: async () => {
       const { data, error } =
-        await getEvolutionDashboardApiAgentEvolutionDashboardGet({ client });
+        await getEvolutionDashboardApiAgentEvolutionDashboardGet({
+          client,
+          query: { days },
+        });
       if (error !== undefined || data === undefined) return null;
       return data as unknown as Record<string, unknown>;
     },

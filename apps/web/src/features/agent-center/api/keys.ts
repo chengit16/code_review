@@ -4,7 +4,8 @@ export const agentCenterKeys = {
   shadowSettings: () => ['agent-center', 'shadow-settings'] as const,
   schemeTrials: (schemeId: number) =>
     ['agent-center', 'scheme-trials', String(schemeId)] as const,
-  evolutionDashboard: () => ['agent-center', 'evolution-dashboard'] as const,
+  evolutionDashboard: (days = 30) =>
+    ['agent-center', 'evolution-dashboard', String(days)] as const,
   evolutionRuns: () => ['agent-center', 'evolution-runs'] as const,
   evolutionRunDetail: (runId: number) =>
     ['agent-center', 'evolution-run', String(runId)] as const,

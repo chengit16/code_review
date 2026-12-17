@@ -167,8 +167,9 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const [fpReason, setFpReason] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [compareOtherJobId, setCompareOtherJobId] = useState('');
-  const [compareBaseAttempt, setCompareBaseAttempt] = useState('');
-  const [compareTargetAttempt, setCompareTargetAttempt] = useState('');
+  const [compareCrossJob, setCompareCrossJob] = useState(false);
+  const [compareBaseAttempt, setCompareBaseAttempt] = useState('1');
+  const [compareTargetAttempt, setCompareTargetAttempt] = useState('1');
   const [actionError, setActionError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
 
@@ -324,8 +325,6 @@ export function JobDetailView({ jobId }: { jobId: number }) {
       exclude_reason?: string;
     }>;
   } | null;
-  const excludedFiles =
-    preview?.files?.filter((file) => file.will_review === false) ?? [];
   const publications = Array.isArray(job?.gitlab_publications)
     ? (job.gitlab_publications as Array<Record<string, unknown>>)
     : [];
@@ -335,33 +334,58 @@ export function JobDetailView({ jobId }: { jobId: number }) {
       ? (job.attempt_records as Array<Record<string, unknown>>)
       : [];
 
-  const changedFiles = useMemo(() => {
-    if (!job?.changed_files) return [] as string[];
-    if (Array.isArray(job.changed_files)) {
-      return job.changed_files.map((item) =>
-        typeof item === 'string'
-          ? item
-          : String((item as Record<string, unknown>).path ?? ''),
-      );
-    }
-    if (typeof job.changed_files === 'string') {
-      try {
-        const parsed = JSON.parse(job.changed_files) as unknown;
-        if (Array.isArray(parsed)) {
-          return parsed
-            .map((item) =>
-              typeof item === 'string'
-                ? item
-                : String((item as Record<string, unknown>).path ?? ''),
-            )
-            .filter(Boolean);
+  const changedFileStats = useMemo(() => {
+    const map = new Map<string, { added?: number; deleted?: number }>();
+    const rawList: unknown[] = (() => {
+      if (!job?.changed_files) return [];
+      if (Array.isArray(job.changed_files)) return job.changed_files;
+      if (typeof job.changed_files === 'string') {
+        try {
+          const parsed = JSON.parse(job.changed_files) as unknown;
+          return Array.isArray(parsed) ? parsed : [];
+        } catch {
+          return [];
         }
-      } catch {
-        return [];
+      }
+      return [];
+    })();
+    for (const item of rawList) {
+      if (typeof item === 'string' && item) {
+        map.set(item, {});
+      } else if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        if (typeof rec.path === 'string' && rec.path) {
+          map.set(rec.path, {
+            ...(typeof rec.added === 'number' ? { added: rec.added } : {}),
+            ...(typeof rec.deleted === 'number'
+              ? { deleted: rec.deleted }
+              : {}),
+          });
+        }
       }
     }
-    return [];
+    return map;
   }, [job?.changed_files]);
+
+  const mergedChangedFiles = useMemo(() => {
+    const previewFiles = preview?.files ?? [];
+    const paths = Array.from(
+      new Set([
+        ...Array.from(changedFileStats.keys()),
+        ...previewFiles.map((f) => f.path).filter(Boolean),
+      ]),
+    );
+    return paths.map((path) => ({
+      path,
+      stats: changedFileStats.get(path),
+      scope: previewFiles.find((f) => f.path === path),
+    }));
+  }, [changedFileStats, preview?.files]);
+
+  const changedFiles = useMemo(
+    () => mergedChangedFiles.map((f) => f.path),
+    [mergedChangedFiles],
+  );
 
   const filteredFindings = useMemo(() => {
     return findings
@@ -1297,124 +1321,287 @@ export function JobDetailView({ jobId }: { jobId: number }) {
           {activeTab === 'history' ? (
             <div className="space-y-4" id="job-history">
               <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">
-                    变更文件清单（{changedFiles.length}）
-                  </CardTitle>
+                <CardHeader className="flex flex-row items-center justify-between pb-2">
+                  <CardTitle className="text-sm">变更文件</CardTitle>
+                  <span className="text-xs text-muted">
+                    {mergedChangedFiles.length} 个文件
+                  </span>
                 </CardHeader>
                 <CardContent>
-                  {changedFiles.length === 0 ? (
-                    <p className="text-xs text-muted">无变更文件记录。</p>
+                  {mergedChangedFiles.length === 0 ? (
+                    <p className="py-4 text-center text-xs text-muted">
+                      尚无变更文件记录。
+                    </p>
                   ) : (
-                    <ul className="space-y-1 font-mono text-xs">
-                      {changedFiles.map((file) => (
-                        <li
-                          className="rounded bg-secondary/30 px-2.5 py-1"
-                          key={file}
-                        >
-                          {file}
-                        </li>
-                      ))}
-                    </ul>
+                    <div className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>文件</TableHead>
+                            <TableHead className="w-24">新增</TableHead>
+                            <TableHead className="w-24">删除</TableHead>
+                            <TableHead className="w-44">评审范围</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {mergedChangedFiles.map((item) => (
+                            <TableRow key={item.path}>
+                              <TableCell className="break-all font-mono text-xs text-foreground">
+                                {item.path}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs">
+                                {item.stats?.added != null ? (
+                                  <span className="text-success">
+                                    +{item.stats.added}
+                                  </span>
+                                ) : (
+                                  <span className="text-muted">未知</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="font-mono text-xs">
+                                {item.stats?.deleted != null ? (
+                                  <span className="text-danger">
+                                    -{item.stats.deleted}
+                                  </span>
+                                ) : (
+                                  <span className="text-muted">未知</span>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-xs">
+                                {item.scope ? (
+                                  <div className="space-y-0.5">
+                                    <Badge
+                                      variant={
+                                        item.scope.will_review
+                                          ? 'success'
+                                          : 'warning'
+                                      }
+                                    >
+                                      {item.scope.will_review ? '纳入' : '排除'}
+                                    </Badge>
+                                    {!item.scope.will_review &&
+                                    item.scope.exclude_reason ? (
+                                      <div className="text-[11px] text-muted">
+                                        {item.scope.exclude_reason}
+                                      </div>
+                                    ) : null}
+                                  </div>
+                                ) : (
+                                  <Badge variant="secondary">未记录</Badge>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
                   )}
                 </CardContent>
               </Card>
 
-              {excludedFiles.length > 0 ? (
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-sm">
-                      排除文件（{excludedFiles.length}）
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>文件</TableHead>
-                          <TableHead>排除原因</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {excludedFiles.map((file) => (
-                          <TableRow key={file.path}>
-                            <TableCell className="font-mono text-xs">
-                              {file.path}
-                            </TableCell>
-                            <TableCell className="text-xs text-muted">
-                              {file.exclude_reason ?? '未说明'}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </CardContent>
-                </Card>
-              ) : null}
-
               <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">
-                    尝试报告下载与跨尝试 / 跨任务对比
-                  </CardTitle>
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
+                  <CardTitle className="text-sm">历史报告与对比</CardTitle>
+                  <Button
+                    onClick={() => {
+                      setCompareCrossJob((v) => !v);
+                      setCompareOtherJobId('');
+                    }}
+                    size="sm"
+                    type="button"
+                    variant="link"
+                  >
+                    {compareCrossJob ? '收起跨任务对比' : '跨任务对比'}
+                  </Button>
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {Array.from(
-                      { length: Math.max(1, attempts) },
-                      (_item, offset) => offset + 1,
-                    ).map((attemptNo) => (
-                      <Button
-                        key={`attempt-${attemptNo}`}
-                        onClick={() => void handleDownloadReport(attemptNo)}
-                        size="sm"
-                        variant="outline"
+                  <div className="flex flex-wrap items-end gap-2">
+                    <div className="space-y-1">
+                      <label
+                        className="block text-[11px] text-muted"
+                        htmlFor="compare-base-attempt"
                       >
-                        <Download className="mr-1 size-3.5" />
-                        下载第 {attemptNo} 次尝试报告
-                      </Button>
-                    ))}
-                  </div>
+                        基准尝试
+                      </label>
+                      <select
+                        className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                        id="compare-base-attempt"
+                        onChange={(e) => setCompareBaseAttempt(e.target.value)}
+                        value={compareBaseAttempt}
+                      >
+                        {Array.from(
+                          { length: Math.max(1, attempts) },
+                          (_item, offset) => offset + 1,
+                        ).map((no) => (
+                          <option key={`base-${no}`} value={String(no)}>
+                            第 {no} 次尝试
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-                    <Input
-                      aria-label="基准尝试号"
-                      className="h-8 w-28 text-xs"
-                      onChange={(e) => setCompareBaseAttempt(e.target.value)}
-                      placeholder="基准尝试号"
-                      value={compareBaseAttempt}
-                    />
-                    <Input
-                      aria-label="目标尝试号"
-                      className="h-8 w-28 text-xs"
-                      onChange={(e) => setCompareTargetAttempt(e.target.value)}
-                      placeholder="目标尝试号"
-                      value={compareTargetAttempt}
-                    />
-                    <Input
-                      aria-label="对比任务 ID"
-                      className="h-8 w-32 text-xs"
-                      onChange={(e) => setCompareOtherJobId(e.target.value)}
-                      placeholder="对比任务 ID"
-                      value={compareOtherJobId}
-                    />
                     <Button
-                      disabled={
-                        !comparisonEnabled || comparisonQuery.isFetching
+                      aria-label="下载历史报告"
+                      onClick={() =>
+                        void handleDownloadReport(
+                          Number(compareBaseAttempt) || 1,
+                        )
                       }
+                      size="sm"
+                      title="下载此次报告与配置快照"
+                      type="button"
+                      variant="outline"
+                    >
+                      <Download className="mr-1 size-3.5" />
+                      下载第 {compareBaseAttempt} 次报告
+                    </Button>
+
+                    {compareCrossJob ? (
+                      <div className="space-y-1">
+                        <label
+                          className="block text-[11px] text-muted"
+                          htmlFor="compare-other-job"
+                        >
+                          对比任务 ID
+                        </label>
+                        <Input
+                          className="h-8 w-28 text-xs"
+                          id="compare-other-job"
+                          min={1}
+                          onChange={(e) => setCompareOtherJobId(e.target.value)}
+                          placeholder={String(jobId)}
+                          type="number"
+                          value={compareOtherJobId}
+                        />
+                      </div>
+                    ) : null}
+
+                    <div className="space-y-1">
+                      <label
+                        className="block text-[11px] text-muted"
+                        htmlFor="compare-target-attempt"
+                      >
+                        对比尝试
+                      </label>
+                      {compareCrossJob && compareOtherJobId ? (
+                        <Input
+                          className="h-8 w-24 text-xs"
+                          id="compare-target-attempt"
+                          min={1}
+                          onChange={(e) =>
+                            setCompareTargetAttempt(e.target.value)
+                          }
+                          type="number"
+                          value={compareTargetAttempt}
+                        />
+                      ) : (
+                        <select
+                          className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                          id="compare-target-attempt"
+                          onChange={(e) =>
+                            setCompareTargetAttempt(e.target.value)
+                          }
+                          value={compareTargetAttempt}
+                        >
+                          {Array.from(
+                            { length: Math.max(1, attempts) },
+                            (_item, offset) => offset + 1,
+                          ).map((no) => (
+                            <option key={`target-${no}`} value={String(no)}>
+                              第 {no} 次尝试
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    <Button
+                      disabled={comparisonQuery.isFetching}
                       onClick={() => void comparisonQuery.refetch()}
                       size="sm"
+                      type="button"
                       variant="secondary"
                     >
-                      执行对比
+                      {comparisonQuery.isFetching ? '比较中…' : '比较结果'}
                     </Button>
                   </div>
 
-                  {comparisonQuery.data ? (
-                    <pre className="max-h-72 overflow-auto rounded-lg bg-secondary/40 p-3 font-mono text-[11px]">
-                      {JSON.stringify(comparisonQuery.data, null, 2)}
-                    </pre>
-                  ) : null}
+                  {comparisonQuery.data
+                    ? (() => {
+                        const cmp = comparisonQuery.data as Record<
+                          string,
+                          unknown
+                        >;
+                        const added = Array.isArray(cmp.added)
+                          ? (cmp.added as Array<Record<string, unknown>>)
+                          : [];
+                        const removed = Array.isArray(cmp.removed)
+                          ? (cmp.removed as Array<Record<string, unknown>>)
+                          : [];
+                        const unchangedCount = Number(cmp.unchanged_count ?? 0);
+                        return (
+                          <div
+                            aria-live="polite"
+                            className="space-y-3 border-t border-border pt-3"
+                          >
+                            <div className="flex flex-wrap gap-3">
+                              <span className="rounded-md bg-success/10 px-2.5 py-1 text-success">
+                                新增 <strong>{added.length}</strong>
+                              </span>
+                              <span className="rounded-md bg-warning/10 px-2.5 py-1 text-warning">
+                                不再出现 <strong>{removed.length}</strong>
+                              </span>
+                              <span className="rounded-md bg-secondary px-2.5 py-1 text-foreground">
+                                保留 <strong>{unchangedCount}</strong>
+                              </span>
+                            </div>
+
+                            {[
+                              { label: '新增发现', items: added },
+                              { label: '不再出现', items: removed },
+                            ].map((group) =>
+                              group.items.length > 0 ? (
+                                <div className="space-y-2" key={group.label}>
+                                  <h3 className="font-semibold text-foreground">
+                                    {group.label}（{group.items.length}）
+                                  </h3>
+                                  {group.items.map((comment) => {
+                                    const itemKey = `${group.label}-${String(comment.path ?? '')}-${String(comment.start_line ?? '')}-${String(comment.content ?? comment.message ?? comment.title ?? '').slice(0, 48)}`;
+                                    return (
+                                      <div
+                                        className="space-y-1 rounded-lg border border-border bg-secondary/15 p-2.5"
+                                        key={itemKey}
+                                      >
+                                        <code className="block font-mono text-[11px] font-medium text-foreground">
+                                          {String(comment.path ?? '未知文件')}
+                                          {comment.start_line
+                                            ? `:${String(comment.start_line)}`
+                                            : ''}
+                                        </code>
+                                        <p className="whitespace-pre-wrap text-foreground/90">
+                                          {String(
+                                            comment.content ??
+                                              comment.message ??
+                                              comment.title ??
+                                              '—',
+                                          )}
+                                        </p>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : null,
+                            )}
+
+                            {added.length === 0 && removed.length === 0 ? (
+                              <p className="text-muted">
+                                两次尝试的评审发现完全一致。
+                              </p>
+                            ) : null}
+                          </div>
+                        );
+                      })()
+                    : null}
                 </CardContent>
               </Card>
             </div>
