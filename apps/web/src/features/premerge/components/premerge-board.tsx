@@ -30,7 +30,7 @@ import {
 } from '../api/mutations';
 import { premergeDetailQuery, premergeListQuery } from '../api/queries';
 
-function statusVariant(status: string | undefined) {
+function statusVariant(status: string | null | undefined) {
   switch (status) {
     case 'passed':
     case 'succeeded':

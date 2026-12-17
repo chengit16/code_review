@@ -2,18 +2,18 @@ import { z } from 'zod';
 
 export const premergeReviewItemSchema = z
   .object({
-    id: z.number(),
-    repository_id: z.number().optional(),
-    repository_name: z.string().optional(),
-    mr_iid: z.number().nullable().optional(),
-    title: z.string().nullable().optional(),
-    status: z.string().optional(),
-    gate_decision: z.string().nullable().optional(),
-    source_branch: z.string().nullable().optional(),
-    target_branch: z.string().nullable().optional(),
-    head_sha: z.string().nullable().optional(),
-    created_at: z.string().nullable().optional(),
-    updated_at: z.string().nullable().optional(),
+    id: z.coerce.number(),
+    repository_id: z.coerce.number().nullish(),
+    repository_name: z.string().nullish(),
+    mr_iid: z.number().nullish(),
+    title: z.string().nullish(),
+    status: z.string().nullish(),
+    gate_decision: z.string().nullish(),
+    source_branch: z.string().nullish(),
+    target_branch: z.string().nullish(),
+    head_sha: z.string().nullish(),
+    created_at: z.string().nullish(),
+    updated_at: z.string().nullish(),
   })
   .passthrough();
 

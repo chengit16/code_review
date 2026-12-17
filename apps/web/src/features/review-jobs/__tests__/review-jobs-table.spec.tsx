@@ -39,6 +39,8 @@ vi.mock('@/lib/legacy-api-client', () => ({
           gate_decision: 'pass',
           finding_count: 2,
           attempts: 1,
+          superseded: 0,
+          cancel_requested: 0,
         },
         {
           id: 102,

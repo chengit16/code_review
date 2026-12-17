@@ -3,26 +3,41 @@ import { z } from 'zod';
 export const reviewIssueItemSchema = z
   .object({
     id: z.coerce.number(),
-    repository_name: z.string().nullable().optional(),
-    path: z.string().default(''),
-    title: z.string().nullable().optional(),
-    summary: z.string().nullable().optional(),
-    severity: z.string().nullable().optional(),
-    status: z.string().default('open'),
-    occurrence_count: z.number().optional(),
-    last_author: z.string().nullable().optional(),
-    updated_at: z.string().nullable().optional(),
+    repository_name: z.string().nullish(),
+    path: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? ''),
+    title: z.string().nullish(),
+    summary: z.string().nullish(),
+    severity: z.string().nullish(),
+    status: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? 'open'),
+    occurrence_count: z.number().nullish(),
+    last_author: z.string().nullish(),
+    updated_at: z.string().nullish(),
   })
   .passthrough();
 
 export const reviewIssuesListResponseSchema = z
   .object({
     items: z.array(reviewIssueItemSchema).default([]),
-    total: z.number().default(0),
-    page: z.number().default(1),
-    page_size: z.number().default(20),
-    status_counts: z.record(z.string(), z.number()).optional(),
-    counts: z.record(z.string(), z.number()).optional(),
+    total: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 0),
+    page: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 1),
+    page_size: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 20),
+    status_counts: z.record(z.string(), z.number()).nullish(),
+    counts: z.record(z.string(), z.number()).nullish(),
   })
   .passthrough();
 

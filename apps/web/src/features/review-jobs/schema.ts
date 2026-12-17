@@ -1,37 +1,60 @@
 import { z } from 'zod';
 
+const flexBool = z
+  .union([z.boolean(), z.number()])
+  .transform(Boolean)
+  .nullish();
+
 export const legacyJobItemSchema = z
   .object({
     id: z.coerce.number(),
-    repository_id: z.coerce.number().optional(),
-    repository_name: z.string().optional(),
-    repo_name: z.string().optional(),
-    project_path: z.string().optional(),
-    commit_sha: z.string().optional(),
-    commit_author: z.string().nullable().optional(),
-    mr_iid: z.number().nullable().optional(),
-    mr_title: z.string().nullable().optional(),
-    source: z.string().nullable().optional(),
-    source_branch: z.string().nullable().optional(),
-    target_branch: z.string().nullable().optional(),
-    status: z.string().optional(),
-    list_status: z.string().nullable().optional(),
-    effective_status: z.string().nullable().optional(),
-    gate_decision: z.string().nullable().optional(),
-    notification_status: z.string().nullable().optional(),
-    delivery_status: z.string().nullable().optional(),
-    active_recovery_id: z.number().nullable().optional(),
-    cancel_requested: z.boolean().optional(),
-    superseded: z.boolean().optional(),
-    mr_state: z.string().nullable().optional(),
-    highest_severity: z.string().nullable().optional(),
-    attempts: z.number().default(1),
-    finding_count: z.number().optional(),
-    pending_feedback_count: z.number().optional(),
-    open_issue_count: z.number().optional(),
-    created_at: z.string().optional(),
-    finished_at: z.string().nullable().optional(),
-    error_message: z.string().nullable().optional(),
+    repository_id: z.coerce.number().nullish(),
+    repository_name: z.string().nullish(),
+    repo_name: z.string().nullish(),
+    project_path: z.string().nullish(),
+    commit_sha: z.string().nullish(),
+    commit_author: z.string().nullish(),
+    mr_iid: z.number().nullish(),
+    mr_title: z.string().nullish(),
+    source: z.string().nullish(),
+    source_branch: z.string().nullish(),
+    target_branch: z.string().nullish(),
+    status: z.string().nullish(),
+    list_status: z.string().nullish(),
+    effective_status: z.string().nullish(),
+    gate_decision: z.string().nullish(),
+    notification_status: z.string().nullish(),
+    delivery_status: z.string().nullish(),
+    active_recovery_id: z.number().nullish(),
+    cancel_requested: flexBool,
+    superseded: flexBool,
+    mr_state: z.string().nullish(),
+    highest_severity: z.string().nullish(),
+    attempts: z.coerce
+      .number()
+      .nullish()
+      .transform((v) => v ?? 1),
+    finding_count: z.number().nullish(),
+    pending_feedback_count: z.number().nullish(),
+    open_issue_count: z.number().nullish(),
+    feedback_summary: z
+      .object({
+        available: flexBool,
+        total: z.number().nullish(),
+        unmarked: z.number().nullish(),
+      })
+      .passthrough()
+      .nullish(),
+    issue_summary: z
+      .object({
+        finding_count: z.number().nullish(),
+        open_count: z.number().nullish(),
+      })
+      .passthrough()
+      .nullish(),
+    created_at: z.string().nullish(),
+    finished_at: z.string().nullish(),
+    error_message: z.string().nullish(),
   })
   .passthrough();
 
@@ -42,13 +65,22 @@ export const legacyJobListSchema = z.array(legacyJobItemSchema);
 export const taskSearchPageSchema = z
   .object({
     items: z.array(legacyJobItemSchema).default([]),
-    total: z.number().default(0),
-    page: z.number().default(1),
-    page_size: z.number().default(25),
-    status_counts: z.record(z.string(), z.number()).optional(),
-    counts: z.record(z.string(), z.number()).optional(),
-    feedback_counts: z.record(z.string(), z.number()).optional(),
-    gate_blocked_count: z.number().optional(),
+    total: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 0),
+    page: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 1),
+    page_size: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 25),
+    status_counts: z.record(z.string(), z.number()).nullish(),
+    counts: z.record(z.string(), z.number()).nullish(),
+    feedback_counts: z.record(z.string(), z.number()).nullish(),
+    gate_blocked_count: z.number().nullish(),
   })
   .passthrough();
 

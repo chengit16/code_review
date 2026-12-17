@@ -1,17 +1,25 @@
 import { z } from 'zod';
 
+const flexBool = z
+  .union([z.boolean(), z.number()])
+  .transform(Boolean)
+  .nullish();
+
 export const repositoryItemSchema = z
   .object({
     id: z.coerce.number(),
-    name: z.string().default(''),
-    gitlab_project_path: z.string().nullable().optional(),
-    repo_url: z.string().nullable().optional(),
-    default_branch: z.string().nullable().optional(),
-    webhook_url: z.string().nullable().optional(),
-    enabled: z.boolean().optional(),
-    is_active: z.boolean().optional(),
-    model_profile_name: z.string().nullable().optional(),
-    notification_target_name: z.string().nullable().optional(),
+    name: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? ''),
+    gitlab_project_path: z.string().nullish(),
+    repo_url: z.string().nullish(),
+    default_branch: z.string().nullish(),
+    webhook_url: z.string().nullish(),
+    enabled: flexBool,
+    is_active: flexBool,
+    model_profile_name: z.string().nullish(),
+    notification_target_name: z.string().nullish(),
   })
   .passthrough();
 

@@ -21,33 +21,57 @@ export const createFeedbackFormSchema = z.object({
 export const feedbackIssueItemSchema = z
   .object({
     id: z.coerce.number(),
-    title: z.string().default(''),
-    kind: z.string().optional(),
-    module: z.string().optional(),
-    priority: z.string().optional(),
-    status: z.string().default('open'),
-    created_at: z.string().optional(),
+    title: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? ''),
+    kind: z.string().nullish(),
+    module: z.string().nullish(),
+    priority: z.string().nullish(),
+    status: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? 'open'),
+    created_at: z.string().nullish(),
   })
   .passthrough();
 
 export const feedbackListResponseSchema = z
   .object({
     items: z.array(feedbackIssueItemSchema).default([]),
-    total: z.number().default(0),
-    page: z.number().default(1),
-    page_size: z.number().default(20),
-    status_counts: z.record(z.string(), z.number()).optional(),
-    counts: z.record(z.string(), z.number()).optional(),
+    total: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 0),
+    page: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 1),
+    page_size: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 20),
+    status_counts: z.record(z.string(), z.number()).nullish(),
+    counts: z.record(z.string(), z.number()).nullish(),
   })
   .passthrough();
 
 export const feedbackSummaryItemSchema = z
   .object({
-    repository_name: z.string().optional(),
-    helpful: z.number().default(0),
-    false_positive: z.number().default(0),
-    ignored: z.number().default(0),
-    total: z.number().optional(),
+    repository_name: z.string().nullish(),
+    helpful: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 0),
+    false_positive: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 0),
+    ignored: z
+      .number()
+      .nullish()
+      .transform((v) => v ?? 0),
+    total: z.number().nullish(),
   })
   .passthrough();
 

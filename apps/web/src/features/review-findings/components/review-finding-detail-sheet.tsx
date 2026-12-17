@@ -50,8 +50,8 @@ export function ReviewFindingDetailSheet({
   const detail = query.data;
   const canMutate =
     detail !== undefined &&
-    detail.source_attempt !== undefined &&
-    detail.revision !== undefined;
+    detail.source_attempt != null &&
+    detail.revision != null;
 
   function handleVerdict(verdict: 'helpful' | 'false_positive' | 'ignored') {
     if (
@@ -67,8 +67,8 @@ export function ReviewFindingDetailSheet({
         findingId: detail.finding_id,
         body: {
           verdict,
-          source_attempt: detail.source_attempt,
-          revision: detail.revision,
+          source_attempt: detail.source_attempt ?? 1,
+          revision: detail.revision ?? 0,
           ...(reason.trim().length > 0 ? { reason: reason.trim() } : {}),
         },
       },
@@ -183,8 +183,8 @@ export function ReviewFindingDetailSheet({
                       clear.mutate({
                         jobId: detail.job_id,
                         findingId: detail.finding_id,
-                        sourceAttempt: detail.source_attempt,
-                        revision: detail.revision,
+                        sourceAttempt: detail.source_attempt ?? 1,
+                        revision: detail.revision ?? 0,
                       });
                     }}
                     size="sm"

@@ -633,6 +633,11 @@ export function ReviewJobsTable() {
               role="alert"
             >
               无法读取评审任务列表，请确认存量服务在线或会话有效。
+              {jobsQuery.error instanceof Error && jobsQuery.error.message ? (
+                <div className="mt-1 font-mono text-xs opacity-80">
+                  {jobsQuery.error.message}
+                </div>
+              ) : null}
             </div>
           ) : jobsQuery.isPending ? (
             <div className="space-y-2">
@@ -752,10 +757,19 @@ export function ReviewJobsTable() {
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span>{job.finding_count ?? 0} 条发现</span>
-                            {(job.pending_feedback_count ?? 0) > 0 ? (
+                            <span>
+                              {job.finding_count ??
+                                job.issue_summary?.finding_count ??
+                                0}{' '}
+                              条发现
+                            </span>
+                            {(job.pending_feedback_count ??
+                              job.feedback_summary?.unmarked ??
+                              0) > 0 ? (
                               <Badge variant="warning">
-                                待反馈 {job.pending_feedback_count}
+                                待反馈{' '}
+                                {job.pending_feedback_count ??
+                                  job.feedback_summary?.unmarked}
                               </Badge>
                             ) : null}
                             {gateMeta ? (
