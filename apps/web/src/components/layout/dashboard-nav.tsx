@@ -55,55 +55,6 @@ const MANAGEMENT_LINKS: readonly NavItem[] = [
   { href: '/settings', label: '系统设置', icon: Settings2 },
 ];
 
-interface SubNavGroup {
-  match: (pathname: string) => boolean;
-  items: ReadonlyArray<{ href: string; label: string }>;
-}
-
-const SUB_NAV_GROUPS: readonly SubNavGroup[] = [
-  {
-    match: (p) =>
-      p.startsWith('/jobs') ||
-      p.startsWith('/findings') ||
-      p.startsWith('/issues') ||
-      p.startsWith('/premerge'),
-    items: [
-      { href: '/jobs', label: '评审任务' },
-      { href: '/findings', label: '评审发现' },
-      { href: '/issues', label: '待跟进问题' },
-      { href: '/premerge', label: '预合入评审' },
-    ],
-  },
-  {
-    match: (p) =>
-      p.startsWith('/agent') ||
-      p.startsWith('/agent-reviews') ||
-      p.startsWith('/agent-schemes'),
-    items: [
-      { href: '/agent-reviews', label: 'Mastra 异步评审' },
-      { href: '/agent-schemes', label: 'Agent 评审方案' },
-    ],
-  },
-  {
-    match: (p) =>
-      p.startsWith('/operations') ||
-      p.startsWith('/events') ||
-      p.startsWith('/config-history'),
-    items: [
-      { href: '/operations', label: '运行监控' },
-      { href: '/events', label: '事件中心' },
-      { href: '/config-history', label: '配置历史' },
-    ],
-  },
-  {
-    match: (p) => p.startsWith('/settings') || p.startsWith('/users'),
-    items: [
-      { href: '/settings', label: '系统设置' },
-      { href: '/users', label: '用户与 LDAP' },
-    ],
-  },
-];
-
 /** 1:1 对齐 8781 子路由归属映射，避免进入关联子页时左侧导航全灭。 */
 export function isSidebarItemActive(href: string, pathname: string): boolean {
   if (href === '/') return pathname === '/' || pathname === '/overview';
@@ -483,35 +434,5 @@ export function DashboardNav() {
         </div>
       </aside>
     </>
-  );
-}
-
-/** 关联子页面顶部上下文切换条（保持左侧导航仅 9 个一级项的清爽结构）。 */
-export function DashboardSubNav() {
-  const pathname = usePathname();
-  const group = SUB_NAV_GROUPS.find((item) => item.match(pathname));
-  if (group === undefined) return null;
-
-  return (
-    <div className="mb-5 flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
-      {group.items.map((item) => {
-        const active =
-          pathname === item.href || pathname.startsWith(`${item.href}/`);
-        return (
-          <Link
-            className={cn(
-              'rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-              active
-                ? 'bg-accent/10 font-semibold text-accent'
-                : 'text-muted hover:bg-surface hover:text-foreground',
-            )}
-            href={item.href}
-            key={item.href}
-          >
-            {item.label}
-          </Link>
-        );
-      })}
-    </div>
   );
 }

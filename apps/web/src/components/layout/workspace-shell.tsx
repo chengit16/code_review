@@ -30,7 +30,7 @@ import {
   logoutApiAuthLogoutPost,
   meApiAuthMeGet,
 } from '@/lib/legacy-api-client';
-import { DashboardNav, DashboardSubNav } from './dashboard-nav';
+import { DashboardNav } from './dashboard-nav';
 
 export type WorkspaceRole = 'admin' | 'reviewer' | 'reader';
 export type LegacyAuthMode = 'dev' | 'admin' | 'users';
@@ -411,10 +411,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           ref={mainRef}
           tabIndex={-1}
         >
-          <div className="mx-auto max-w-6xl">
-            <DashboardSubNav />
-            {children}
-          </div>
+          <div className="mx-auto max-w-6xl">{children}</div>
         </div>
       </div>
     </WorkspaceSessionContext.Provider>
