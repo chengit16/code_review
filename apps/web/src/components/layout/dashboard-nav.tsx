@@ -1,13 +1,12 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Activity,
   Bot,
   GitPullRequest,
   History,
   LayoutDashboard,
-  LogIn,
   LogOut,
   Menu,
   MessageSquarePlus,
@@ -22,17 +21,15 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
 import { legacyApiClient } from '@/lib/legacy-api';
 import {
   alertsApiAlertsGet,
-  healthApiHealthGet,
   listIssuesApiFeedbackGet,
-  logoutApiAuthLogoutPost,
-  meApiAuthMeGet,
 } from '@/lib/legacy-api-client';
 import { cn } from '@/lib/utils';
+import { useWorkspaceSession } from './workspace-shell';
 
 const SIDEBAR_COLLAPSE_KEY = 'ocr.sidebar.collapsed';
 const THEME_STORAGE_KEY = 'ocr.theme';
@@ -51,11 +48,11 @@ const PRIMARY_LINKS: readonly NavItem[] = [
 
 const MANAGEMENT_LINKS: readonly NavItem[] = [
   { href: '/repositories', label: '项目配置', icon: GitPullRequest },
-  { href: '/settings', label: '评审规则', icon: ScrollText },
-  { href: '/agent-reviews', label: '自建 Agent', icon: Bot },
+  { href: '/review-rules', label: '评审规则', icon: ScrollText },
+  { href: '/agent', label: '自建 Agent', icon: Bot },
   { href: '/operations', label: '运行监控', icon: Wrench },
   { href: '/audit-logs', label: '操作日志', icon: History },
-  { href: '/users', label: '系统设置', icon: Settings2 },
+  { href: '/settings', label: '系统设置', icon: Settings2 },
 ];
 
 interface SubNavGroup {
@@ -79,29 +76,35 @@ const SUB_NAV_GROUPS: readonly SubNavGroup[] = [
   },
   {
     match: (p) =>
-      p.startsWith('/agent-reviews') || p.startsWith('/agent-schemes'),
+      p.startsWith('/agent') ||
+      p.startsWith('/agent-reviews') ||
+      p.startsWith('/agent-schemes'),
     items: [
       { href: '/agent-reviews', label: 'Mastra 异步评审' },
       { href: '/agent-schemes', label: 'Agent 评审方案' },
     ],
   },
   {
-    match: (p) => p.startsWith('/operations') || p.startsWith('/events'),
+    match: (p) =>
+      p.startsWith('/operations') ||
+      p.startsWith('/events') ||
+      p.startsWith('/config-history'),
     items: [
       { href: '/operations', label: '运行监控' },
       { href: '/events', label: '事件中心' },
+      { href: '/config-history', label: '配置历史' },
     ],
   },
   {
     match: (p) => p.startsWith('/settings') || p.startsWith('/users'),
     items: [
-      { href: '/settings', label: '系统与规则设置' },
+      { href: '/settings', label: '系统设置' },
       { href: '/users', label: '用户与 LDAP' },
     ],
   },
 ];
 
-/** 对齐 8781 子路由归属映射，避免进入关联子页时左侧导航全灭。 */
+/** 1:1 对齐 8781 子路由归属映射，避免进入关联子页时左侧导航全灭。 */
 export function isSidebarItemActive(href: string, pathname: string): boolean {
   if (href === '/') return pathname === '/' || pathname === '/overview';
   if (href === '/jobs') {
@@ -117,20 +120,25 @@ export function isSidebarItemActive(href: string, pathname: string): boolean {
       pathname.startsWith('/repositories') || pathname.startsWith('/onboarding')
     );
   }
-  if (href === '/agent-reviews') {
+  if (href === '/review-rules') {
+    return pathname.startsWith('/review-rules');
+  }
+  if (href === '/agent') {
     return (
+      pathname.startsWith('/agent') ||
       pathname.startsWith('/agent-reviews') ||
       pathname.startsWith('/agent-schemes')
     );
   }
   if (href === '/operations') {
-    return pathname.startsWith('/operations') || pathname.startsWith('/events');
-  }
-  if (href === '/users') {
-    return pathname.startsWith('/users');
+    return (
+      pathname.startsWith('/operations') ||
+      pathname.startsWith('/events') ||
+      pathname.startsWith('/config-history')
+    );
   }
   if (href === '/settings') {
-    return pathname.startsWith('/settings');
+    return pathname.startsWith('/settings') || pathname.startsWith('/users');
   }
   return pathname.startsWith(href);
 }
@@ -138,8 +146,8 @@ export function isSidebarItemActive(href: string, pathname: string): boolean {
 /** 1:1 对齐 8781 的左侧可折叠侧边栏与底部运行状态栏（默认浅色主题，支持暗色切换）。 */
 export function DashboardNav() {
   const pathname = usePathname();
-  const router = useRouter();
-  const queryClient = useQueryClient();
+  const session = useWorkspaceSession();
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -161,36 +169,21 @@ export function DashboardNav() {
     }
   }, []);
 
-  const healthQuery = useQuery({
-    queryKey: ['shell', 'health'],
-    queryFn: async () => {
-      const { data } = await healthApiHealthGet({ client: legacyApiClient });
-      return data as
-        | { status?: string; auth_mode?: string; worker?: string }
-        | undefined;
-    },
-    staleTime: 15_000,
-    refetchInterval: 30_000,
-    retry: false,
-  });
+  useEffect(() => {
+    if (!mobileOpen) return;
+    closeButtonRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
 
-  const meQuery = useQuery({
-    queryKey: ['shell', 'me'],
-    queryFn: async () => {
-      const { data, error } = await meApiAuthMeGet({ client: legacyApiClient });
-      if (error !== undefined || data === undefined) return null;
-      return data as { username?: string; role?: string };
-    },
-    staleTime: 30_000,
-    retry: false,
-  });
-
-  const role = meQuery.data?.role;
-  const showManagement = role === undefined || role === 'admin';
+  const isAdmin = session.role === 'admin';
 
   const alertsQuery = useQuery({
     queryKey: ['shell', 'alerts'],
-    enabled: role === 'admin',
+    enabled: isAdmin,
     queryFn: async () => {
       const { data } = await alertsApiAlertsGet({ client: legacyApiClient });
       return data as
@@ -207,7 +200,7 @@ export function DashboardNav() {
 
   const feedbackPendingQuery = useQuery({
     queryKey: ['shell', 'feedback-pending'],
-    enabled: role === 'admin',
+    enabled: isAdmin,
     queryFn: async () => {
       const { data } = await listIssuesApiFeedbackGet({
         client: legacyApiClient,
@@ -220,18 +213,7 @@ export function DashboardNav() {
     retry: false,
   });
 
-  const logoutMutation = useMutation({
-    mutationFn: async () => {
-      await logoutApiAuthLogoutPost({ client: legacyApiClient });
-    },
-    onSettled: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['shell', 'me'] });
-      router.push('/login');
-      router.refresh();
-    },
-  });
-
-  const workerRunning = healthQuery.data?.worker === 'running';
+  const workerRunning = session.worker === 'running';
   const hasActiveAlert = Boolean(
     alertsQuery.data?.states?.some((item) => Boolean(item.active)) ||
       alertsQuery.data?.deliveries?.some((item) => item.status === 'failed'),
@@ -269,15 +251,18 @@ export function DashboardNav() {
     });
   };
 
-  const displayUser = meQuery.data?.username?.trim() || '未登录';
+  const displayUser = session.username || '管理员';
   const roleSuffix =
-    role === 'reviewer' ? ' · 普通研发' : role === 'reader' ? ' · 只读' : '';
-  const statusLabel =
-    healthQuery.data === undefined
-      ? '状态检测中'
-      : workerRunning
-        ? 'Worker 运行中'
-        : 'Worker 未运行';
+    session.role === 'reviewer'
+      ? ' · 普通研发'
+      : session.role === 'reader'
+        ? ' · 只读'
+        : '';
+  const statusLabel = session.reconnecting
+    ? '服务重连中…'
+    : workerRunning
+      ? 'Worker 运行中'
+      : 'Worker 未运行';
 
   const showCollapsed = collapsed && !mobileOpen;
 
@@ -286,7 +271,7 @@ export function DashboardNav() {
     const active = isSidebarItemActive(item.href, pathname);
     const alertTitle =
       item.href === '/operations'
-        ? healthQuery.data !== undefined && !workerRunning
+        ? !workerRunning
           ? 'Worker 未运行'
           : hasActiveAlert
             ? '存在活跃告警或投递失败'
@@ -342,7 +327,6 @@ export function DashboardNav() {
 
   return (
     <>
-      {/* 移动端顶部栏 */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-surface px-4 py-2.5 lg:hidden">
         <Link
           className="flex items-center gap-2 font-bold text-foreground"
@@ -422,6 +406,7 @@ export function DashboardNav() {
             aria-label="关闭导航"
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground lg:hidden"
             onClick={() => setMobileOpen(false)}
+            ref={closeButtonRef}
             type="button"
           >
             <X className="size-4" />
@@ -435,7 +420,7 @@ export function DashboardNav() {
           <div className="flex flex-col gap-0.5">
             {PRIMARY_LINKS.map(renderItem)}
           </div>
-          {showManagement ? (
+          {isAdmin ? (
             <>
               <hr className="my-2.5 border-0 border-t border-border" />
               <div className="flex flex-col gap-0.5">
@@ -456,14 +441,17 @@ export function DashboardNav() {
             aria-label={statusLabel}
             className={cn(
               'inline-block size-2 shrink-0 rounded-full',
-              workerRunning ? 'bg-success' : 'bg-destructive',
+              workerRunning && !session.reconnecting
+                ? 'bg-success'
+                : 'bg-destructive',
             )}
             role="img"
           />
           {showCollapsed ? null : (
             <span className="min-w-0 flex-1 truncate">
-              {displayUser}
-              {roleSuffix}
+              {session.reconnecting
+                ? '服务重连中…'
+                : `${displayUser}${roleSuffix}`}
             </span>
           )}
           <div className="flex items-center gap-0.5">
@@ -480,27 +468,17 @@ export function DashboardNav() {
                 <Moon className="size-3.5" />
               )}
             </button>
-            {meQuery.data?.username ? (
+            {session.authMode !== 'dev' ? (
               <button
                 aria-label="退出管理台"
                 className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground"
-                disabled={logoutMutation.isPending}
-                onClick={() => logoutMutation.mutate()}
+                onClick={() => void session.onLogout()}
                 title="退出管理台"
                 type="button"
               >
                 <LogOut className="size-3.5" />
               </button>
-            ) : (
-              <Link
-                aria-label="登录管理台"
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground"
-                href="/login"
-                title="登录管理台"
-              >
-                <LogIn className="size-3.5" />
-              </Link>
-            )}
+            ) : null}
           </div>
         </div>
       </aside>

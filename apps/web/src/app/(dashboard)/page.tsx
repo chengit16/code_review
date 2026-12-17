@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { OverviewDashboard } from '@/features/overview/components/overview-dashboard';
 
 export const dynamic = 'force-dynamic';
@@ -5,7 +6,9 @@ export const dynamic = 'force-dynamic';
 export default function HomePage() {
   return (
     <main>
-      <OverviewDashboard />
+      <Suspense fallback={<p className="text-sm text-muted">加载项目总览…</p>}>
+        <OverviewDashboard />
+      </Suspense>
     </main>
   );
 }

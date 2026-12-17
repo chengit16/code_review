@@ -161,6 +161,28 @@ export const effectivenessSnapshotSchema = z
             unknown_jobs: z.number().default(0),
           })
           .optional(),
+        failures: z
+          .array(
+            z.object({
+              key: z.string(),
+              label: z.string(),
+              count: z.number().default(0),
+            }),
+          )
+          .default([]),
+        publication_counts: z.record(z.string(), z.number()).optional(),
+        trend: z
+          .array(
+            z.object({
+              day: z.string(),
+              queued: z.number().default(0),
+              completed: z.number().default(0),
+              findings: z.number().default(0),
+              tokens: z.number().default(0),
+              unknown_runs: z.number().default(0),
+            }),
+          )
+          .default([]),
         timings: z
           .array(
             z.object({
@@ -178,3 +200,46 @@ export const effectivenessSnapshotSchema = z
   .passthrough();
 
 export type EffectivenessSnapshot = z.infer<typeof effectivenessSnapshotSchema>;
+
+export const qualitySampleItemSchema = z
+  .object({
+    finding_id: z.string(),
+    job_id: z.coerce.number(),
+    repository_id: z.coerce.number().optional(),
+    repository_name: z.string().default(''),
+    source_attempt: z.number().default(1),
+    revision: z.number().default(0),
+    category: z.string().default(''),
+    severity: z.string().default('unclassified'),
+    path: z.string().default(''),
+    excerpt: z.string().default(''),
+    feedback: z.string().default('unmarked'),
+  })
+  .passthrough();
+
+export const qualitySamplesPageSchema = z.object({
+  items: z.array(qualitySampleItemSchema).default([]),
+  total: z.number().default(0),
+  page: z.number().default(1),
+  page_size: z.number().default(10),
+});
+
+export const failureDetailPageSchema = z.object({
+  total: z.number().default(0),
+  items: z
+    .array(
+      z
+        .object({
+          id: z.coerce.number(),
+          repository_name: z.string().optional(),
+          finished_at: z.string().optional(),
+          label: z.string().optional(),
+          job_id: z.coerce.number().optional(),
+          attempt_number: z.number().optional(),
+          comment_index: z.number().optional(),
+          created_at: z.string().optional(),
+        })
+        .passthrough(),
+    )
+    .default([]),
+});

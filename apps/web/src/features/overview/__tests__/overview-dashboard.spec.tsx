@@ -6,7 +6,20 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { OverviewDashboard } from '../components/overview-dashboard';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
+  usePathname: () => '/',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 vi.mock('@/lib/legacy-api-client', () => ({
+  listModelProfilesApiModelProfilesGet: vi.fn().mockResolvedValue({
+    data: [],
+    error: undefined,
+  }),
+  findingsApiReviewEffectivenessFindingsGet: vi.fn(),
+  failuresApiReviewEffectivenessFailuresGet: vi.fn(),
+  failedCommentsApiReviewEffectivenessPublicationFailuresGet: vi.fn(),
   healthApiHealthGet: vi.fn().mockResolvedValue({
     data: { status: 'ok', auth_mode: 'users', worker: 'running' },
     error: undefined,

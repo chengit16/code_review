@@ -23,5 +23,8 @@ export default defineConfig({
     url: 'http://127.0.0.1:3110/api/healthz',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
+    env: {
+      API_INTERNAL_URL: 'http://127.0.0.1:59999',
+    },
   },
 });
