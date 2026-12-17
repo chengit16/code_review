@@ -12,10 +12,7 @@ export const agentSchemeFormSchema = z.object({
       (value) => value.length === 0 || /^https?:\/\/.+/.test(value),
       '网关地址必须以 http:// 或 https:// 开头',
     ),
-  apiKeyEnvVar: z
-    .string()
-    .trim()
-    .regex(/^[A-Z][A-Z0-9_]{1,63}$/, '必须为大写字母与下划线组成的变量名'),
+  apiKey: z.string().trim().max(512, 'API Key 长度不能超过 512 个字符'),
   reasoningEffort: z.enum(REASONING_EFFORTS),
   systemPrompt: z.string().trim().min(10, '系统提示词不少于 10 字').max(8000),
   maxSteps: z.coerce.number().int().min(1).max(20),

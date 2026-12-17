@@ -44,6 +44,7 @@ export interface MastraReviewRequest {
     name: string;
     modelName: string;
     baseUrl: string | null;
+    apiKey?: string | null;
     apiKeyEnvVar: string;
     reasoningEffort: ReasoningEffort;
     systemPrompt: string;
@@ -203,7 +204,11 @@ export class MastraReviewEngine {
     }
 
     const apiKey =
-      process.env[input.scheme.apiKeyEnvVar] ?? env.MASTRA_DEFAULT_API_KEY;
+      (input.scheme.apiKey && input.scheme.apiKey.trim().length > 0
+        ? input.scheme.apiKey.trim()
+        : undefined) ??
+      process.env[input.scheme.apiKeyEnvVar] ??
+      env.MASTRA_DEFAULT_API_KEY;
     const baseURL =
       input.scheme.baseUrl ??
       env.MASTRA_DEFAULT_BASE_URL ??
@@ -211,7 +216,7 @@ export class MastraReviewEngine {
 
     if (apiKey === undefined || apiKey.trim().length === 0) {
       throw new Error(
-        `未配置模型密钥环境变量 ${input.scheme.apiKeyEnvVar}（开发联调可启用 MASTRA_MOCK_MODE=true）`,
+        `未配置方案 API Key（请在 Agent 方案页面直接填写 API Key，或配置环境变量 ${input.scheme.apiKeyEnvVar}；开发联调可启用 MASTRA_MOCK_MODE=true）`,
       );
     }
 

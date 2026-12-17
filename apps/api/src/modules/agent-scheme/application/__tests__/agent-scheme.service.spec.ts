@@ -66,17 +66,25 @@ describe('AgentSchemeService', () => {
     service = new AgentSchemeService(new InMemoryAgentSchemeRepository());
   });
 
-  it('创建默认方案后可解析为执行快照，重复名称抛 409', async () => {
+  it('创建默认方案后可解析为执行快照，加密存储 API Key 且响应不泄露密文', async () => {
     const created = await service.create({
       name: '安全评审方案',
       modelName: 'gpt-5.4',
+      apiKey: 'sk-bailian-live-1234567890abcd',
       systemPrompt: '严格审查安全漏洞、SQL 注入与并发竞态。',
       isDefault: true,
     });
 
+    const serialized = created.toJSON();
+    expect(serialized.hasApiKey).toBe(true);
+    expect(serialized.apiKeyMask).toBe('sk-b••••abcd');
+    expect(serialized).not.toHaveProperty('apiKeyCiphertext');
+    expect(serialized).not.toHaveProperty('apiKey');
+
     const resolved = await service.resolveForExecution();
     expect(resolved.id).toBe(created.id);
     expect(resolved.modelName).toBe('gpt-5.4');
+    expect(resolved.apiKey).toBe('sk-bailian-live-1234567890abcd');
 
     await expect(
       service.create({

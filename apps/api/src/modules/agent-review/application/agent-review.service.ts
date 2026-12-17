@@ -151,6 +151,7 @@ export class AgentReviewService {
           name: scheme.name,
           modelName: scheme.modelName,
           baseUrl: scheme.baseUrl,
+          apiKey: scheme.apiKey,
           apiKeyEnvVar: scheme.apiKeyEnvVar,
           reasoningEffort: scheme.reasoningEffort,
           systemPrompt: scheme.systemPrompt,

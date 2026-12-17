@@ -9,6 +9,8 @@ export const agentSchemeResponseSchema = z.object({
   modelName: z.string(),
   baseUrl: z.string().nullable(),
   apiKeyEnvVar: z.string(),
+  hasApiKey: z.boolean(),
+  apiKeyMask: z.string().nullable(),
   reasoningEffort: z.enum(REASONING_EFFORTS),
   systemPrompt: z.string(),
   maxSteps: z.number().int(),

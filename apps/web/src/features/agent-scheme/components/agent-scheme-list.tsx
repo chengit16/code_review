@@ -94,7 +94,11 @@ export function AgentSchemeList() {
               <Badge variant="outline">模型: {scheme.modelName}</Badge>
               <Badge variant="outline">推理: {scheme.reasoningEffort}</Badge>
               <Badge variant="outline">最大步数: {scheme.maxSteps}</Badge>
-              <Badge variant="outline">密钥变量: {scheme.apiKeyEnvVar}</Badge>
+              <Badge variant={scheme.hasApiKey ? 'success' : 'outline'}>
+                {scheme.hasApiKey
+                  ? `API Key: ${scheme.apiKeyMask ?? '已加密存储'}`
+                  : `回退环境变量: ${scheme.apiKeyEnvVar}`}
+              </Badge>
             </div>
             <p className="line-clamp-3 rounded-lg border border-border bg-bg p-3 text-foreground/90">
               {scheme.systemPrompt}

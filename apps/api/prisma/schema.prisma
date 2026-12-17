@@ -73,10 +73,12 @@ model AgentScheme {
   id              String          @id @default(uuid())
   name            String          @unique
   description     String          @default("")
-  modelName       String
-  baseUrl         String?
-  apiKeyEnvVar    String          @default("MASTRA_DEFAULT_API_KEY")
-  reasoningEffort ReasoningEffort @default(MEDIUM)
+  modelName        String
+  baseUrl          String?
+  apiKeyEnvVar     String          @default("MASTRA_DEFAULT_API_KEY")
+  apiKeyCiphertext String?
+  apiKeyMask       String?
+  reasoningEffort  ReasoningEffort @default(MEDIUM)
   systemPrompt    String
   maxSteps        Int             @default(6)
   isDefault       Boolean         @default(false)

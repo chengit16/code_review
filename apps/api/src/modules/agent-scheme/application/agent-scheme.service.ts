@@ -7,8 +7,13 @@ import {
   type ReasoningEffort,
 } from '@ocr/shared';
 import {
+  decryptSecret,
+  encryptSecret,
+  maskSecret,
+} from '../../../platform/crypto';
+import {
   AgentScheme,
-  type AgentSchemeProps,
+  type AgentSchemePublicProps,
 } from '../domain/agent-scheme.entity';
 import {
   AGENT_SCHEME_REPOSITORY,
@@ -20,6 +25,7 @@ export interface CreateAgentSchemeInput {
   description?: string;
   modelName: string;
   baseUrl?: string | null;
+  apiKey?: string | null;
   apiKeyEnvVar?: string;
   reasoningEffort?: ReasoningEffort;
   systemPrompt: string;
@@ -32,12 +38,18 @@ export interface UpdateAgentSchemeInput {
   description?: string;
   modelName?: string;
   baseUrl?: string | null;
+  apiKey?: string | null;
   apiKeyEnvVar?: string;
   reasoningEffort?: ReasoningEffort;
   systemPrompt?: string;
   maxSteps?: number;
   isDefault?: boolean;
   isActive?: boolean;
+}
+
+/** 仅供内部 Mastra Worker 执行期消费的方案快照（含解密后的明文 API Key）。 */
+export interface AgentSchemeExecutionConfig extends AgentSchemePublicProps {
+  apiKey: string | null;
 }
 
 @Injectable()
@@ -62,7 +74,9 @@ export class AgentSchemeService {
   }
 
   /** 解析执行用方案快照（供跨模块只经本服务调用，满足 ARC-1）。 */
-  async resolveForExecution(schemeId?: string): Promise<AgentSchemeProps> {
+  async resolveForExecution(
+    schemeId?: string,
+  ): Promise<AgentSchemeExecutionConfig> {
     const scheme =
       schemeId === undefined
         ? await this.repository.findDefault()
@@ -80,7 +94,16 @@ export class AgentSchemeService {
     if (!scheme.isActive) {
       throw new AppError('CONFLICT', '指定评审方案已停用', 409);
     }
-    return scheme.toJSON();
+
+    const decryptedApiKey =
+      scheme.apiKeyCiphertext !== null && scheme.apiKeyCiphertext.length > 0
+        ? decryptSecret(scheme.apiKeyCiphertext)
+        : null;
+
+    return {
+      ...scheme.toJSON(),
+      apiKey: decryptedApiKey,
+    };
   }
 
   async create(input: CreateAgentSchemeInput): Promise<AgentScheme> {
@@ -88,9 +111,31 @@ export class AgentSchemeService {
     if (existing !== null) {
       throw new AppError('CONFLICT', '同名评审方案已存在', 409);
     }
+
+    const rawApiKey = input.apiKey?.trim() ?? '';
+    const apiKeyCiphertext =
+      rawApiKey.length > 0 ? encryptSecret(rawApiKey) : null;
+    const apiKeyMask = rawApiKey.length > 0 ? maskSecret(rawApiKey) : null;
+
     const entity = AgentScheme.create({
       id: randomUUID(),
-      ...input,
+      name: input.name,
+      ...(input.description === undefined
+        ? {}
+        : { description: input.description }),
+      modelName: input.modelName,
+      ...(input.baseUrl === undefined ? {} : { baseUrl: input.baseUrl }),
+      ...(input.apiKeyEnvVar === undefined
+        ? {}
+        : { apiKeyEnvVar: input.apiKeyEnvVar }),
+      apiKeyCiphertext,
+      apiKeyMask,
+      ...(input.reasoningEffort === undefined
+        ? {}
+        : { reasoningEffort: input.reasoningEffort }),
+      systemPrompt: input.systemPrompt,
+      ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
+      ...(input.isDefault === undefined ? {} : { isDefault: input.isDefault }),
       now: new Date(),
     });
     return this.repository.save(entity);
@@ -107,7 +152,26 @@ export class AgentSchemeService {
         throw new AppError('CONFLICT', '同名评审方案已存在', 409);
       }
     }
-    const next = current.patch(input, new Date());
+
+    let apiKeyPatch: {
+      apiKeyCiphertext?: string | null;
+      apiKeyMask?: string | null;
+    } = {};
+    if (input.apiKey === null) {
+      apiKeyPatch = { apiKeyCiphertext: null, apiKeyMask: null };
+    } else if (
+      typeof input.apiKey === 'string' &&
+      input.apiKey.trim().length > 0
+    ) {
+      const trimmed = input.apiKey.trim();
+      apiKeyPatch = {
+        apiKeyCiphertext: encryptSecret(trimmed),
+        apiKeyMask: maskSecret(trimmed),
+      };
+    }
+
+    const { apiKey: _ignorePlain, ...rest } = input;
+    const next = current.patch({ ...rest, ...apiKeyPatch }, new Date());
     return this.repository.update(next);
   }
 

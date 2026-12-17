@@ -20,6 +20,7 @@ export interface ReviewExecutionInput {
     name: string;
     modelName: string;
     baseUrl: string | null;
+    apiKey?: string | null;
     apiKeyEnvVar: string;
     reasoningEffort: ReasoningEffort;
     systemPrompt: string;

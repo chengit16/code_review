@@ -60,6 +60,7 @@ export const envSchema = z.object({
   MASTRA_MOCK_MODE: z.stringbool().default(false),
   MASTRA_DEFAULT_BASE_URL: z.string().url().optional(),
   MASTRA_DEFAULT_API_KEY: z.string().optional(),
+  SECRET_ENCRYPTION_KEY: z.string().min(32).optional(),
   WORKER_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(3_000),
   WORKER_LEASE_MS: z.coerce.number().int().positive().default(120_000),
   LEGACY_API_BASE_URL: z.string().url().optional(),

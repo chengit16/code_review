@@ -162,6 +162,8 @@ async function installWorkbenchMocks(page: Page) {
               modelName: 'gpt-5.4',
               baseUrl: null,
               apiKeyEnvVar: 'MASTRA_DEFAULT_API_KEY',
+              hasApiKey: true,
+              apiKeyMask: 'sk-d••••1234',
               reasoningEffort: 'MEDIUM',
               systemPrompt: '严格审查提交 diff 中的安全与并发缺陷。',
               maxSteps: 6,

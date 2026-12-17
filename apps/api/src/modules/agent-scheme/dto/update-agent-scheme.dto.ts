@@ -12,6 +12,7 @@ export const updateAgentSchemeSchema = z.object({
     .url('模型网关地址必须为合法 URL')
     .nullable()
     .optional(),
+  apiKey: z.string().trim().max(512).nullable().optional(),
   apiKeyEnvVar: z
     .string()
     .trim()

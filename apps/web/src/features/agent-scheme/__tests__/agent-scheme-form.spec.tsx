@@ -20,8 +20,10 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('AgentSchemeForm', () => {
-  it('空方案名称提交时触发校验告警', () => {
+  it('渲染密码框 API Key 输入并在空方案名称提交时触发校验告警', () => {
     renderWithQuery(<AgentSchemeForm />);
+    const keyInput = screen.getByLabelText('API Key（加密存储，可选）');
+    expect(keyInput).toHaveAttribute('type', 'password');
     fireEvent.click(screen.getByRole('button', { name: '保存方案' }));
     expect(screen.getByRole('alert')).toHaveTextContent('方案名称不能为空');
   });

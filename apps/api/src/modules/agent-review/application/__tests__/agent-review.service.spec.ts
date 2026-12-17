@@ -162,6 +162,7 @@ describe('AgentReviewService', () => {
         description: '',
         modelName: 'gpt-5.4',
         baseUrl: null,
+        apiKey: null,
         apiKeyEnvVar: 'MASTRA_DEFAULT_API_KEY',
         reasoningEffort: 'MEDIUM',
         systemPrompt: '严格审查安全漏洞与并发竞态。',

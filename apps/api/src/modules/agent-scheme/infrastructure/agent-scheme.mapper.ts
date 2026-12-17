@@ -9,6 +9,8 @@ export function toAgentSchemeDomain(row: PrismaAgentScheme): AgentScheme {
     modelName: row.modelName,
     baseUrl: row.baseUrl,
     apiKeyEnvVar: row.apiKeyEnvVar,
+    apiKeyCiphertext: row.apiKeyCiphertext,
+    apiKeyMask: row.apiKeyMask,
     reasoningEffort: row.reasoningEffort,
     systemPrompt: row.systemPrompt,
     maxSteps: row.maxSteps,

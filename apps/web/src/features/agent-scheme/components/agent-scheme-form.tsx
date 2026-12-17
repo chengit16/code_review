@@ -15,7 +15,7 @@ export function AgentSchemeForm() {
   const [name, setName] = useState('');
   const [modelName, setModelName] = useState('gpt-5.4');
   const [baseUrl, setBaseUrl] = useState('');
-  const [apiKeyEnvVar, setApiKeyEnvVar] = useState('MASTRA_DEFAULT_API_KEY');
+  const [apiKey, setApiKey] = useState('');
   const [reasoningEffort, setReasoningEffort] =
     useState<ReasoningEffort>('MEDIUM');
   const [systemPrompt, setSystemPrompt] = useState(
@@ -32,7 +32,7 @@ export function AgentSchemeForm() {
       description: '',
       modelName,
       baseUrl,
-      apiKeyEnvVar,
+      apiKey,
       reasoningEffort,
       systemPrompt,
       maxSteps: 6,
@@ -49,7 +49,7 @@ export function AgentSchemeForm() {
         description: parsed.data.description,
         modelName: parsed.data.modelName,
         baseUrl: parsed.data.baseUrl.length === 0 ? null : parsed.data.baseUrl,
-        apiKeyEnvVar: parsed.data.apiKeyEnvVar,
+        apiKey: parsed.data.apiKey.length === 0 ? null : parsed.data.apiKey,
         reasoningEffort: parsed.data.reasoningEffort,
         systemPrompt: parsed.data.systemPrompt,
         maxSteps: parsed.data.maxSteps,
@@ -58,6 +58,7 @@ export function AgentSchemeForm() {
       {
         onSuccess: () => {
           setName('');
+          setApiKey('');
         },
       },
     );
@@ -123,14 +124,17 @@ export function AgentSchemeForm() {
               <div className="space-y-1.5">
                 <label
                   className="block text-xs font-medium text-muted"
-                  htmlFor="scheme-env-var"
+                  htmlFor="scheme-api-key"
                 >
-                  密钥环境变量
+                  API Key（加密存储，可选）
                 </label>
                 <Input
-                  id="scheme-env-var"
-                  onChange={(event) => setApiKeyEnvVar(event.target.value)}
-                  value={apiKeyEnvVar}
+                  autoComplete="new-password"
+                  id="scheme-api-key"
+                  onChange={(event) => setApiKey(event.target.value)}
+                  placeholder="直接粘贴模型 API Key（留空则回退环境变量）"
+                  type="password"
+                  value={apiKey}
                 />
               </div>
 

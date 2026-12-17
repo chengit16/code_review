@@ -7,6 +7,8 @@ export interface AgentSchemeProps {
   modelName: string;
   baseUrl: string | null;
   apiKeyEnvVar: string;
+  apiKeyCiphertext: string | null;
+  apiKeyMask: string | null;
   reasoningEffort: ReasoningEffort;
   systemPrompt: string;
   maxSteps: number;
@@ -16,9 +18,15 @@ export interface AgentSchemeProps {
   updatedAt: Date;
 }
 
+/** 面向外部响应的方案视图：严禁暴露加密密文或明文 API Key。 */
+export interface AgentSchemePublicProps
+  extends Omit<AgentSchemeProps, 'apiKeyCiphertext'> {
+  hasApiKey: boolean;
+}
+
 const ENV_VAR_PATTERN = /^[A-Z][A-Z0-9_]{1,63}$/;
 
-/** Mastra 评审方案聚合根：封装模型、推理强度与密钥变量名不变量。 */
+/** Mastra 评审方案聚合根：封装模型、推理强度、加密密钥与环境变量兜底不变量。 */
 export class AgentScheme {
   private constructor(private readonly props: AgentSchemeProps) {}
 
@@ -29,6 +37,8 @@ export class AgentScheme {
     modelName: string;
     baseUrl?: string | null;
     apiKeyEnvVar?: string;
+    apiKeyCiphertext?: string | null;
+    apiKeyMask?: string | null;
     reasoningEffort?: ReasoningEffort;
     systemPrompt: string;
     maxSteps?: number;
@@ -83,6 +93,8 @@ export class AgentScheme {
       modelName,
       baseUrl,
       apiKeyEnvVar,
+      apiKeyCiphertext: input.apiKeyCiphertext ?? null,
+      apiKeyMask: input.apiKeyMask ?? null,
       reasoningEffort: input.reasoningEffort ?? 'MEDIUM',
       systemPrompt,
       maxSteps,
@@ -121,6 +133,21 @@ export class AgentScheme {
     return this.props.apiKeyEnvVar;
   }
 
+  get apiKeyCiphertext(): string | null {
+    return this.props.apiKeyCiphertext;
+  }
+
+  get apiKeyMask(): string | null {
+    return this.props.apiKeyMask;
+  }
+
+  get hasApiKey(): boolean {
+    return (
+      this.props.apiKeyCiphertext !== null &&
+      this.props.apiKeyCiphertext.length > 0
+    );
+  }
+
   get reasoningEffort(): ReasoningEffort {
     return this.props.reasoningEffort;
   }
@@ -157,6 +184,8 @@ export class AgentScheme {
       modelName: string;
       baseUrl: string | null;
       apiKeyEnvVar: string;
+      apiKeyCiphertext: string | null;
+      apiKeyMask: string | null;
       reasoningEffort: ReasoningEffort;
       systemPrompt: string;
       maxSteps: number;
@@ -165,6 +194,15 @@ export class AgentScheme {
     }>,
     now: Date,
   ): AgentScheme {
+    const apiKeyCiphertext =
+      changes.apiKeyCiphertext === undefined
+        ? this.props.apiKeyCiphertext
+        : changes.apiKeyCiphertext;
+    const apiKeyMask =
+      changes.apiKeyMask === undefined
+        ? this.props.apiKeyMask
+        : changes.apiKeyMask;
+
     const created = AgentScheme.create({
       id: this.props.id,
       name: changes.name ?? this.props.name,
@@ -173,6 +211,8 @@ export class AgentScheme {
       baseUrl:
         changes.baseUrl === undefined ? this.props.baseUrl : changes.baseUrl,
       apiKeyEnvVar: changes.apiKeyEnvVar ?? this.props.apiKeyEnvVar,
+      apiKeyCiphertext,
+      apiKeyMask,
       reasoningEffort: changes.reasoningEffort ?? this.props.reasoningEffort,
       systemPrompt: changes.systemPrompt ?? this.props.systemPrompt,
       maxSteps: changes.maxSteps ?? this.props.maxSteps,
@@ -180,14 +220,19 @@ export class AgentScheme {
       now,
     });
     return AgentScheme.restore({
-      ...created.toJSON(),
+      ...created.props,
       isActive: changes.isActive ?? this.props.isActive,
       createdAt: this.props.createdAt,
       updatedAt: now,
     });
   }
 
-  toJSON(): AgentSchemeProps {
-    return { ...this.props };
+  /** 序列化为对外安全的响应对象（显式剔除密文字段）。 */
+  toJSON(): AgentSchemePublicProps {
+    const { apiKeyCiphertext: _omit, ...safe } = this.props;
+    return {
+      ...safe,
+      hasApiKey: this.hasApiKey,
+    };
   }
 }
