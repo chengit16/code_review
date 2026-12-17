@@ -33,3 +33,5 @@ apps/api/src/platform/prisma/generated/
 apps/web/src/lib/api-client/
 apps/web/src/lib/legacy-api-client/
 apps/web/openapi/api.json
+apps/web/playwright-report/
+apps/web/test-results/

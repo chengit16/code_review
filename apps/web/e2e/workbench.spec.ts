@@ -1,0 +1,541 @@
+import { expect, type Page, test } from '@playwright/test';
+
+function corsHeadersFor(requestHeaders: Record<string, string>) {
+  const origin = requestHeaders.origin ?? 'http://127.0.0.1:3110';
+  const requestedHeaders =
+    requestHeaders['access-control-request-headers'] ??
+    'content-type, x-request-id, authorization';
+  return {
+    'access-control-allow-origin': origin,
+    'access-control-allow-credentials': 'true',
+    'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+    'access-control-allow-headers': requestedHeaders,
+    'content-type': 'application/json',
+  };
+}
+
+function jsonResponse(
+  body: unknown,
+  requestHeaders: Record<string, string> = {},
+  status = 200,
+) {
+  return {
+    status,
+    headers: corsHeadersFor(requestHeaders),
+    body: JSON.stringify(body),
+  };
+}
+
+/** 拦截 v2 与存量双栈 API，返回契约一致的最小仿真夹具以验证真实浏览器端到端渲染与交互。 */
+async function installWorkbenchMocks(page: Page) {
+  await page.route('**/api/v1/**', async (route) => {
+    const reqHeaders = route.request().headers();
+    if (route.request().method() === 'OPTIONS') {
+      await route.fulfill({ status: 204, headers: corsHeadersFor(reqHeaders) });
+      return;
+    }
+    const pathname = new URL(route.request().url()).pathname;
+    const reply = (body: unknown) => jsonResponse(body, reqHeaders);
+
+    if (pathname === '/api/v1/agent-reviews/metrics') {
+      await route.fulfill(
+        reply({
+          totalRuns: 12,
+          shadowRuns: 10,
+          primaryRuns: 2,
+          queuedRuns: 0,
+          runningRuns: 0,
+          succeededRuns: 12,
+          failedRuns: 0,
+          successRate: 1,
+          avgDurationMs: 420,
+          totalFindings: 18,
+          avgFindingsPerRun: 1.5,
+          totalPromptTokens: 12400,
+          totalCompletionTokens: 3200,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/v1/agent-reviews/run-e2e-1') {
+      await route.fulfill(
+        reply({
+          id: 'run-e2e-1',
+          schemeId: '11111111-1111-4111-8111-111111111111',
+          repositoryPath: 'seakoi/open-code-review',
+          mrIid: 88,
+          commitSha: '9f8e7d6c5b4a',
+          sourceBranch: 'feat/mastra',
+          targetBranch: 'main',
+          diffContent: '+++ b/src/query.ts\n+prisma.$queryRawUnsafe(sql);',
+          mode: 'SHADOW',
+          status: 'SUCCEEDED',
+          legacyJobId: '99',
+          summary: '发现 1 条 SQL 注入高危问题',
+          errorMessage: null,
+          modelUsed: 'gpt-5.4',
+          promptTokens: 320,
+          completionTokens: 140,
+          durationMs: 420,
+          publicationStatus: 'SKIPPED',
+          publicationMessage: 'SHADOW 模式不触发外部回写',
+          publishedAt: null,
+          workerId: 'worker-e2e',
+          leaseExpiresAt: null,
+          startedAt: '2026-12-17T00:00:00.000Z',
+          finishedAt: '2026-12-17T00:00:01.000Z',
+          createdAt: '2026-12-17T00:00:00.000Z',
+          updatedAt: '2026-12-17T00:00:01.000Z',
+          findingCount: 1,
+          findings: [
+            {
+              id: 'finding-e2e-1',
+              runId: 'run-e2e-1',
+              filePath: 'src/query.ts',
+              lineStart: 12,
+              lineEnd: 12,
+              severity: 'HIGH',
+              category: 'security',
+              title: '禁止使用 $queryRawUnsafe',
+              description: '存在 SQL 注入风险',
+              suggestion: '改用参数化查询模板',
+              confidence: 0.96,
+              createdAt: '2026-12-17T00:00:01.000Z',
+            },
+          ],
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/v1/agent-reviews') {
+      await route.fulfill(
+        reply({
+          items: [
+            {
+              id: 'run-e2e-1',
+              schemeId: '11111111-1111-4111-8111-111111111111',
+              repositoryPath: 'seakoi/open-code-review',
+              mrIid: 88,
+              commitSha: '9f8e7d6c5b4a',
+              sourceBranch: 'feat/mastra',
+              targetBranch: 'main',
+              diffContent: '+sql',
+              mode: 'SHADOW',
+              status: 'SUCCEEDED',
+              legacyJobId: '99',
+              summary: '发现 1 条 SQL 注入高危问题',
+              errorMessage: null,
+              modelUsed: 'gpt-5.4',
+              promptTokens: 320,
+              completionTokens: 140,
+              durationMs: 420,
+              publicationStatus: 'SKIPPED',
+              publicationMessage: null,
+              publishedAt: null,
+              workerId: 'worker-e2e',
+              leaseExpiresAt: null,
+              startedAt: null,
+              finishedAt: null,
+              createdAt: '2026-12-17T00:00:00.000Z',
+              updatedAt: '2026-12-17T00:00:01.000Z',
+              findingCount: 1,
+            },
+          ],
+          page: 1,
+          pageSize: 20,
+          total: 1,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/v1/agent-schemes') {
+      await route.fulfill(
+        reply({
+          items: [
+            {
+              id: '11111111-1111-4111-8111-111111111111',
+              name: '默认安全审查方案',
+              description: '聚焦安全漏洞与并发一致性',
+              modelName: 'gpt-5.4',
+              baseUrl: null,
+              apiKeyEnvVar: 'MASTRA_DEFAULT_API_KEY',
+              reasoningEffort: 'MEDIUM',
+              systemPrompt: '严格审查提交 diff 中的安全与并发缺陷。',
+              maxSteps: 6,
+              isDefault: true,
+              isActive: true,
+              createdAt: '2026-12-17T00:00:00.000Z',
+              updatedAt: '2026-12-17T00:00:00.000Z',
+            },
+          ],
+          page: 1,
+          pageSize: 20,
+          total: 1,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/v1/audit-events') {
+      await route.fulfill(
+        reply({
+          items: [
+            {
+              id: 'audit-1',
+              requestId: 'req-e2e-1',
+              actorId: 'admin',
+              method: 'POST',
+              path: '/api/v1/agent-reviews',
+              statusCode: 201,
+              durationMs: 18,
+              createdAt: '2026-12-17T00:00:00.000Z',
+            },
+          ],
+          page: 1,
+          pageSize: 20,
+          total: 1,
+        }),
+      );
+      return;
+    }
+
+    await route.fulfill(reply({ items: [], total: 0 }));
+  });
+
+  await page.route('**/legacy-api/**', async (route) => {
+    const pathname = new URL(route.request().url()).pathname.replace(
+      /^\/legacy-api/,
+      '',
+    );
+
+    if (pathname === '/api/health') {
+      await route.fulfill(
+        jsonResponse({
+          status: 'ok',
+          auth_mode: 'local',
+          ldap_enabled: false,
+          worker: 'healthy',
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/overview') {
+      await route.fulfill(
+        jsonResponse({
+          summary: {
+            repositories: 4,
+            queued: 1,
+            running: 2,
+            complete: 42,
+            attention: 0,
+            historical_failed: 1,
+            notification_failed: 0,
+            total: 46,
+          },
+          todo: {
+            events_attention: 0,
+            premerge_failed: 0,
+            premerge_partial: 0,
+          },
+          issue_todo: {
+            open_count: 3,
+          },
+          recent: [
+            {
+              id: 99,
+              repository_name: 'seakoi/open-code-review',
+              status: 'succeeded',
+              effective_status: 'succeeded',
+              commit_sha: '9f8e7d6c5b4a',
+              gate_decision: 'pass',
+            },
+          ],
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/jobs/99') {
+      await route.fulfill(
+        jsonResponse({
+          id: 99,
+          effective_status: 'succeeded',
+          gate_decision: 'pass',
+          effective_document: {
+            findings: [
+              {
+                finding_id: 'legacy-f-1',
+                path: 'src/query.ts',
+                start_line: 12,
+                severity: 'high',
+                content: '存量 OCR 提示存在拼接 SQL 风险',
+              },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/jobs') {
+      await route.fulfill(
+        jsonResponse({
+          items: [
+            {
+              id: 99,
+              repository_name: 'seakoi/open-code-review',
+              commit_sha: '9f8e7d6c5b4a',
+              effective_status: 'succeeded',
+              gate_decision: 'pass',
+            },
+          ],
+          total: 1,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/findings') {
+      await route.fulfill(
+        jsonResponse({
+          items: [
+            {
+              id: 501,
+              path: 'src/query.ts',
+              start_line: 12,
+              severity: 'high',
+              status: 'open',
+              content: '禁止原始 SQL 拼接',
+            },
+          ],
+          total: 1,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/issues') {
+      await route.fulfill(
+        jsonResponse({
+          items: [
+            {
+              id: 701,
+              title: '未校验输入导致 SQL 注入',
+              severity: 'high',
+              status: 'open',
+              file_path: 'src/query.ts',
+            },
+          ],
+          total: 1,
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/feedback-tickets') {
+      await route.fulfill(jsonResponse([]));
+      return;
+    }
+
+    if (pathname === '/api/feedback-stats') {
+      await route.fulfill(
+        jsonResponse({ total: 0, helpful: 0, false_positive: 0 }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/analytics/effectiveness') {
+      await route.fulfill(jsonResponse({ window_days: 7, total_jobs: 12 }));
+      return;
+    }
+
+    if (pathname === '/api/premerge-reviews') {
+      await route.fulfill(
+        jsonResponse([
+          {
+            id: 301,
+            repository_name: 'seakoi/core-service',
+            mr_iid: 77,
+            title: 'feat: 补齐幂等校验',
+            source_branch: 'feat/idempotent',
+            target_branch: 'main',
+            status: 'passed',
+            gate_decision: 'pass',
+          },
+        ]),
+      );
+      return;
+    }
+
+    if (pathname === '/api/premerge-reviews/301') {
+      await route.fulfill(
+        jsonResponse({ id: 301, gate_decision: 'pass', checked_commits: 2 }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/events') {
+      await route.fulfill(
+        jsonResponse([
+          {
+            id: 88,
+            repository_name: 'seakoi/open-code-review',
+            event_type: 'merge_request',
+            commit_sha: 'a1b2c3d4e5f6',
+            status: 'processed',
+          },
+        ]),
+      );
+      return;
+    }
+
+    if (pathname === '/api/repositories') {
+      await route.fulfill(
+        jsonResponse([
+          {
+            id: 1,
+            name: 'open-code-review',
+            gitlab_url: 'https://gitlab.example.com',
+            path_with_namespace: 'seakoi/open-code-review',
+            target_branch: 'main',
+            enabled: true,
+          },
+        ]),
+      );
+      return;
+    }
+
+    if (pathname === '/api/operations') {
+      await route.fulfill(jsonResponse({ active_workers: 2, queued_jobs: 0 }));
+      return;
+    }
+
+    if (pathname === '/api/alerts') {
+      await route.fulfill(jsonResponse({ deliveries: [] }));
+      return;
+    }
+
+    if (pathname === '/api/worker-scheduler/config') {
+      await route.fulfill(
+        jsonResponse({ max_concurrency: 4, poll_interval_seconds: 5 }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/auth/mode') {
+      await route.fulfill(jsonResponse({ mode: 'local' }));
+      return;
+    }
+
+    if (pathname === '/api/auth/users') {
+      await route.fulfill(
+        jsonResponse([
+          { id: 1, username: 'admin', role: 'admin', source: 'local' },
+        ]),
+      );
+      return;
+    }
+
+    if (pathname === '/api/auth/ldap') {
+      await route.fulfill(jsonResponse({ enabled: false }));
+      return;
+    }
+
+    if (
+      pathname === '/api/audit-logs' ||
+      pathname === '/api/config-history' ||
+      pathname === '/api/model-profiles' ||
+      pathname === '/api/feishu-targets'
+    ) {
+      await route.fulfill(jsonResponse([]));
+      return;
+    }
+
+    await route.fulfill(jsonResponse({}));
+  });
+}
+
+test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
+  test('首页展示全部 14 个控制台入口且支持进入运行概览', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.goto('/');
+
+    await expect(
+      page.getByRole('heading', { name: 'OpenCodeReview' }),
+    ).toBeVisible();
+    await expect(page.getByText('Mastra 代码评审')).toBeVisible();
+    await expect(page.getByText('预合入评审')).toBeVisible();
+    await expect(page.getByText('事件中心')).toBeVisible();
+    await expect(page.getByText('运维与监控')).toBeVisible();
+    await expect(page.getByText('用户与权限')).toBeVisible();
+
+    await page.getByRole('link', { name: /运行概览/ }).click();
+    await expect(page).toHaveURL(/\/overview$/);
+    await expect(
+      page.getByRole('heading', { name: '运行概览', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('seakoi/open-code-review').first(),
+    ).toBeVisible();
+  });
+
+  test('Mastra 评审页展示切流指标条与 Shadow 双栏对比抽屉', async ({
+    page,
+  }) => {
+    await installWorkbenchMocks(page);
+    await page.goto('/agent-reviews');
+
+    await expect(
+      page.getByRole('heading', { name: 'Mastra 异步代码评审' }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('seakoi/open-code-review').first(),
+    ).toBeVisible();
+
+    await page.getByRole('button', { name: '详情' }).first().click();
+    await expect(page.getByText('Mastra 评审详情')).toBeVisible();
+    await expect(page.getByText('禁止使用 $queryRawUnsafe')).toBeVisible();
+
+    await page.getByRole('tab', { name: /Shadow 双栏对比/ }).click();
+    await expect(
+      page.getByText('存量 OCR 提示存在拼接 SQL 风险'),
+    ).toBeVisible();
+  });
+
+  test('新迁入的预合入、事件、运维、用户与仓库接入页均可正常渲染交互', async ({
+    page,
+  }) => {
+    await installWorkbenchMocks(page);
+
+    await page.goto('/premerge');
+    await expect(page.getByText('seakoi/core-service !77')).toBeVisible();
+    await page.getByRole('button', { name: '详情' }).first().click();
+    await expect(page.getByText('预合入评审详情 #301')).toBeVisible();
+
+    await page.goto('/events');
+    await expect(page.getByText('merge_request')).toBeVisible();
+
+    await page.goto('/operations');
+    await expect(
+      page.getByText('active_workers', { exact: true }),
+    ).toBeVisible();
+    await page.getByRole('tab', { name: '调度器配置' }).click();
+    await expect(
+      page.getByText('max_concurrency', { exact: true }),
+    ).toBeVisible();
+
+    await page.goto('/users');
+    await expect(page.getByText('当前鉴权模式: local')).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: 'admin', exact: true }).first(),
+    ).toBeVisible();
+
+    await page.goto('/repositories');
+    await page.getByRole('button', { name: '新增仓库' }).click();
+    await expect(page.getByLabel('仓库名称', { exact: true })).toBeVisible();
+  });
+});

@@ -9,10 +9,12 @@
     "codegen": "openapi-ts && pnpm codegen:legacy",
     "codegen:legacy": "openapi-ts -f openapi-ts.legacy.config.ts",
     "test": "vitest run",
+    "test:e2e": "playwright test",
     "typegen": "next typegen",
     "typecheck": "pnpm typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@ocr/shared": "workspace:*",
     "@radix-ui/react-dialog": "^1.1.14",
     "@radix-ui/react-slot": "^1.2.3",
     "@radix-ui/react-tabs": "^1.1.12",
@@ -24,11 +26,11 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "tailwind-merge": "^3.3.1",
-    "zod": "^4.6.7",
-    "@ocr/shared": "workspace:*"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@hey-api/openapi-ts": "^0.99.0",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/postcss": "^4.1.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",

@@ -11,6 +11,7 @@
     "build": "pnpm sync:contract && turbo run build",
     "test": "turbo run test",
     "test:db": "pnpm --filter @ocr/api run test:db",
+    "test:e2e": "pnpm --filter @ocr/web run test:e2e",
     "typecheck": "turbo run typecheck",
     "generate": "pnpm --filter @ocr/api generate",
     "migrate": "pnpm --filter @ocr/api exec prisma migrate deploy",

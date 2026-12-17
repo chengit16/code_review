@@ -29,6 +29,8 @@
       "!**/src/lib/legacy-api-client",
       "!**/src/platform/prisma/generated",
       "!apps/web/openapi",
+      "!apps/web/playwright-report",
+      "!apps/web/test-results",
       "!**/*.yml",
       "!**/*.yaml"
     ]
