@@ -78,7 +78,11 @@ function parseFilter(params: URLSearchParams): FindingsFilterKey {
     feedback,
     severity: params.get('severity') ?? 'all',
     repositoryId: params.get('repository_id') ?? '',
-    commitAuthor: params.get('commit_author') ?? '',
+    commitAuthor: params.get('commit_author') ?? params.get('author') ?? '',
+    since: params.get('since') ?? undefined,
+    until: params.get('until') ?? undefined,
+    category: params.get('category') ?? undefined,
+    issueId: params.get('issue_id') ?? undefined,
     q: params.get('q') ?? '',
     page: Math.max(1, Number(params.get('page')) || 1),
     pageSize: Math.min(
@@ -184,7 +188,11 @@ export function ReviewFindingsTable() {
         ? (res.results as Array<Record<string, unknown>>)
         : [];
       for (const row of results) {
-        if (row.ok === false && typeof row.finding_id === 'string') {
+        const isConflict =
+          typeof row.status === 'string'
+            ? row.status !== 'updated'
+            : row.ok === false;
+        if (isConflict && typeof row.finding_id === 'string') {
           failedIds.add(row.finding_id);
         }
       }
@@ -495,7 +503,7 @@ export function ReviewFindingsTable() {
                           </code>
                         </TableCell>
                         <TableCell className="max-w-md truncate text-xs text-foreground">
-                          {item.summary ?? item.content ?? '—'}
+                          {item.excerpt ?? item.summary ?? item.content ?? '—'}
                         </TableCell>
                         <TableCell className="text-xs text-muted">
                           {item.commit_author ?? '—'}

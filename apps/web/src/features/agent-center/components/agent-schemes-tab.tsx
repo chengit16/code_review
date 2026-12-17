@@ -89,7 +89,8 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
     ? (catalogQuery.data.skills as Array<Record<string, unknown>>)
     : [];
   const defaultSchemeId = Number(
-    catalogQuery.data?.default_scheme_id ??
+    catalogQuery.data?.default_id ??
+      catalogQuery.data?.default_scheme_id ??
       schemes.find((s) => Boolean(s.is_default))?.id ??
       0,
   );
@@ -207,7 +208,20 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                   const id = Number(s.id);
                   const isDefault =
                     id === defaultSchemeId || Boolean(s.is_default);
-                  const published = Boolean(s.published ?? s.enabled);
+                  const state =
+                    typeof s.state === 'string' && s.state
+                      ? s.state
+                      : (s.published ?? s.enabled)
+                        ? 'published'
+                        : 'draft';
+                  const published = state === 'published';
+                  const isProtected = id === 1 || isDefault;
+                  const stateLabel =
+                    state === 'published'
+                      ? '已发布'
+                      : state === 'disabled'
+                        ? '已停用'
+                        : '草稿';
                   return (
                     <TableRow key={id}>
                       <TableCell className="font-mono text-xs">#{id}</TableCell>
@@ -222,8 +236,16 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                         ) : null}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={published ? 'success' : 'secondary'}>
-                          {published ? '已发布' : '草稿/停用'}
+                        <Badge
+                          variant={
+                            state === 'published'
+                              ? 'success'
+                              : state === 'disabled'
+                                ? 'outline'
+                                : 'secondary'
+                          }
+                        >
+                          {stateLabel}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right">
@@ -238,19 +260,21 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                           </Button>
                           {canEdit ? (
                             <>
-                              <Button
-                                disabled={togglePub.isPending}
-                                onClick={() =>
-                                  togglePub.mutate({
-                                    schemeId: id,
-                                    enabled: !published,
-                                  })
-                                }
-                                size="sm"
-                                variant="outline"
-                              >
-                                {published ? '停用' : '发布'}
-                              </Button>
+                              {!(published && isProtected) ? (
+                                <Button
+                                  disabled={togglePub.isPending}
+                                  onClick={() =>
+                                    togglePub.mutate({
+                                      schemeId: id,
+                                      enabled: !published,
+                                    })
+                                  }
+                                  size="sm"
+                                  variant="outline"
+                                >
+                                  {published ? '停用' : '发布'}
+                                </Button>
+                              ) : null}
                               {!isDefault && published ? (
                                 <Button
                                   disabled={setDefault.isPending}

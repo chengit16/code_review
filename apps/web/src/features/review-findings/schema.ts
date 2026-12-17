@@ -11,6 +11,7 @@ export const reviewFindingItemSchema = z
       .transform((v) => v ?? ''),
     severity: z.string().nullish(),
     category: z.string().nullish(),
+    excerpt: z.string().nullish(),
     summary: z.string().nullish(),
     content: z.string().nullish(),
     start_line: z.number().nullish(),

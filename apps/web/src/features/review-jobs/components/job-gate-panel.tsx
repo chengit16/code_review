@@ -23,12 +23,18 @@ export interface GitlabGateInfo {
   decision?: string | null;
   status?: string | null;
   sync_status?: string | null;
+  summary_sync_status?: string | null;
+  desired_description?: string | null;
   reason?: string | null;
   block_reason?: string | null;
+  block_severities?: string[] | null;
   override_reason?: string | null;
   override_by?: string | null;
+  override_at?: string | null;
   overridden_at?: string | null;
   synced_at?: string | null;
+  sync_error?: string | null;
+  summary_error?: string | null;
   last_error?: string | null;
   [key: string]: unknown;
 }
@@ -143,7 +149,14 @@ export function JobGatePanel({
             <CardTitle className="text-sm">GitLab 合并门禁</CardTitle>
             <Badge variant={badgeMeta.variant}>{badgeMeta.label}</Badge>
             {gate.sync_status ? (
-              <Badge variant="outline">同步：{String(gate.sync_status)}</Badge>
+              <Badge variant="outline">
+                状态同步：{String(gate.sync_status)}
+              </Badge>
+            ) : null}
+            {gate.summary_sync_status ? (
+              <Badge variant="outline">
+                汇总评论：{String(gate.summary_sync_status)}
+              </Badge>
             ) : null}
           </div>
 
@@ -186,22 +199,34 @@ export function JobGatePanel({
         </CardHeader>
 
         <CardContent className="space-y-1.5 text-xs text-muted">
-          {gate.block_reason || gate.reason ? (
+          {gate.desired_description || gate.block_reason || gate.reason ? (
             <p className="text-foreground">
-              判定说明：{String(gate.block_reason ?? gate.reason)}
+              判定说明：
+              {String(
+                gate.desired_description ?? gate.block_reason ?? gate.reason,
+              )}
             </p>
+          ) : null}
+          {Array.isArray(gate.block_severities) &&
+          gate.block_severities.length > 0 ? (
+            <p>阻断级别：{gate.block_severities.join(' / ')}</p>
           ) : null}
           {isOverridden && gate.override_reason ? (
             <p className="text-warning">
               放行原因：{String(gate.override_reason)}
               {gate.override_by
-                ? `（操作人：${String(gate.override_by)}）`
+                ? `（操作人：${String(gate.override_by)}${gate.override_at || gate.overridden_at ? ` · ${String(gate.override_at ?? gate.overridden_at)}` : ''}）`
                 : ''}
             </p>
           ) : null}
-          {gate.last_error ? (
+          {gate.sync_error || gate.last_error ? (
             <p className="text-danger" role="alert">
-              同步异常：{String(gate.last_error)}
+              状态同步异常：{String(gate.sync_error ?? gate.last_error)}
+            </p>
+          ) : null}
+          {gate.summary_error ? (
+            <p className="text-danger" role="alert">
+              汇总评论异常：{String(gate.summary_error)}
             </p>
           ) : null}
           {actionError ? (

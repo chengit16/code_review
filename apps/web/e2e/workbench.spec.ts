@@ -574,8 +574,10 @@ async function installWorkbenchMocks(page: Page) {
             {
               id: 88,
               repository_name: 'seakoi/open-code-review',
-              event_type: 'merge_request',
-              commit_sha: 'a1b2c3d4e5f6',
+              mr_iid: 42,
+              merge_sha: 'a1b2c3d4e5f6',
+              latest_job_id: 99,
+              created_at: '2026-12-17T08:00:00Z',
               status: 'done',
             },
           ],
@@ -772,7 +774,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByText('预合入评审详情 #301')).toBeVisible();
 
     await page.goto('/events');
-    await expect(page.getByText('merge_request')).toBeVisible();
+    await expect(page.getByText('合并请求 MR')).toBeVisible();
 
     await page.goto('/operations');
     await expect(

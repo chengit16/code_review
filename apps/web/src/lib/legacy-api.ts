@@ -175,3 +175,34 @@ export async function legacyUploadFormData<T>(
   }
   return (await response.json()) as T;
 }
+
+/** 带鉴权的原始二进制流上传（匹配存量 FastAPI /api/feedback/attachments 原始二进制接口）。 */
+export async function legacyUploadBinary<T>(
+  path: string,
+  file: File,
+): Promise<T> {
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  const response = await fetch(`${LEGACY_API_BASE_URL}${normalized}`, {
+    method: 'POST',
+    headers: buildLegacyHeaders({
+      'Content-Type': file.type || 'application/octet-stream',
+      'X-Filename': encodeURIComponent(file.name || 'screenshot.png'),
+    }),
+    body: file,
+    credentials: 'include',
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) {
+    let detail = `上传失败（HTTP ${response.status}）`;
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (typeof body.detail === 'string' && body.detail.length > 0) {
+        detail = body.detail;
+      }
+    } catch {
+      // 忽略非 JSON 错误体
+    }
+    throw new Error(detail);
+  }
+  return (await response.json()) as T;
+}

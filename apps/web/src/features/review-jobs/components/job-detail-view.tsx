@@ -106,11 +106,15 @@ const FAILURE_STAGE_LABELS: Record<string, string> = {
 
 interface JobFindingItem {
   id?: string;
+  finding_id?: string;
   file?: string;
   path?: string;
   line?: number;
+  start_line?: number;
   severity?: string;
   title?: string;
+  content?: string;
+  excerpt?: string;
   message?: string;
   body?: string;
   suggestion?: string;
@@ -291,7 +295,15 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const resultObj = (job?.result ?? {}) as Record<string, unknown>;
   const effectiveDoc = (job?.effective_document ?? null) as {
     findings?: JobFindingItem[];
+    version?: {
+      source_attempt?: number;
+      revision?: number;
+    };
   } | null;
+  const effectiveSourceAttempt = Number(
+    effectiveDoc?.version?.source_attempt ?? attempts,
+  );
+  const effectiveRevision = Number(effectiveDoc?.version?.revision ?? 0);
   const rawComments = Array.isArray(resultObj.comments)
     ? (resultObj.comments as JobFindingItem[])
     : [];
@@ -317,9 +329,11 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const publications = Array.isArray(job?.gitlab_publications)
     ? (job.gitlab_publications as Array<Record<string, unknown>>)
     : [];
-  const attemptRecords = Array.isArray(job?.attempt_records)
-    ? (job.attempt_records as Array<Record<string, unknown>>)
-    : [];
+  const attemptRecords = Array.isArray(job?.attempt_history)
+    ? (job.attempt_history as Array<Record<string, unknown>>)
+    : Array.isArray(job?.attempt_records)
+      ? (job.attempt_records as Array<Record<string, unknown>>)
+      : [];
 
   const changedFiles = useMemo(() => {
     if (!job?.changed_files) return [] as string[];
@@ -352,7 +366,13 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const filteredFindings = useMemo(() => {
     return findings
       .map((item, index) => {
-        const findingId = item.id ?? `j${jobId}:a${attempts}:c${index}`;
+        const findingId =
+          item.finding_id ??
+          item.id ??
+          `j${jobId}:a${effectiveSourceAttempt}:c${index}`;
+        const line = item.start_line ?? item.line;
+        const bodyText =
+          item.content ?? item.message ?? item.body ?? item.excerpt ?? null;
         const currentFeedback =
           item.verdict ?? item.feedback ?? feedbackMap[String(index)] ?? null;
         const currentReason =
@@ -360,6 +380,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         const issueId = item.issue_id ?? issueIdsMap[String(index)];
         return {
           ...item,
+          line,
+          bodyText,
           index,
           findingId,
           currentFeedback,
@@ -392,7 +414,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         return true;
       });
   }, [
-    attempts,
+    effectiveSourceAttempt,
     feedbackFilter,
     feedbackMap,
     feedbackReasonsMap,
@@ -453,8 +475,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         await clearFeedback.mutateAsync({
           jobId,
           findingId,
-          sourceAttempt: attempts,
-          revision: 0,
+          sourceAttempt: effectiveSourceAttempt,
+          revision: effectiveRevision,
         });
         await checkGateTransition(previousDecision);
       } catch (err) {
@@ -475,8 +497,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         findingId,
         body: {
           verdict: nextVerdict,
-          source_attempt: attempts,
-          revision: 0,
+          source_attempt: effectiveSourceAttempt,
+          revision: effectiveRevision,
         },
       });
       await checkGateTransition(previousDecision);
@@ -500,8 +522,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         body: {
           verdict: 'false_positive',
           reason: trimmed,
-          source_attempt: attempts,
-          revision: 0,
+          source_attempt: effectiveSourceAttempt,
+          revision: effectiveRevision,
         },
       });
       const prev = fpDialog.previousDecision;
@@ -934,7 +956,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                     filteredFindings.map((item) => {
                       const pathStr = item.file ?? item.path ?? '未知文件';
                       const sev = (item.severity ?? 'medium').toLowerCase();
-                      const ruleDraftHref = `/review-rules?repository=${repositoryId ?? ''}&draft_path=${encodeURIComponent(pathStr)}&draft_rule=${encodeURIComponent(item.title ?? item.message ?? '')}`;
+                      const ruleDraftHref = `/review-rules?repository=${repositoryId ?? ''}&draft_path=${encodeURIComponent(pathStr)}&draft_rule=${encodeURIComponent(item.title ?? item.bodyText ?? '')}`;
 
                       return (
                         <div
@@ -1010,9 +1032,9 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                               {item.title}
                             </div>
                           ) : null}
-                          {item.message || item.body ? (
+                          {item.bodyText ? (
                             <p className="whitespace-pre-wrap text-xs text-foreground/90">
-                              {item.message ?? item.body}
+                              {item.bodyText}
                             </p>
                           ) : null}
                           {item.suggestion ? (
@@ -1087,6 +1109,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                               <TableCell>
                                 <Badge
                                   variant={
+                                    pubStatus === 'sent' ||
                                     pubStatus === 'published'
                                       ? 'success'
                                       : pubStatus === 'failed'
@@ -1094,7 +1117,12 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                                         : 'secondary'
                                   }
                                 >
-                                  {pubStatus}
+                                  {pubStatus === 'sent' ||
+                                  pubStatus === 'published'
+                                    ? '已发布'
+                                    : pubStatus === 'failed'
+                                      ? '发布失败'
+                                      : pubStatus}
                                 </Badge>
                               </TableCell>
                               <TableCell className="text-xs text-danger">
@@ -1196,20 +1224,61 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                         当前共执行 {attempts} 次尝试。
                       </p>
                     ) : (
-                      attemptRecords.map((rec, idx) => (
-                        <div
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
-                          key={String(rec.attempt ?? idx)}
-                        >
-                          <span>
-                            第 {String(rec.attempt ?? idx + 1)} 次 ·{' '}
-                            {String(rec.status ?? '—')}
-                          </span>
-                          <span className="text-muted">
-                            {formatTime(rec.finished_at ?? rec.started_at)}
-                          </span>
-                        </div>
-                      ))
+                      attemptRecords.map((rec, idx) => {
+                        const stageTimings =
+                          rec.stage_timings &&
+                          typeof rec.stage_timings === 'object'
+                            ? (rec.stage_timings as Record<string, unknown>)
+                            : null;
+                        const durationSec =
+                          typeof rec.duration_seconds === 'number'
+                            ? rec.duration_seconds
+                            : typeof rec.execution_seconds === 'number'
+                              ? rec.execution_seconds
+                              : null;
+                        return (
+                          <div
+                            className="space-y-1.5 rounded-lg border border-border px-3 py-2"
+                            key={String(rec.attempt ?? idx)}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-medium text-foreground">
+                                第 {String(rec.attempt ?? idx + 1)} 次 ·{' '}
+                                {String(rec.status ?? '—')}
+                                {durationSec !== null
+                                  ? ` · ${durationSec.toFixed(1)}s`
+                                  : ''}
+                              </span>
+                              <span className="text-muted">
+                                {formatTime(rec.finished_at ?? rec.started_at)}
+                              </span>
+                            </div>
+                            {stageTimings ? (
+                              <div className="flex flex-wrap gap-2 text-[11px] text-muted">
+                                {Object.entries(stageTimings)
+                                  .filter(([, val]) => typeof val === 'number')
+                                  .map(([k, val]) => (
+                                    <span key={k}>
+                                      {FAILURE_STAGE_LABELS[k] ?? k}：
+                                      {Number(val).toFixed(1)}s
+                                    </span>
+                                  ))}
+                              </div>
+                            ) : null}
+                            {typeof rec.next_retry_at === 'string' &&
+                            rec.next_retry_at ? (
+                              <p className="text-[11px] text-warning">
+                                计划重试时间：{formatTime(rec.next_retry_at)}
+                              </p>
+                            ) : null}
+                            {typeof rec.error === 'string' && rec.error ? (
+                              <p className="text-[11px] text-danger">
+                                {rec.error}
+                              </p>
+                            ) : null}
+                          </div>
+                        );
+                      })
                     )}
                     {typeof job.correlation_id === 'string' &&
                     job.correlation_id ? (

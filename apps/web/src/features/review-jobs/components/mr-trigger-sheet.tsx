@@ -4,6 +4,14 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
   Sheet,
@@ -35,6 +43,20 @@ function parseMrIids(raw: string): number[] {
   return Array.from(unique);
 }
 
+function formatDatetimeLocal(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function getDefaultDateRange(): { since: string; until: string } {
+  const now = new Date();
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  return {
+    since: formatDatetimeLocal(sevenDaysAgo),
+    until: formatDatetimeLocal(now),
+  };
+}
+
 /** 补触发已合并 MR 抽屉：支持按 MR 编号批量补触发与按时间范围补审（最多 31 天）。 */
 export function MrTriggerSheet({
   open,
@@ -44,8 +66,10 @@ export function MrTriggerSheet({
 }: MrTriggerSheetProps) {
   const [repositoryId, setRepositoryId] = useState<string>('');
   const [mrInput, setMrInput] = useState('');
-  const [sinceDate, setSinceDate] = useState('');
-  const [untilDate, setUntilDate] = useState('');
+  const [defaultRange] = useState(() => getDefaultDateRange());
+  const [sinceDate, setSinceDate] = useState(defaultRange.since);
+  const [untilDate, setUntilDate] = useState(defaultRange.until);
+  const [confirmBackfillOpen, setConfirmBackfillOpen] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -103,7 +127,7 @@ export function MrTriggerSheet({
     }
   }
 
-  async function handleBackfillSubmit(event: React.FormEvent) {
+  function handleBackfillSubmit(event: React.FormEvent) {
     event.preventDefault();
     setFeedbackMessage(null);
     setErrorMessage(null);
@@ -116,6 +140,12 @@ export function MrTriggerSheet({
       setErrorMessage(rangeError);
       return;
     }
+    setConfirmBackfillOpen(true);
+  }
+
+  async function confirmBackfillSubmit() {
+    if (!repoIdNum) return;
+    setConfirmBackfillOpen(false);
     try {
       await backfillEnqueue.mutateAsync({
         repositoryId: repoIdNum,
@@ -303,32 +333,55 @@ export function MrTriggerSheet({
                         item.repository_name ??
                           `项目 #${String(item.repository_id ?? '-')}`,
                       );
-                      const matched = Number(item.matched_count ?? 0);
-                      const enqueued = Number(item.enqueued_count ?? 0);
+                      const matched = Number(
+                        item.scanned ?? item.matched_count ?? 0,
+                      );
+                      const enqueued = Number(
+                        item.enqueued ?? item.enqueued_count ?? 0,
+                      );
+                      const errText =
+                        typeof item.error === 'string' ? item.error : '';
+                      const isDone =
+                        status === 'done' ||
+                        status === 'completed' ||
+                        status === 'complete';
                       return (
                         <div
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/20 px-3 py-2 text-xs"
+                          className="space-y-1 rounded-lg border border-border bg-secondary/20 px-3 py-2 text-xs"
                           key={id}
                         >
-                          <div className="min-w-0">
-                            <div className="font-medium text-foreground">
-                              #{id} · {repoName}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-medium text-foreground">
+                                #{id} · {repoName}
+                              </div>
+                              <div className="text-muted">
+                                扫描 {matched} · 入队 {enqueued}
+                              </div>
                             </div>
-                            <div className="text-muted">
-                              匹配 {matched} · 入队 {enqueued}
-                            </div>
-                          </div>
-                          <Badge
-                            variant={
-                              status === 'completed' || status === 'complete'
-                                ? 'success'
+                            <Badge
+                              variant={
+                                isDone
+                                  ? 'success'
+                                  : status === 'failed'
+                                    ? 'destructive'
+                                    : 'secondary'
+                              }
+                            >
+                              {isDone
+                                ? '已完成'
                                 : status === 'failed'
-                                  ? 'destructive'
-                                  : 'secondary'
-                            }
-                          >
-                            {status}
-                          </Badge>
+                                  ? '失败'
+                                  : status === 'running'
+                                    ? '处理中'
+                                    : status === 'queued'
+                                      ? '排队中'
+                                      : status}
+                            </Badge>
+                          </div>
+                          {errText ? (
+                            <p className="text-[11px] text-danger">{errText}</p>
+                          ) : null}
                         </div>
                       );
                     })}
@@ -339,6 +392,35 @@ export function MrTriggerSheet({
           </Tabs>
         </div>
       </SheetContent>
+
+      <Dialog onOpenChange={setConfirmBackfillOpen} open={confirmBackfillOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认按时间范围批量补审</DialogTitle>
+            <DialogDescription>
+              将扫描选定项目在 {sinceDate.replace('T', ' ')} 至{' '}
+              {untilDate.replace('T', ' ')} 期间已合并的 MR
+              并批量入队评审，可能消耗较多模型额度。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setConfirmBackfillOpen(false)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={backfillEnqueue.isPending}
+              onClick={() => void confirmBackfillSubmit()}
+              type="button"
+            >
+              {backfillEnqueue.isPending ? '提交中…' : '确认创建补审任务'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Sheet>
   );
 }

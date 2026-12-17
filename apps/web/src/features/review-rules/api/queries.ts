@@ -29,6 +29,7 @@ export const reviewRulesOverviewQuery = (
         );
         return {
           global:
+            globalItem?.content ??
             globalItem?.rule_document ??
             globalItem?.document ??
             globalItem ??

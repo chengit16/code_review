@@ -41,7 +41,22 @@ import {
 } from '../api/mutations';
 import { modelProfilesQuery, modelProfileUsageQuery } from '../api/queries';
 
-/** 评审模型配置面板：支持增删改、自动拉取模型目录、价格币种、激活默认与连通性测试。 */
+const PROVIDER_OPTIONS = [
+  { value: 'dashscope', label: '阿里云百炼 (dashscope)' },
+  { value: 'openai', label: 'OpenAI (openai)' },
+  { value: 'anthropic', label: 'Anthropic (anthropic)' },
+  { value: 'openai_compatible', label: 'OpenAI 兼容网关 (openai_compatible)' },
+] as const;
+
+const REASONING_EFFORT_OPTIONS = [
+  { value: '', label: '默认（不指定）' },
+  { value: 'low', label: 'Low（轻量推理）' },
+  { value: 'medium', label: 'Medium（均衡）' },
+  { value: 'high', label: 'High（深度推理）' },
+  { value: 'max', label: 'Max（最大推理）' },
+] as const;
+
+/** 评审模型配置面板：支持增删改、自动拉取模型目录、推理强度、价格币种、激活默认与连通性测试。 */
 export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
   const modelsQuery = useQuery(modelProfilesQuery());
   const usageQuery = useQuery(modelProfileUsageQuery());
@@ -61,6 +76,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [modelName, setModelName] = useState('');
+  const [reasoningEffort, setReasoningEffort] = useState('');
   const [currency, setCurrency] = useState<'CNY' | 'USD'>('CNY');
   const [inputPrice, setInputPrice] = useState('');
   const [outputPrice, setOutputPrice] = useState('');
@@ -87,6 +103,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
     setBaseUrl('');
     setApiKey('');
     setModelName('');
+    setReasoningEffort('');
     setCurrency('CNY');
     setInputPrice('');
     setOutputPrice('');
@@ -102,6 +119,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
     setBaseUrl(String(item.base_url ?? ''));
     setApiKey('');
     setModelName(String(item.model ?? ''));
+    setReasoningEffort(String(item.reasoning_effort ?? ''));
     setCurrency(item.price_currency === 'USD' ? 'USD' : 'CNY');
     setInputPrice(
       item.input_price_per_million != null
@@ -156,6 +174,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
           base_url: baseUrl.trim(),
           api_key: apiKey.trim(),
           model: modelName.trim(),
+          reasoning_effort: reasoningEffort || null,
           price_currency: currency,
           input_price_per_million: inputPrice ? Number(inputPrice) : null,
           output_price_per_million: outputPrice ? Number(outputPrice) : null,
@@ -170,6 +189,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
             base_url: baseUrl.trim(),
             ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
             model: modelName.trim(),
+            reasoning_effort: reasoningEffort || null,
             price_currency: currency,
             input_price_per_million: inputPrice ? Number(inputPrice) : null,
             output_price_per_million: outputPrice ? Number(outputPrice) : null,
@@ -259,7 +279,9 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
               <TableBody>
                 {profiles.map((item) => {
                   const id = Number(item.id);
-                  const isActive = Boolean(item.is_active ?? item.active);
+                  const isActive = Boolean(
+                    item.enabled ?? item.is_active ?? item.active,
+                  );
                   const usageCount = Number(usageMap[String(id)] ?? 0);
                   return (
                     <TableRow key={id}>
@@ -387,11 +409,22 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
                 <label className="font-medium" htmlFor="mp-provider">
                   Provider
                 </label>
-                <Input
+                <select
+                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
                   id="mp-provider"
                   onChange={(e) => setProvider(e.target.value)}
                   value={provider}
-                />
+                >
+                  {PROVIDER_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  {!PROVIDER_OPTIONS.some((o) => o.value === provider) &&
+                  provider ? (
+                    <option value={provider}>{provider}</option>
+                  ) : null}
+                </select>
               </div>
             </div>
             <div className="space-y-1">
@@ -436,8 +469,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
               <Input
                 id="mp-model"
                 onChange={(e) => setModelName(e.target.value)}
-                placeholder="例如 gpt-5.4 或 deepseek-chat"
-                required
+                placeholder="例如 gpt-5.4 或 deepseek-chat（可留空先存草稿）"
                 value={modelName}
               />
               {catalogModels.length > 0 ? (
@@ -454,6 +486,23 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
                   ))}
                 </select>
               ) : null}
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium" htmlFor="mp-reasoning">
+                推理强度（Reasoning Effort）
+              </label>
+              <select
+                className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                id="mp-reasoning"
+                onChange={(e) => setReasoningEffort(e.target.value)}
+                value={reasoningEffort}
+              >
+                {REASONING_EFFORT_OPTIONS.map((opt) => (
+                  <option key={opt.value || 'default'} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1">

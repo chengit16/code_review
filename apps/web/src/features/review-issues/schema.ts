@@ -10,6 +10,7 @@ export const reviewIssueItemSchema = z
       .transform((v) => v ?? ''),
     title: z.string().nullish(),
     summary: z.string().nullish(),
+    content: z.string().nullish(),
     severity: z.string().nullish(),
     status: z
       .string()

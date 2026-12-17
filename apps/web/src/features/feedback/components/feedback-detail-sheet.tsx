@@ -30,16 +30,8 @@ const PROGRESS_STEPS = [
   { key: 'pending_review', label: '待审核' },
   { key: 'analyzing', label: '分析中' },
   { key: 'developing', label: '开发中' },
-  { key: 'verifying', label: '验证中' },
-  { key: 'resolved', label: '已解决' },
-] as const;
-
-const AUTOMATION_STAGES = [
-  { key: 'queued', label: '排队' },
-  { key: 'analyzing', label: '方案分析' },
-  { key: 'drafting', label: '草稿生成' },
-  { key: 'pushing', label: '分支/MR 创建' },
-  { key: 'completed', label: '完成' },
+  { key: 'verifying', label: '待验证' },
+  { key: 'resolved', label: '已上线' },
 ] as const;
 
 function stepIndex(status: string): number {
@@ -87,10 +79,15 @@ export function FeedbackDetailSheet({
   const attachments = Array.isArray(detail?.attachments)
     ? (detail.attachments as Array<Record<string, unknown>>)
     : [];
-  const comments = Array.isArray(detail?.comments)
-    ? (detail.comments as Array<Record<string, unknown>>)
-    : [];
-  const automation = (detail?.automation ?? null) as Record<
+  const events = Array.isArray(detail?.events)
+    ? (detail.events as Array<Record<string, unknown>>)
+    : Array.isArray(detail?.comments)
+      ? (detail.comments as Array<Record<string, unknown>>)
+      : [];
+  const latestRun = (detail?.latest_run ??
+    detail?.automation ??
+    null) as Record<string, unknown> | null;
+  const analysisResult = (detail?.analysis_result ?? null) as Record<
     string,
     unknown
   > | null;
@@ -159,11 +156,13 @@ export function FeedbackDetailSheet({
   }
 
   const currentIdx = stepIndex(status);
-  const autoBranch =
-    typeof automation?.branch_name === 'string' ? automation.branch_name : '';
-  const autoMrUrl =
-    typeof automation?.mr_url === 'string' ? automation.mr_url : '';
-  const autoStatus = String(automation?.status ?? '');
+  const autoBranch = String(
+    detail?.gitlab_branch_name ?? latestRun?.branch_name ?? '',
+  );
+  const autoMrUrl = String(detail?.gitlab_mr_url ?? latestRun?.mr_url ?? '');
+  const autoIssueUrl = String(detail?.gitlab_issue_url ?? '');
+  const autoStatus = String(latestRun?.status ?? '');
+  const runError = String(latestRun?.error_message ?? latestRun?.error ?? '');
 
   return (
     <Sheet onOpenChange={onOpenChange} open={issueId !== null}>
@@ -237,9 +236,11 @@ export function FeedbackDetailSheet({
                       <FeedbackAttachmentPreview
                         attachmentId={id}
                         filename={
-                          typeof att.filename === 'string'
-                            ? att.filename
-                            : undefined
+                          typeof att.original_name === 'string'
+                            ? att.original_name
+                            : typeof att.filename === 'string'
+                              ? att.filename
+                              : undefined
                         }
                         key={id}
                       />
@@ -264,27 +265,34 @@ export function FeedbackDetailSheet({
             ) : null}
 
             {/* AI 自动化 5 阶段卡片 */}
-            {automation ? (
+            {latestRun ||
+            analysisResult ||
+            autoBranch ||
+            autoMrUrl ||
+            autoIssueUrl ? (
               <div className="space-y-2 rounded-lg border border-border p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-foreground">
                     AI 自动化处理
+                    {latestRun?.worker_id ? (
+                      <span className="ml-1.5 font-mono text-[11px] font-normal text-muted">
+                        ({String(latestRun.worker_id)})
+                      </span>
+                    ) : null}
                   </span>
                   <div className="flex items-center gap-2">
                     <Badge
                       variant={
-                        autoStatus === 'completed'
+                        autoStatus === 'completed' || autoStatus === 'done'
                           ? 'success'
                           : autoStatus === 'failed'
                             ? 'destructive'
                             : 'secondary'
                       }
                     >
-                      {autoStatus || '未启动'}
+                      {autoStatus || '就绪'}
                     </Badge>
-                    {session.canEdit &&
-                    issueId &&
-                    (autoStatus === 'failed' || autoStatus === 'completed') ? (
+                    {session.canEdit && issueId ? (
                       <Button
                         disabled={retryAutomation.isPending}
                         onClick={() => retryAutomation.mutate(issueId)}
@@ -297,16 +305,52 @@ export function FeedbackDetailSheet({
                     ) : null}
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {AUTOMATION_STAGES.map((stage) => (
-                    <Badge
-                      key={stage.key}
-                      variant={stage.key === autoStatus ? 'default' : 'outline'}
-                    >
-                      {stage.label}
-                    </Badge>
-                  ))}
-                </div>
+                {latestRun ? (
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {(
+                      [
+                        ['analysis_stage', '方案分析'],
+                        ['issue_stage', '建 Issue'],
+                        ['branch_stage', '拉分支'],
+                        ['draft_code_stage', '生成草稿'],
+                        ['mr_stage', '创建 MR'],
+                      ] as const
+                    ).map(([field, label]) => (
+                      <div
+                        className="rounded border border-border bg-secondary/20 px-2 py-1 text-center"
+                        key={field}
+                      >
+                        <div className="text-[10px] text-muted">{label}</div>
+                        <div className="font-medium text-foreground">
+                          {String(latestRun[field] ?? 'pending')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {analysisResult ? (
+                  <div className="space-y-1 rounded-md bg-secondary/20 p-2.5 text-[11px]">
+                    {analysisResult.root_cause ? (
+                      <div>
+                        <span className="font-semibold">根因分析：</span>
+                        {String(analysisResult.root_cause)}
+                      </div>
+                    ) : null}
+                    {Array.isArray(analysisResult.affected_files) &&
+                    analysisResult.affected_files.length > 0 ? (
+                      <div>
+                        <span className="font-semibold">涉及文件：</span>
+                        {(analysisResult.affected_files as string[]).join(', ')}
+                      </div>
+                    ) : null}
+                    {analysisResult.plan || analysisResult.solution ? (
+                      <div>
+                        <span className="font-semibold">修复方案：</span>
+                        {String(analysisResult.plan ?? analysisResult.solution)}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {autoBranch ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <code className="rounded bg-secondary px-2 py-0.5 font-mono text-[11px]">
@@ -318,19 +362,29 @@ export function FeedbackDetailSheet({
                     />
                   </div>
                 ) : null}
-                {autoMrUrl ? (
-                  <a
-                    className="inline-flex items-center gap-1 text-accent hover:underline"
-                    href={autoMrUrl}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    打开 Draft MR <ExternalLink className="size-3" />
-                  </a>
-                ) : null}
-                {automation.error ? (
-                  <p className="text-danger">{String(automation.error)}</p>
-                ) : null}
+                <div className="flex flex-wrap gap-3">
+                  {autoIssueUrl ? (
+                    <a
+                      className="inline-flex items-center gap-1 text-accent hover:underline"
+                      href={autoIssueUrl}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      查看 GitLab Issue <ExternalLink className="size-3" />
+                    </a>
+                  ) : null}
+                  {autoMrUrl ? (
+                    <a
+                      className="inline-flex items-center gap-1 text-accent hover:underline"
+                      href={autoMrUrl}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      打开 Draft MR <ExternalLink className="size-3" />
+                    </a>
+                  ) : null}
+                </div>
+                {runError ? <p className="text-danger">{runError}</p> : null}
               </div>
             ) : null}
 
@@ -446,32 +500,56 @@ export function FeedbackDetailSheet({
               </form>
             ) : null}
 
-            {/* 评论时间线与发表 */}
+            {/* 进展与讨论时间线 */}
             <div className="space-y-2 border-t border-border pt-3">
               <div className="font-semibold text-foreground">
-                讨论记录（{comments.length}）
+                进展与讨论记录（{events.length}）
               </div>
-              {comments.length === 0 ? (
-                <p className="text-muted">暂无评论记录。</p>
+              {events.length === 0 ? (
+                <p className="text-muted">暂无进展与讨论记录。</p>
               ) : (
                 <div className="space-y-2">
-                  {comments.map((comment) => (
+                  {events.map((ev) => (
                     <div
-                      className="rounded-lg border border-border px-3 py-2"
+                      className={`rounded-lg border px-3 py-2 ${
+                        ev.actor_kind === 'ai_worker'
+                          ? 'border-accent/30 bg-accent/5'
+                          : 'border-border'
+                      }`}
                       key={String(
-                        comment.id ??
-                          `${String(comment.author ?? '')}-${String(comment.created_at ?? '')}`,
+                        ev.id ??
+                          `${String(ev.actor_name ?? ev.author ?? '')}-${String(ev.created_at ?? '')}`,
                       )}
                     >
-                      <div className="flex items-center justify-between text-[11px] text-muted">
-                        <span className="font-medium text-foreground">
-                          {String(comment.author ?? '系统')}
-                        </span>
-                        <span>{String(comment.created_at ?? '')}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-foreground">
+                            {String(ev.actor_name ?? ev.author ?? '系统')}
+                          </span>
+                          {ev.event_type ? (
+                            <Badge variant="outline">
+                              {String(ev.event_type)}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <span>{String(ev.created_at ?? '')}</span>
                       </div>
-                      <p className="mt-1 whitespace-pre-wrap text-foreground">
-                        {String(comment.content ?? '')}
-                      </p>
+                      {ev.content ? (
+                        <p className="mt-1 whitespace-pre-wrap text-foreground">
+                          {String(ev.content)}
+                        </p>
+                      ) : null}
+                      {typeof ev.ref_url === 'string' && ev.ref_url ? (
+                        <a
+                          className="mt-1 inline-flex items-center gap-1 text-accent hover:underline"
+                          href={ev.ref_url}
+                          rel="noreferrer"
+                          target="_blank"
+                        >
+                          {String(ev.ref_label ?? ev.ref_url)}{' '}
+                          <ExternalLink className="size-3" />
+                        </a>
+                      ) : null}
                     </div>
                   ))}
                 </div>

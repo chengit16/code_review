@@ -15,10 +15,14 @@ export const repositoryItemSchema = z
     gitlab_project_path: z.string().nullish(),
     repo_url: z.string().nullish(),
     default_branch: z.string().nullish(),
+    target_branch: z.string().nullish(),
+    target_branches: z.array(z.string()).nullish(),
     webhook_url: z.string().nullish(),
     enabled: flexBool,
     is_active: flexBool,
+    model_profile_id: z.number().nullish(),
     model_profile_name: z.string().nullish(),
+    notification_target_id: z.number().nullish(),
     notification_target_name: z.string().nullish(),
   })
   .passthrough();

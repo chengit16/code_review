@@ -80,7 +80,11 @@ export function ReviewRulesEditor() {
     const data = overviewQuery.data;
     if (!data) return null;
     if (repositoryId === null) {
-      return (data.global ?? data.global_rule ?? null) as Record<
+      const globalRaw = (data.global ?? data.global_rule ?? null) as Record<
+        string,
+        unknown
+      > | null;
+      return (globalRaw?.content ?? globalRaw ?? null) as Record<
         string,
         unknown
       > | null;
@@ -91,10 +95,11 @@ export function ReviewRulesEditor() {
     const found = repoList.find(
       (item) => Number(item.repository_id ?? item.id) === repositoryId,
     );
-    return (found?.rule_document ?? found?.document ?? found ?? null) as Record<
-      string,
-      unknown
-    > | null;
+    return (found?.content ??
+      found?.rule_document ??
+      found?.document ??
+      found ??
+      null) as Record<string, unknown> | null;
   }, [overviewQuery.data, repositoryId]);
 
   useEffect(() => {
@@ -249,8 +254,8 @@ export function ReviewRulesEditor() {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs">
         <div className="space-y-0.5">
           <div className="font-medium text-foreground">
-            四级规则生效优先级：仓库内 `.ocr-rules` → 项目平台覆盖 →
-            全局平台规则 → 系统内置规则
+            四级规则生效优先级：1. 项目页面规则 → 2. 仓库 rule.json → 3.
+            全局页面规则 → 4. OCR 内置规则
           </div>
           <p className="text-muted">
             单条规则支持按路径 glob
@@ -479,10 +484,10 @@ export function ReviewRulesEditor() {
                   </form>
                   {previews.slice(0, 5).map((pv) => (
                     <div
-                      className="rounded-lg border border-border px-2.5 py-2"
+                      className="space-y-1 rounded-lg border border-border px-2.5 py-2"
                       key={String(pv.id ?? pv.file_path)}
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
                         <code className="font-mono text-[11px]">
                           {String(pv.file_path ?? '')}
                         </code>
@@ -490,8 +495,20 @@ export function ReviewRulesEditor() {
                           {String(pv.status ?? 'pending')}
                         </Badge>
                       </div>
-                      {pv.summary ? (
-                        <p className="mt-1 text-muted">{String(pv.summary)}</p>
+                      {pv.commit_sha ? (
+                        <div className="font-mono text-[10px] text-muted">
+                          SHA: {String(pv.commit_sha).slice(0, 12)}
+                        </div>
+                      ) : null}
+                      {pv.error ? (
+                        <p className="text-danger">{String(pv.error)}</p>
+                      ) : null}
+                      {pv.output ? (
+                        <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-secondary/40 p-2 font-mono text-[11px]">
+                          {String(pv.output)}
+                        </pre>
+                      ) : pv.summary ? (
+                        <p className="text-muted">{String(pv.summary)}</p>
                       ) : null}
                     </div>
                   ))}
@@ -510,32 +527,51 @@ export function ReviewRulesEditor() {
                 {revisions.length === 0 ? (
                   <p className="text-muted">暂无历史修订版本。</p>
                 ) : (
-                  revisions.slice(0, 10).map((rev) => {
+                  revisions.slice(0, 50).map((rev) => {
                     const revId = Number(rev.id ?? rev.revision_id ?? 0);
+                    const actionRaw = String(rev.action ?? 'saved');
+                    const actionText =
+                      actionRaw === 'deleted'
+                        ? '已删除'
+                        : actionRaw === 'restored'
+                          ? `已恢复自 #${String(rev.restored_from ?? '')}`
+                          : '已保存';
                     return (
                       <div
-                        className="flex items-center justify-between gap-2 rounded-lg border border-border px-2.5 py-2"
+                        className="space-y-1.5 rounded-lg border border-border px-2.5 py-2"
                         key={revId}
                       >
-                        <div>
-                          <div className="font-medium text-foreground">
-                            版本 #{revId}
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="flex items-center gap-1.5 font-medium text-foreground">
+                              <span>版本 #{revId}</span>
+                              <Badge variant="outline">{actionText}</Badge>
+                            </div>
+                            <div className="text-[11px] text-muted">
+                              {String(rev.created_at ?? '')}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-muted">
-                            {String(rev.actor ?? '系统')} ·{' '}
-                            {String(rev.created_at ?? '')}
-                          </div>
+                          {session.canEdit && revId > 0 ? (
+                            <Button
+                              disabled={restoreMutation.isPending}
+                              onClick={() => void handleRestore(revId)}
+                              size="sm"
+                              variant="outline"
+                            >
+                              <RotateCcw className="mr-1 size-3" />
+                              恢复
+                            </Button>
+                          ) : null}
                         </div>
-                        {session.canEdit && revId > 0 ? (
-                          <Button
-                            disabled={restoreMutation.isPending}
-                            onClick={() => void handleRestore(revId)}
-                            size="sm"
-                            variant="outline"
-                          >
-                            <RotateCcw className="mr-1 size-3" />
-                            恢复
-                          </Button>
+                        {rev.content ? (
+                          <details className="text-[11px] text-muted">
+                            <summary className="cursor-pointer hover:text-foreground">
+                              查看版本内容
+                            </summary>
+                            <pre className="mt-1 max-h-40 overflow-auto rounded bg-secondary/40 p-2 font-mono text-[10px]">
+                              {JSON.stringify(rev.content, null, 2)}
+                            </pre>
+                          </details>
                         ) : null}
                       </div>
                     );

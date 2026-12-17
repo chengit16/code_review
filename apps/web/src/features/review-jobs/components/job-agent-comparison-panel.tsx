@@ -141,7 +141,17 @@ export function JobAgentComparisonPanel({
     },
   });
 
-  const pilotEnabled = Boolean(historyQuery.data?.pilot_enabled);
+  const pilotObj =
+    historyQuery.data?.pilot && typeof historyQuery.data.pilot === 'object'
+      ? (historyQuery.data.pilot as Record<string, unknown>)
+      : null;
+  const pilotEnabled = Boolean(
+    pilotObj?.enabled ?? historyQuery.data?.pilot_enabled,
+  );
+  const pilotManageable =
+    pilotObj?.manageable !== undefined
+      ? Boolean(pilotObj.manageable)
+      : canManagePilot;
   const detail = detailQuery.data;
   const ocrSide = (detail?.ocr ?? null) as Record<string, unknown> | null;
   const agentSide = (detail?.agent ?? null) as Record<string, unknown> | null;
@@ -175,7 +185,7 @@ export function JobAgentComparisonPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {canManagePilot ? (
+            {pilotManageable ? (
               <Button
                 disabled={togglePilot.isPending}
                 onClick={() => togglePilot.mutate(!pilotEnabled)}

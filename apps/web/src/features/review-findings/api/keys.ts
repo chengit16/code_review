@@ -10,6 +10,10 @@ export interface FindingsFilterKey {
   severity: string;
   repositoryId: string;
   commitAuthor: string;
+  since?: string;
+  until?: string;
+  category?: string;
+  issueId?: string;
   q: string;
   page: number;
   pageSize: number;
@@ -26,6 +30,10 @@ export const reviewFindingsKeys = {
       filter.severity,
       filter.repositoryId,
       filter.commitAuthor,
+      filter.since ?? '',
+      filter.until ?? '',
+      filter.category ?? '',
+      filter.issueId ?? '',
       filter.q,
       String(filter.page),
       String(filter.pageSize),

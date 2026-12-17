@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { legacyApiClient, legacyUploadFormData } from '@/lib/legacy-api';
+import { legacyApiClient, legacyUploadBinary } from '@/lib/legacy-api';
 import {
   advanceProgressApiFeedbackIssueIdProgressPost,
   createIssueApiFeedbackPost,
@@ -35,14 +35,16 @@ export function useCreateFeedbackIssue() {
 export function useUploadFeedbackAttachment() {
   return useMutation({
     mutationFn: async (file: File) => {
-      const formData = new FormData();
-      formData.append('file', file);
-      const data = await legacyUploadFormData<{
+      const data = await legacyUploadBinary<{
         id: number;
+        original_name?: string;
         filename?: string;
         size?: number;
-      }>('/api/feedback/attachments', formData);
-      return data;
+      }>('/api/feedback/attachments', file);
+      return {
+        ...data,
+        filename: data.original_name ?? data.filename ?? file.name,
+      };
     },
   });
 }

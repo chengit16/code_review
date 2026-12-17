@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw, RotateCcw } from 'lucide-react';
+import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
@@ -265,6 +266,9 @@ export function EventsTable() {
                     <TableHead>项目 / 类型</TableHead>
                     <TableHead>提交 / MR</TableHead>
                     <TableHead>状态</TableHead>
+                    <TableHead>关联任务</TableHead>
+                    <TableHead>接收时间</TableHead>
+                    <TableHead>诊断</TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -276,6 +280,22 @@ export function EventsTable() {
                       status === 'needs_attention' ||
                       status === 'failed' ||
                       Boolean(ev.needs_attention);
+                    const mrIidNum = Number(ev.mr_iid ?? 0);
+                    const isMr = mrIidNum > 0;
+                    const sha = String(
+                      ev.merge_sha ?? ev.squash_sha ?? ev.commit_sha ?? '',
+                    );
+                    const latestJobId =
+                      typeof ev.latest_job_id === 'number' &&
+                      ev.latest_job_id > 0
+                        ? ev.latest_job_id
+                        : null;
+                    const createdAt =
+                      typeof ev.created_at === 'string' && ev.created_at
+                        ? new Date(ev.created_at).toLocaleString('zh-CN')
+                        : '—';
+                    const errText =
+                      typeof ev.error === 'string' ? ev.error : '';
                     return (
                       <TableRow key={id}>
                         <TableCell className="font-mono text-xs">
@@ -286,16 +306,12 @@ export function EventsTable() {
                             {String(ev.repository_name ?? '—')}
                           </div>
                           <div className="text-xs text-muted">
-                            {String(
-                              ev.event_type ?? ev.kind ?? 'merge_request',
-                            )}
+                            {isMr ? '合并请求 MR' : '目标分支 Push'}
                           </div>
                         </TableCell>
                         <TableCell className="font-mono text-xs text-muted">
-                          {ev.mr_iid ? `!${String(ev.mr_iid)} ` : ''}
-                          {ev.commit_sha
-                            ? String(ev.commit_sha).slice(0, 8)
-                            : '—'}
+                          {isMr ? `!${mrIidNum} ` : ''}
+                          {sha ? sha.slice(0, 8) : '—'}
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -309,6 +325,24 @@ export function EventsTable() {
                           >
                             {status}
                           </Badge>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">
+                          {latestJobId ? (
+                            <Link
+                              className="text-accent hover:underline"
+                              href={`/jobs/${latestJobId}`}
+                            >
+                              #{latestJobId}
+                            </Link>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                          {createdAt}
+                        </TableCell>
+                        <TableCell className="max-w-xs truncate text-xs text-danger">
+                          {errText || <span className="text-muted">—</span>}
                         </TableCell>
                         <TableCell className="text-right">
                           {session.canEdit && needsAttention ? (

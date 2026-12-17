@@ -1,7 +1,7 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Activity, CheckCircle2, Circle, KeyRound } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { CheckCircle2, Circle, ExternalLink, KeyRound } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { CopyButton } from '@/components/shared/copy-button';
@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { legacyApiClient, legacyFetchNoStoreJson } from '@/lib/legacy-api';
 import {
-  enqueueConnectionCheckApiConnectionChecksPost,
   listConnectionChecksApiConnectionChecksGet,
   listRepositoriesApiRepositoriesGet,
   repositoryReadinessApiRepositoryReadinessGet,
@@ -24,9 +23,8 @@ const CHECK_KINDS = [
   { kind: 'feishu', label: '飞书通知通道' },
 ] as const;
 
-/** 项目接入四步向导：项目选择、Webhook 回调与令牌、4 项连接诊断轮询、验收进度条。 */
+/** 项目接入四步向导：只读事实核查卡片（检验最新配置 config_current，避免误触发计费或群消息）。 */
 export function OnboardingChecklist() {
-  const queryClient = useQueryClient();
   const [selectedRepoId, setSelectedRepoId] = useState<string>('');
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -88,25 +86,8 @@ export function OnboardingChecklist() {
           Number(item.repository_id) === repoIdNum,
       );
     },
-    refetchInterval: 5_000,
+    refetchInterval: 10_000,
     retry: false,
-  });
-
-  const runCheck = useMutation({
-    mutationFn: async (kind: 'git' | 'gitlab' | 'model' | 'feishu') => {
-      const { data, error } =
-        await enqueueConnectionCheckApiConnectionChecksPost({
-          client: legacyApiClient,
-          body: { kind, repository_id: repoIdNum || null },
-        });
-      if (error !== undefined) throw error;
-      return data;
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
-        queryKey: ['onboarding', 'checks', String(repoIdNum)],
-      });
-    },
   });
 
   const repos = reposQuery.data ?? [];
@@ -132,8 +113,11 @@ export function OnboardingChecklist() {
   const step2Done =
     Boolean(revealedToken) || readiness?.webhook_configured === true;
   const step3Done = CHECK_KINDS.every((item) => {
-    const st = String(latestByKind.get(item.kind)?.status ?? '');
-    return st === 'passed' || st === 'ok' || st === 'succeeded';
+    const latest = latestByKind.get(item.kind);
+    const st = String(latest?.status ?? '');
+    const passed = st === 'passed' || st === 'ok' || st === 'succeeded';
+    const isCurrent = latest?.config_current !== false;
+    return passed && isCurrent;
   });
   const step4Done = readiness?.status === 'ready';
   const completedCount = [step1Done, step2Done, step3Done, step4Done].filter(
@@ -274,60 +258,77 @@ export function OnboardingChecklist() {
               ) : (
                 <Circle className="size-4 text-muted" />
               )}
-              <CardTitle className="text-sm">3. 四项连通性实时诊断</CardTitle>
+              <CardTitle className="text-sm">3. 四项连通性事实核查</CardTitle>
             </div>
-            <Button
-              disabled={!repoIdNum || runCheck.isPending}
-              onClick={() => {
-                for (const item of CHECK_KINDS) {
-                  runCheck.mutate(item.kind);
-                }
-              }}
-              size="sm"
-            >
-              <Activity className="mr-1.5 size-3.5" />
-              一键全部检测
-            </Button>
+            {repoIdNum ? (
+              <Button asChild size="sm" variant="outline">
+                <Link
+                  href={`/repositories?repository=${repoIdNum}&section=diagnostics`}
+                >
+                  前往项目诊断触发检测
+                  <ExternalLink className="ml-1 size-3.5" />
+                </Link>
+              </Button>
+            ) : null}
           </CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {CHECK_KINDS.map((item) => {
               const latest = latestByKind.get(item.kind);
               const status = String(latest?.status ?? '未检测');
+              const isPassed =
+                status === 'passed' ||
+                status === 'ok' ||
+                status === 'succeeded';
+              const isStale =
+                Boolean(latest) && latest?.config_current === false;
+              const targetHref =
+                item.kind === 'model'
+                  ? '/settings?tab=models'
+                  : item.kind === 'feishu'
+                    ? '/settings?tab=feishu'
+                    : repoIdNum
+                      ? `/repositories?repository=${repoIdNum}&section=diagnostics`
+                      : '/repositories';
               return (
                 <div
                   className="space-y-2 rounded-lg border border-border p-3 text-xs"
                   key={item.kind}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">
                       {item.label}
                     </span>
                     <Badge
                       variant={
-                        status === 'passed' ||
-                        status === 'ok' ||
-                        status === 'succeeded'
-                          ? 'success'
-                          : status === 'failed'
-                            ? 'destructive'
-                            : 'secondary'
+                        isStale
+                          ? 'warning'
+                          : isPassed
+                            ? 'success'
+                            : status === 'failed'
+                              ? 'destructive'
+                              : 'secondary'
                       }
                     >
-                      {status}
+                      {isStale
+                        ? '配置已变更待复检'
+                        : isPassed
+                          ? '已通过'
+                          : status === 'failed'
+                            ? '失败'
+                            : status}
                     </Badge>
                   </div>
                   {latest?.message || latest?.error ? (
                     <p className="line-clamp-2 text-[11px] text-muted">
                       {String(latest.message ?? latest.error)}
                     </p>
-                  ) : null}
-                  <Button
-                    disabled={!repoIdNum || runCheck.isPending}
-                    onClick={() => runCheck.mutate(item.kind)}
-                    size="sm"
-                    variant="outline"
-                  >
-                    立即检测
+                  ) : (
+                    <p className="text-[11px] text-muted">
+                      只读核查最新配置诊断记录，请前往对应配置页确认后触发。
+                    </p>
+                  )}
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={targetHref}>前往核验</Link>
                   </Button>
                 </div>
               );

@@ -37,7 +37,9 @@ import { systemSettingsKeys } from './keys';
 export function useCreateModelProfileMutation() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (body: ModelProfileCreate) => {
+    mutationFn: async (
+      body: ModelProfileCreate & { reasoning_effort?: string | null },
+    ) => {
       const { data, error } = await createModelProfileApiModelProfilesPost({
         client: legacyApiClient,
         body,
@@ -58,7 +60,7 @@ export function useUpdateModelProfileMutation() {
   return useMutation({
     mutationFn: async (input: {
       profileId: number;
-      body: ModelProfileUpdate;
+      body: ModelProfileUpdate & { reasoning_effort?: string | null };
     }) => {
       const { data, error } =
         await updateModelProfileApiModelProfilesProfileIdPatch({

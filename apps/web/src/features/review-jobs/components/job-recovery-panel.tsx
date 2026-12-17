@@ -66,11 +66,28 @@ export function JobRecoveryPanel({
   const deliveries = deliveriesQuery.data ?? [];
 
   const eligible = Boolean(eligibility?.eligible);
-  const failedFiles = Array.isArray(eligibility?.failed_files)
-    ? (eligibility.failed_files as string[])
-    : [];
+  const failedFiles = Array.isArray(eligibility?.remaining_paths)
+    ? (eligibility.remaining_paths as string[])
+    : Array.isArray(eligibility?.failed_files)
+      ? (eligibility.failed_files as string[])
+      : [];
+  const budgetObj =
+    eligibility?.budget && typeof eligibility.budget === 'object'
+      ? (eligibility.budget as Record<string, unknown>)
+      : null;
   const sourceRevision = Number(eligibility?.source_revision ?? 0);
-  const budgetVersion = Number(eligibility?.budget_version ?? 0);
+  const budgetVersion = Number(
+    budgetObj?.authorization_version ?? eligibility?.budget_version ?? 0,
+  );
+  const currentMaxBatches = Number(
+    budgetObj?.max_batches ?? eligibility?.max_batches ?? 3,
+  );
+  const currentMaxTotalTokens = Number(
+    budgetObj?.max_total_tokens ?? eligibility?.max_total_tokens ?? 300000,
+  );
+  const ineligibleReason = String(
+    eligibility?.reason ?? eligibility?.reason_code ?? '当前无需补审',
+  );
 
   async function handleCreateRecovery(event: React.FormEvent) {
     event.preventDefault();
@@ -138,7 +155,7 @@ export function JobRecoveryPanel({
               <Badge variant={eligible ? 'warning' : 'secondary'}>
                 {eligible
                   ? `可补审 ${failedFiles.length} 个文件`
-                  : String(eligibility.reason ?? '当前无需补审')}
+                  : ineligibleReason}
               </Badge>
             ) : null}
           </div>
@@ -147,10 +164,8 @@ export function JobRecoveryPanel({
               <Button
                 onClick={() => {
                   setActionError(null);
-                  setMaxBatches(String(eligibility.max_batches ?? 3));
-                  setMaxTotalTokens(
-                    String(eligibility.max_total_tokens ?? 300000),
-                  );
+                  setMaxBatches(String(currentMaxBatches));
+                  setMaxTotalTokens(String(currentMaxTotalTokens));
                   setBudgetOpen(true);
                 }}
                 size="sm"

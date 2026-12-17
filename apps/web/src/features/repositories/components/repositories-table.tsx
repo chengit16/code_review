@@ -264,7 +264,13 @@ export function RepositoriesTable() {
                             {repo.name}
                           </div>
                           <div className="text-[11px] text-muted">
-                            #{repo.id} · 分支 {repo.default_branch ?? 'main'}
+                            #{repo.id} · 分支{' '}
+                            {Array.isArray(repo.target_branches) &&
+                            repo.target_branches.length > 0
+                              ? repo.target_branches.join(', ')
+                              : (repo.target_branch ??
+                                repo.default_branch ??
+                                'main')}
                           </div>
                         </TableCell>
                         <TableCell className="font-mono text-xs text-muted">

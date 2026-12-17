@@ -42,6 +42,7 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingHasSecret, setEditingHasSecret] = useState(false);
   const [name, setName] = useState('');
   const [webhookUrl, setWebhookUrl] = useState('');
   const [signingSecret, setSigningSecret] = useState('');
@@ -53,6 +54,7 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
 
   function openCreate() {
     setEditingId(null);
+    setEditingHasSecret(false);
     setName('');
     setWebhookUrl('');
     setSigningSecret('');
@@ -63,8 +65,11 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
 
   function openEdit(item: Record<string, unknown>) {
     setEditingId(Number(item.id));
+    setEditingHasSecret(
+      Boolean(item.has_signing_secret ?? item.signing_secret_configured),
+    );
     setName(String(item.name ?? ''));
-    setWebhookUrl(String(item.webhook_url ?? ''));
+    setWebhookUrl('');
     setSigningSecret('');
     setClearSecret(false);
     setErrorMsg(null);
@@ -90,7 +95,7 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
           targetId: editingId,
           body: {
             name: name.trim(),
-            webhook_url: webhookUrl.trim(),
+            ...(webhookUrl.trim() ? { webhook_url: webhookUrl.trim() } : {}),
             ...(clearSecret
               ? { signing_secret: '' }
               : signingSecret.trim()
@@ -262,13 +267,18 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
             </div>
             <div className="space-y-1">
               <label className="font-medium" htmlFor="fs-url">
-                Webhook URL
+                Webhook URL{editingId !== null ? '（留空沿用已保存地址）' : ''}
               </label>
               <Input
                 id="fs-url"
                 onChange={(e) => setWebhookUrl(e.target.value)}
-                placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
-                required
+                placeholder={
+                  editingId !== null
+                    ? '留空沿用已有 Webhook 地址'
+                    : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
+                }
+                required={editingId === null}
+                type="password"
                 value={webhookUrl}
               />
             </div>
@@ -287,7 +297,7 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
                 value={signingSecret}
               />
             </div>
-            {editingId !== null ? (
+            {editingId !== null && editingHasSecret ? (
               <label className="flex items-center gap-1.5">
                 <input
                   checked={clearSecret}

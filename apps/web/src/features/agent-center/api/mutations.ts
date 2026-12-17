@@ -288,7 +288,7 @@ export function useRollbackEvolutionRunMutation() {
         await postRollbackEvolutionRunApiAgentEvolutionRunsRunIdRollbackPost({
           client: legacyApiClient,
           path: { run_id: runId },
-          body: { reason: '人工确认回滚', pause_auto_publish: false },
+          body: { reason: '人工确认回滚', pause_auto_publish: true },
         });
       if (error !== undefined) throw error;
       return data;

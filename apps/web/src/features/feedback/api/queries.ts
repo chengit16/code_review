@@ -76,11 +76,24 @@ export const feedbackDetailQuery = (
     },
     refetchInterval: (state) => {
       const record = state.state.data as Record<string, unknown> | undefined;
-      const auto = record?.automation as Record<string, unknown> | undefined;
-      const autoStatus = String(auto?.status ?? '').toLowerCase();
-      return ['queued', 'running', 'analyzing', 'drafting', 'pushing'].includes(
-        autoStatus,
-      )
+      const run = (record?.latest_run ?? record?.automation) as
+        | Record<string, unknown>
+        | undefined;
+      const runStatus = String(run?.status ?? '').toLowerCase();
+      const stageActive = [
+        run?.analysis_stage,
+        run?.issue_stage,
+        run?.branch_stage,
+        run?.draft_code_stage,
+        run?.mr_stage,
+      ].some((s) => {
+        const v = String(s ?? '').toLowerCase();
+        return v === 'queued' || v === 'running';
+      });
+      return stageActive ||
+        ['queued', 'running', 'analyzing', 'drafting', 'pushing'].includes(
+          runStatus,
+        )
         ? 3_000
         : false;
     },

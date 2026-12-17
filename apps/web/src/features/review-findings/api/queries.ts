@@ -31,6 +31,12 @@ export const reviewFindingsListQuery = (
           ...(filter.commitAuthor.trim().length > 0
             ? { commit_author: filter.commitAuthor.trim() }
             : {}),
+          ...(filter.since ? { since: filter.since } : {}),
+          ...(filter.until ? { until: filter.until } : {}),
+          ...(filter.category ? { category: filter.category } : {}),
+          ...(filter.issueId && /^\d+$/.test(filter.issueId)
+            ? { issue_id: Number(filter.issueId) }
+            : {}),
           ...(filter.q.trim().length === 0 ? {} : { q: filter.q.trim() }),
           page: filter.page,
           page_size: filter.pageSize,

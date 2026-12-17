@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Eye, Layers, Play, RotateCcw } from 'lucide-react';
+import Link from 'next/link';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -176,9 +177,24 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
                 {runs.map((run) => {
                   const id = Number(run.id);
                   const status = String(run.status ?? 'unknown');
+                  const basisId = run.basis_scheme_id;
+                  const candidateId = run.candidate_scheme_id;
+                  const reasonText = String(run.reason ?? run.summary ?? '');
+                  const gateMetrics =
+                    run.gate_metrics && typeof run.gate_metrics === 'object'
+                      ? (run.gate_metrics as Record<string, unknown>)
+                      : null;
                   return (
                     <TableRow key={id}>
-                      <TableCell className="font-mono text-xs">#{id}</TableCell>
+                      <TableCell className="font-mono text-xs">
+                        <div>#{id}</div>
+                        {basisId != null || candidateId != null ? (
+                          <div className="text-[11px] text-muted">
+                            方案 #{String(basisId ?? '-')} → #
+                            {String(candidateId ?? '-')}
+                          </div>
+                        ) : null}
+                      </TableCell>
                       <TableCell>
                         <Badge
                           variant={
@@ -193,7 +209,17 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted">
-                        {String(run.summary ?? run.sample_count ?? '—')}
+                        <div>
+                          {reasonText ||
+                            (run.sample_count != null
+                              ? `${String(run.sample_count)} 个样本`
+                              : '—')}
+                        </div>
+                        {gateMetrics && gateMetrics.recall_delta != null ? (
+                          <div className="text-[11px] text-foreground">
+                            召回变化：{String(gateMetrics.recall_delta)}
+                          </div>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-right">
                         <div className="flex justify-end gap-1.5">
@@ -253,22 +279,57 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
             ) : (
               samples.map((s) => {
                 const sid = Number(s.id);
+                const genStatus = String(
+                  s.generalization_status ?? s.status ?? 'pending_observation',
+                );
+                const jobId =
+                  typeof s.job_id === 'number' && s.job_id > 0
+                    ? s.job_id
+                    : null;
+                const pathLine = [
+                  String(s.path ?? ''),
+                  s.line != null ? `:${String(s.line)}` : '',
+                ].join('');
                 return (
                   <div
                     className="space-y-2 rounded-lg border border-border p-3"
                     key={sid}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium text-foreground">
-                        样本 #{sid} ·{' '}
-                        {String(s.category ?? s.attribution ?? '')}
-                      </span>
-                      <Badge variant="outline">
-                        {String(s.status ?? 'pending_observation')}
-                      </Badge>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium text-foreground">
+                          样本 #{sid}
+                        </span>
+                        {s.repository_name ? (
+                          <span className="text-muted">
+                            · {String(s.repository_name)}
+                          </span>
+                        ) : null}
+                        {jobId ? (
+                          <Link
+                            className="font-mono text-accent hover:underline"
+                            href={`/jobs/${jobId}`}
+                          >
+                            任务 #{jobId}
+                          </Link>
+                        ) : null}
+                      </div>
+                      <Badge variant="outline">{genStatus}</Badge>
                     </div>
-                    {s.summary ? (
-                      <p className="text-muted">{String(s.summary)}</p>
+                    {pathLine ? (
+                      <code className="block truncate font-mono text-[11px] text-muted">
+                        {pathLine}
+                      </code>
+                    ) : null}
+                    {s.abstracted_pattern || s.summary ? (
+                      <p className="text-foreground">
+                        {String(s.abstracted_pattern ?? s.summary)}
+                      </p>
+                    ) : null}
+                    {s.judge_rationale ? (
+                      <p className="text-muted">
+                        判定依据：{String(s.judge_rationale)}
+                      </p>
                     ) : null}
                     {canEdit ? (
                       <div className="flex flex-wrap gap-1.5">

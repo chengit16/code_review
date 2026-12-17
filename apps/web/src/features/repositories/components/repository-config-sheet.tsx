@@ -848,9 +848,39 @@ export function RepositoryConfigSheet({
                 <Button
                   disabled={runCheck.isPending}
                   key={kind}
-                  onClick={() =>
-                    runCheck.mutate({ kind, repository_id: repoId })
-                  }
+                  onClick={() => {
+                    if (
+                      kind === 'model' &&
+                      !window.confirm(
+                        '检测模型连通性会发送最小探活请求并可能产生极少量费用，确认继续？',
+                      )
+                    ) {
+                      return;
+                    }
+                    if (
+                      kind === 'feishu' &&
+                      !window.confirm(
+                        '检测飞书通知会向该项目关联的飞书群发送一条测试消息，确认继续？',
+                      )
+                    ) {
+                      return;
+                    }
+                    runCheck.mutate({
+                      kind,
+                      repository_id: repoId,
+                      ...(kind === 'model' &&
+                      typeof repository?.model_profile_id === 'number'
+                        ? { model_profile_id: repository.model_profile_id }
+                        : {}),
+                      ...(kind === 'feishu' &&
+                      typeof repository?.notification_target_id === 'number'
+                        ? {
+                            notification_target_id:
+                              repository.notification_target_id,
+                          }
+                        : {}),
+                    });
+                  }}
                   size="sm"
                   type="button"
                   variant="outline"

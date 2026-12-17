@@ -22,18 +22,37 @@ import { legacyAuditLogsQuery, v2AuditEventsQuery } from '../api/queries';
 
 const CATEGORIES = [
   { value: '', label: '全部分类' },
-  { value: 'auth', label: '认证与会话' },
-  { value: 'repository', label: '项目配置' },
-  { value: 'review', label: '评审操作' },
-  { value: 'settings', label: '系统设置' },
-  { value: 'operations', label: '运维维护' },
+  { value: 'auth', label: '登录与权限' },
+  { value: 'gate', label: '合并门禁' },
+  { value: 'feedback', label: '反馈与问题' },
+  { value: 'review', label: '评审执行' },
+  { value: 'config', label: '配置变更' },
 ] as const;
 
-/** 操作日志与 v2 审计双视角面板：5 类目、操作人、结果、关键字、分页与 15s 自动刷新。 */
+const OUTCOME_LABELS: Record<
+  string,
+  {
+    label: string;
+    variant: 'success' | 'warning' | 'destructive' | 'secondary';
+  }
+> = {
+  success: { label: '成功', variant: 'success' },
+  failed: { label: '失败', variant: 'destructive' },
+  http_401: { label: '未认证 (401)', variant: 'warning' },
+  http_403: { label: '无权限 (403)', variant: 'warning' },
+  http_404: { label: '不存在 (404)', variant: 'secondary' },
+  http_409: { label: '状态冲突 (409)', variant: 'warning' },
+  http_422: { label: '参数校验失败 (422)', variant: 'warning' },
+  http_500: { label: '服务异常 (500)', variant: 'destructive' },
+};
+
+/** 操作日志与 v2 审计双视角面板：对齐 8781 平台操作日志 5 类目、结果枚举、时间区间与 v2 审计视角。 */
 export function AuditLogsView() {
   const [category, setCategory] = useState('');
   const [outcome, setOutcome] = useState('');
   const [actor, setActor] = useState('');
+  const [since, setSince] = useState('');
+  const [until, setUntil] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -46,6 +65,8 @@ export function AuditLogsView() {
       ...(category ? { category } : {}),
       ...(outcome ? { outcome } : {}),
       ...(actor.trim() ? { actor: actor.trim() } : {}),
+      ...(since ? { since } : {}),
+      ...(until ? { until } : {}),
       ...(q.trim() ? { q: q.trim() } : {}),
     }),
   );
@@ -56,14 +77,14 @@ export function AuditLogsView() {
   const legacyTotalPages = Math.max(1, Math.ceil(legacyTotal / pageSize));
 
   return (
-    <Tabs defaultValue="v2">
+    <Tabs defaultValue="legacy">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <TabsList>
-          <TabsTrigger value="v2">
-            v2 控制面审计（{v2Items.length}）
-          </TabsTrigger>
           <TabsTrigger value="legacy">
             平台操作日志（{legacyTotal}）
+          </TabsTrigger>
+          <TabsTrigger value="v2">
+            v2 控制面审计（{v2Items.length}）
           </TabsTrigger>
         </TabsList>
         <div className="flex items-center gap-2">
@@ -177,19 +198,41 @@ export function AuditLogsView() {
                 value={outcome}
               >
                 <option value="">全部结果</option>
-                <option value="succeeded">成功</option>
+                <option value="success">成功</option>
                 <option value="failed">失败</option>
               </select>
 
               <Input
                 aria-label="操作人筛选"
-                className="h-9 w-36 text-xs"
+                className="h-9 w-32 text-xs"
                 onChange={(e) => {
                   setActor(e.target.value);
                   setPage(1);
                 }}
                 placeholder="操作人"
                 value={actor}
+              />
+
+              <Input
+                aria-label="开始日期"
+                className="h-9 w-36 text-xs"
+                onChange={(e) => {
+                  setSince(e.target.value);
+                  setPage(1);
+                }}
+                type="date"
+                value={since}
+              />
+
+              <Input
+                aria-label="结束日期"
+                className="h-9 w-36 text-xs"
+                onChange={(e) => {
+                  setUntil(e.target.value);
+                  setPage(1);
+                }}
+                type="date"
+                value={until}
               />
 
               <Input
@@ -232,16 +275,48 @@ export function AuditLogsView() {
                   <TableHeader>
                     <TableRow>
                       <TableHead>时间</TableHead>
-                      <TableHead>操作人</TableHead>
-                      <TableHead>动作与摘要</TableHead>
+                      <TableHead>操作人 / 来源</TableHead>
+                      <TableHead>分类与动作</TableHead>
+                      <TableHead>对象与摘要</TableHead>
                       <TableHead>结果</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {legacyItems.map((item) => {
                       const rec = item as Record<string, unknown>;
-                      const ok =
-                        rec.outcome !== 'failed' && rec.status !== 'failed';
+                      const outcomeKey = String(rec.outcome ?? 'success');
+                      const outcomeMeta = OUTCOME_LABELS[outcomeKey] ?? {
+                        label: outcomeKey,
+                        variant:
+                          outcomeKey === 'success'
+                            ? ('success' as const)
+                            : ('destructive' as const),
+                      };
+                      const actorDisplay = String(
+                        rec.actor_name ?? rec.actor ?? '系统',
+                      );
+                      const actorRole =
+                        typeof rec.actor_role === 'string' && rec.actor_role
+                          ? rec.actor_role
+                          : null;
+                      const clientIp =
+                        typeof rec.client_ip === 'string' && rec.client_ip
+                          ? rec.client_ip
+                          : null;
+                      const categoryLabel = String(
+                        rec.category_label ?? rec.category ?? '',
+                      );
+                      const actionLabel = String(
+                        rec.action_label ?? rec.action ?? '—',
+                      );
+                      const objectTypeLabel = String(
+                        rec.object_type_label ?? rec.object_type ?? '',
+                      );
+                      const objectId =
+                        rec.object_id != null && String(rec.object_id) !== ''
+                          ? `#${String(rec.object_id)}`
+                          : '';
+                      const summaryText = String(rec.summary ?? '');
                       const targetPath =
                         typeof rec.target_path === 'string' &&
                         rec.target_path.startsWith('/')
@@ -254,16 +329,43 @@ export function AuditLogsView() {
                               `${String(rec.created_at ?? '')}-${String(rec.action ?? '')}`,
                           )}
                         >
-                          <TableCell className="text-xs text-muted">
+                          <TableCell className="whitespace-nowrap text-xs text-muted">
                             {String(rec.created_at ?? '—')}
-                          </TableCell>
-                          <TableCell className="text-xs font-medium">
-                            {String(rec.actor ?? '系统')}
                           </TableCell>
                           <TableCell className="text-xs">
                             <div className="font-medium text-foreground">
-                              {String(rec.action ?? rec.summary ?? '—')}
+                              {actorDisplay}
+                              {actorRole ? (
+                                <span className="ml-1.5 text-[11px] font-normal text-muted">
+                                  ({actorRole})
+                                </span>
+                              ) : null}
                             </div>
+                            {clientIp ? (
+                              <div className="font-mono text-[11px] text-muted">
+                                {clientIp}
+                              </div>
+                            ) : null}
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {categoryLabel ? (
+                              <Badge className="mr-1.5" variant="outline">
+                                {categoryLabel}
+                              </Badge>
+                            ) : null}
+                            <span className="font-medium text-foreground">
+                              {actionLabel}
+                            </span>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            {objectTypeLabel || objectId ? (
+                              <div className="font-medium text-foreground">
+                                {objectTypeLabel} {objectId}
+                              </div>
+                            ) : null}
+                            {summaryText ? (
+                              <div className="text-muted">{summaryText}</div>
+                            ) : null}
                             {targetPath ? (
                               <Link
                                 className="font-mono text-[11px] text-accent hover:underline"
@@ -274,8 +376,8 @@ export function AuditLogsView() {
                             ) : null}
                           </TableCell>
                           <TableCell>
-                            <Badge variant={ok ? 'success' : 'destructive'}>
-                              {String(rec.outcome ?? (ok ? '成功' : '失败'))}
+                            <Badge variant={outcomeMeta.variant}>
+                              {outcomeMeta.label}
                             </Badge>
                           </TableCell>
                         </TableRow>

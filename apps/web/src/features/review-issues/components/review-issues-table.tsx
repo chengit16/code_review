@@ -488,7 +488,7 @@ export function ReviewIssuesTable() {
                           </code>
                         </TableCell>
                         <TableCell className="max-w-md truncate text-xs text-foreground">
-                          {item.title ?? item.summary ?? '—'}
+                          {item.content ?? item.title ?? item.summary ?? '—'}
                         </TableCell>
                         <TableCell className="text-xs text-muted">
                           {item.occurrence_count ?? 1} 次
@@ -717,12 +717,22 @@ export function ReviewIssuesTable() {
                         className="rounded-lg border border-border px-3 py-2"
                         key={String(
                           ev.id ??
-                            `${String(ev.action ?? '')}-${String(ev.created_at ?? '')}`,
+                            `${String(ev.new_status ?? ev.action ?? '')}-${String(ev.created_at ?? '')}`,
                         )}
                       >
                         <div className="flex items-center justify-between">
                           <span className="font-medium text-foreground">
-                            {String(ev.action ?? ev.status ?? '更新')}
+                            {STATUS_LABEL[
+                              String(
+                                ev.new_status ?? ev.action ?? ev.status ?? '',
+                              )
+                            ] ??
+                              String(
+                                ev.new_status ??
+                                  ev.action ??
+                                  ev.status ??
+                                  '更新',
+                              )}
                           </span>
                           <span className="text-muted">
                             {String(ev.actor ?? '')}{' '}

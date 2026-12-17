@@ -44,6 +44,11 @@ const ROLE_OPTIONS = [
   { value: 'reader', label: '只读成员 (reader)' },
 ] as const;
 
+const LDAP_DEFAULT_ROLE_OPTIONS = [
+  { value: 'reviewer', label: '评审人 (reviewer)' },
+  { value: 'reader', label: '只读成员 (reader)' },
+] as const;
+
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,64}$/;
 
 /** 访问权限与 OpenLDAP 配置面板：严格使用 admin / reviewer / reader 角色与 12 位密码规则。 */
@@ -81,11 +86,12 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
   const [bindDn, setBindDn] = useState('');
   const [bindPassword, setBindPassword] = useState('');
   const [userAttr, setUserAttr] = useState('uid');
-  const [defaultRole, setDefaultRole] = useState<
-    'admin' | 'reviewer' | 'reader'
-  >('reviewer');
+  const [defaultRole, setDefaultRole] = useState<'reviewer' | 'reader'>(
+    'reviewer',
+  );
   const [tlsVerify, setTlsVerify] = useState(true);
-  const [timeoutSec, setTimeoutSec] = useState('10');
+  const [caCertPath, setCaCertPath] = useState('');
+  const [timeoutSec, setTimeoutSec] = useState('5');
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -99,11 +105,10 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
     setBindDn(String(cfg.bind_dn ?? ''));
     setUserAttr(String(cfg.user_attr ?? 'uid'));
     const rawRole = String(cfg.default_role ?? 'reviewer');
-    setDefaultRole(
-      rawRole === 'admin' || rawRole === 'reader' ? rawRole : 'reviewer',
-    );
+    setDefaultRole(rawRole === 'reader' ? 'reader' : 'reviewer');
     setTlsVerify(cfg.tls_verify !== false);
-    setTimeoutSec(String(cfg.timeout_seconds ?? 10));
+    setCaCertPath(String(cfg.ca_cert_path ?? ''));
+    setTimeoutSec(String(cfg.timeout_seconds ?? 5));
     setBindPassword('');
   }, [ldapQuery.data]);
 
@@ -190,6 +195,7 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
     e.preventDefault();
     setNotice(null);
     setErrorMsg(null);
+    const parsedTimeout = Math.min(30, Math.max(1, Number(timeoutSec) || 5));
     try {
       await saveLdap.mutateAsync({
         enabled: ldapEnabled,
@@ -200,7 +206,8 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
         user_attr: userAttr.trim() || 'uid',
         default_role: defaultRole,
         tls_verify: tlsVerify,
-        timeout_seconds: Math.max(2, Number(timeoutSec) || 10),
+        ca_cert_path: caCertPath.trim() || undefined,
+        timeout_seconds: parsedTimeout,
       });
       setBindPassword('');
       setNotice('OpenLDAP 配置已保存');
@@ -212,12 +219,17 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
   async function handleTestLdap() {
     setNotice(null);
     setErrorMsg(null);
+    const parsedTimeout = Math.min(30, Math.max(1, Number(timeoutSec) || 5));
     try {
       const res = await testLdap.mutateAsync({
         server_url: serverUrl.trim() || null,
         base_dn: baseDn.trim() || null,
         bind_dn: bindDn.trim() || null,
         bind_password: bindPassword || null,
+        user_attr: userAttr.trim() || 'uid',
+        tls_verify: tlsVerify,
+        ca_cert_path: caCertPath.trim() || undefined,
+        timeout_seconds: parsedTimeout,
       });
       setNotice(String(res.message ?? 'OpenLDAP 连通测试成功'));
     } catch (err) {
@@ -329,7 +341,10 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                     const id = Number(u.id);
                     const uname = String(u.username ?? '');
                     const urole = String(u.role ?? 'reader');
-                    const enabledFlag = u.enabled !== false;
+                    const authSource = String(
+                      u.auth_source ?? u.source ?? 'local',
+                    );
+                    const enabledFlag = Boolean(u.enabled);
                     return (
                       <TableRow key={id}>
                         <TableCell className="font-medium text-foreground">
@@ -339,7 +354,7 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                           <Badge variant="outline">{urole}</Badge>
                         </TableCell>
                         <TableCell className="text-xs text-muted">
-                          {String(u.source ?? 'local')}
+                          {authSource === 'ldap' ? 'OpenLDAP' : '本地账号'}
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -477,12 +492,12 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                   disabled={!canEdit}
                   onChange={(e) =>
                     setDefaultRole(
-                      e.target.value as 'admin' | 'reviewer' | 'reader',
+                      e.target.value === 'reader' ? 'reader' : 'reviewer',
                     )
                   }
                   value={defaultRole}
                 >
-                  {ROLE_OPTIONS.map((opt) => (
+                  {LDAP_DEFAULT_ROLE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
                       默认：{opt.label}
                     </option>
@@ -492,12 +507,21 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                   aria-label="超时秒数"
                   className="w-24"
                   disabled={!canEdit}
-                  min={2}
+                  max={30}
+                  min={1}
                   onChange={(e) => setTimeoutSec(e.target.value)}
                   type="number"
                   value={timeoutSec}
                 />
               </div>
+              <Input
+                aria-label="CA 证书路径"
+                className="sm:col-span-2"
+                disabled={!canEdit}
+                onChange={(e) => setCaCertPath(e.target.value)}
+                placeholder="可选 CA 证书路径（如 /etc/ssl/certs/ldap-ca.pem）"
+                value={caCertPath}
+              />
             </div>
             {canEdit ? (
               <Button disabled={saveLdap.isPending} size="sm" type="submit">
@@ -548,13 +572,20 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
               />
               账号启用中
             </label>
-            <Input
-              aria-label="重置密码"
-              onChange={(e) => setEditPassword(e.target.value)}
-              placeholder="重置新密码（至少 12 位，留空不改）"
-              type="password"
-              value={editPassword}
-            />
+            {String(editUser?.auth_source ?? editUser?.source ?? 'local') !==
+            'ldap' ? (
+              <Input
+                aria-label="重置密码"
+                onChange={(e) => setEditPassword(e.target.value)}
+                placeholder="重置新密码（至少 12 位，留空不改）"
+                type="password"
+                value={editPassword}
+              />
+            ) : (
+              <p className="text-muted">
+                OpenLDAP 目录账号密码由外部目录服务托管，不支持在此重置。
+              </p>
+            )}
             <DialogFooter>
               <Button
                 onClick={() => setEditUser(null)}

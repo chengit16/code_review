@@ -30,8 +30,10 @@ vi.mock('@/lib/legacy-api-client', () => ({
         {
           id: 88,
           repository_name: 'seakoi/open-code-review',
-          event_type: 'merge_request',
-          commit_sha: 'a1b2c3d4e5f6',
+          mr_iid: 42,
+          merge_sha: 'a1b2c3d4e5f6',
+          latest_job_id: 99,
+          created_at: '2026-12-17T08:00:00Z',
           status: 'done',
         },
       ],
@@ -68,7 +70,8 @@ describe('EventsTable', () => {
     expect(
       (await screen.findAllByText('seakoi/open-code-review')).length,
     ).toBeGreaterThan(0);
-    expect(screen.getByText('merge_request')).toBeInTheDocument();
+    expect(screen.getByText('合并请求 MR')).toBeInTheDocument();
+    expect(screen.getByText('#99')).toBeInTheDocument();
     expect(screen.getByText('done')).toBeInTheDocument();
   });
 });
