@@ -42,18 +42,32 @@ const SEVERITY_LABELS: Record<
   string,
   { label: string; variant: 'destructive' | 'warning' | 'secondary' }
 > = {
-  critical: { label: 'Critical', variant: 'destructive' },
-  high: { label: 'High', variant: 'destructive' },
-  medium: { label: 'Medium', variant: 'warning' },
-  low: { label: 'Low', variant: 'secondary' },
+  critical: { label: '严重', variant: 'destructive' },
+  high: { label: '高危', variant: 'destructive' },
+  medium: { label: '中危', variant: 'warning' },
+  low: { label: '低危', variant: 'secondary' },
+  unclassified: { label: '未分级', variant: 'secondary' },
 };
 
 const VERDICT_LABELS: Record<string, string> = {
-  helpful: '有效',
+  helpful: '已采纳',
   false_positive: '误报',
-  ignored: '忽略',
+  ignored: '暂不处理',
   fixed: '已修复',
 };
+
+function formatShortTime(value?: unknown): string {
+  if (typeof value !== 'string' || !value) return '—';
+  const d = new Date(value);
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+}
 
 function parseFilter(params: URLSearchParams): FindingsFilterKey {
   const handlingRaw = params.get('handling') ?? 'pending';
@@ -104,8 +118,7 @@ export function ReviewFindingsTable() {
   const [selectedMap, setSelectedMap] = useState<
     Record<string, FeedbackTarget>
   >({});
-  const [selectedFinding, setSelectedFinding] =
-    useState<ReviewFindingItem | null>(null);
+  const activeFindingId = searchParams.get('finding');
   const [batchDialog, setBatchDialog] = useState<
     'helpful' | 'false_positive' | 'ignored' | null
   >(null);
@@ -131,6 +144,19 @@ export function ReviewFindingsTable() {
     const next = new URLSearchParams(searchParams.toString());
     mutator(next);
     setSelectedMap({});
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
+
+  function openFindingDetail(findingId: string) {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set('finding', findingId);
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+  }
+
+  function closeFindingDetail() {
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete('finding');
     const qs = next.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }
@@ -248,17 +274,22 @@ export function ReviewFindingsTable() {
           ))}
         </div>
 
-        <Button
-          disabled={listQuery.isFetching}
-          onClick={() => void listQuery.refetch()}
-          size="sm"
-          variant="outline"
-        >
-          <RefreshCw
-            className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
-          />
-          刷新
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link href="/issues">历史问题与修复记录</Link>
+          </Button>
+          <Button
+            disabled={listQuery.isFetching}
+            onClick={() => void listQuery.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            <RefreshCw
+              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+            />
+            刷新
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -321,10 +352,11 @@ export function ReviewFindingsTable() {
               value={filter.severity}
             >
               <option value="all">全部级别</option>
-              <option value="critical">Critical</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
+              <option value="critical">严重</option>
+              <option value="high">高危</option>
+              <option value="medium">中危</option>
+              <option value="low">低危</option>
+              <option value="unclassified">未分级</option>
             </select>
 
             <select
@@ -342,9 +374,9 @@ export function ReviewFindingsTable() {
             >
               <option value="all">全部反馈</option>
               <option value="unmarked">未标记</option>
-              <option value="helpful">有效</option>
+              <option value="helpful">已采纳</option>
               <option value="false_positive">误报</option>
-              <option value="ignored">忽略</option>
+              <option value="ignored">暂不处理</option>
               <option value="fixed">已修复</option>
             </select>
 
@@ -460,20 +492,26 @@ export function ReviewFindingsTable() {
                     <TableHead>问题描述</TableHead>
                     <TableHead>提交人</TableHead>
                     <TableHead>状态</TableHead>
+                    <TableHead>发现时间</TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {items.map((item) => {
-                    const sev = (item.severity ?? 'medium').toLowerCase();
+                    const sev = (item.severity ?? 'unclassified').toLowerCase();
                     const sevMeta = SEVERITY_LABELS[sev] ?? {
                       label: sev,
                       variant: 'secondary' as const,
                     };
+                    const rec = item as Record<string, unknown>;
                     return (
-                      <TableRow key={item.finding_id}>
+                      <TableRow
+                        className="cursor-pointer hover:bg-secondary/25"
+                        key={item.finding_id}
+                        onClick={() => openFindingDetail(item.finding_id)}
+                      >
                         {session.canFeedback ? (
-                          <TableCell>
+                          <TableCell onClick={(e) => e.stopPropagation()}>
                             <input
                               aria-label={`选择发现 ${item.finding_id}`}
                               checked={Boolean(selectedMap[item.finding_id])}
@@ -493,6 +531,7 @@ export function ReviewFindingsTable() {
                             <Link
                               className="font-mono text-accent hover:underline"
                               href={`/jobs/${item.job_id}`}
+                              onClick={(e) => e.stopPropagation()}
                             >
                               #{item.job_id}
                             </Link>
@@ -523,9 +562,15 @@ export function ReviewFindingsTable() {
                               : '待反馈'}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                          {formatShortTime(rec.created_at ?? rec.discovered_at)}
+                        </TableCell>
+                        <TableCell
+                          className="text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <Button
-                            onClick={() => setSelectedFinding(item)}
+                            onClick={() => openFindingDetail(item.finding_id)}
                             size="sm"
                             variant="ghost"
                           >
@@ -546,6 +591,23 @@ export function ReviewFindingsTable() {
               第 {filter.page} / {totalPages} 页
             </span>
             <div className="flex items-center gap-2">
+              <select
+                aria-label="每页条数"
+                className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                onChange={(e) =>
+                  updateUrl((next) => {
+                    next.set('page_size', e.target.value);
+                    next.delete('page');
+                  })
+                }
+                value={String(filter.pageSize)}
+              >
+                {[20, 50, 100].map((s) => (
+                  <option key={s} value={String(s)}>
+                    {s} 条/页
+                  </option>
+                ))}
+              </select>
               <Button
                 disabled={filter.page <= 1}
                 onClick={() =>
@@ -572,9 +634,9 @@ export function ReviewFindingsTable() {
       </Card>
 
       <ReviewFindingDetailSheet
-        findingId={selectedFinding?.finding_id ?? null}
+        findingId={activeFindingId}
         onOpenChange={(open) => {
-          if (!open) setSelectedFinding(null);
+          if (!open) closeFindingDetail();
         }}
       />
 

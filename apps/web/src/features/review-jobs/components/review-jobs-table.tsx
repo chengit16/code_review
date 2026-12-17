@@ -7,6 +7,7 @@ import {
   RotateCcw,
   StopCircle,
   Trash2,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -99,6 +100,28 @@ const GATE_LABELS: Record<
   block: { label: '阻断', variant: 'destructive' },
 };
 
+const DELIVERY_LABELS: Record<
+  string,
+  {
+    label: string;
+    variant: 'success' | 'destructive' | 'warning' | 'secondary';
+  }
+> = {
+  sent: { label: '已发送', variant: 'success' },
+  failed: { label: '发送失败', variant: 'destructive' },
+  queued: { label: '排队中', variant: 'secondary' },
+  pending: { label: '待发送', variant: 'secondary' },
+  skipped: { label: '已跳过', variant: 'secondary' },
+};
+
+function formatDurationCompact(sec: unknown): string {
+  if (typeof sec !== 'number' || !Number.isFinite(sec)) return '—';
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const m = Math.floor(sec / 60);
+  const s = Math.round(sec % 60);
+  return `${m}m ${s}s`;
+}
+
 function jobRawStatus(item: LegacyJobItem): string {
   return (
     item.status ??
@@ -178,15 +201,22 @@ export function ReviewJobsTable() {
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [mrSheetOpen, setMrSheetOpen] = useState(false);
   const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
-  const [batchSummary, setBatchSummary] = useState<string | null>(null);
+  const [batchResult, setBatchResult] = useState<{
+    accepted: number[];
+    rejected: number[];
+    summary: string;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LegacyJobItem | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const [branchDraft, setBranchDraft] = useState(
     searchParams.get('target_branch') ?? '',
   );
-  const [mrDraft, setMrDraft] = useState(searchParams.get('mr_iid') ?? '');
-  const [shaDraft, setShaDraft] = useState(searchParams.get('sha') ?? '');
+  const [refDraft, setRefDraft] = useState(
+    searchParams.get('mr_iid') ?? searchParams.get('sha') ?? '',
+  );
+  const [sinceDraft, setSinceDraft] = useState(searchParams.get('since') ?? '');
+  const [untilDraft, setUntilDraft] = useState(searchParams.get('until') ?? '');
 
   const queryParams = useMemo(
     () => buildSearchParams(searchParams),
@@ -273,21 +303,27 @@ export function ReviewJobsTable() {
     updateUrl((next) => {
       next.delete('page');
       const b = branchDraft.trim();
-      const m = mrDraft.trim();
-      const s = shaDraft.trim();
+      const refVal = refDraft.trim().replace(/^!/, '');
       if (b) next.set('target_branch', b);
       else next.delete('target_branch');
-      if (m) next.set('mr_iid', m);
-      else next.delete('mr_iid');
-      if (s) next.set('sha', s);
-      else next.delete('sha');
+      next.delete('mr_iid');
+      next.delete('sha');
+      if (refVal) {
+        if (/^\d+$/.test(refVal)) next.set('mr_iid', refVal);
+        else next.set('sha', refVal);
+      }
+      if (sinceDraft) next.set('since', sinceDraft);
+      else next.delete('since');
+      if (untilDraft) next.set('until', untilDraft);
+      else next.delete('until');
     });
   }
 
   function resetAllFilters() {
     setBranchDraft('');
-    setMrDraft('');
-    setShaDraft('');
+    setRefDraft('');
+    setSinceDraft('');
+    setUntilDraft('');
     setSelectedIds([]);
     router.replace(pathname, { scroll: false });
   }
@@ -313,7 +349,7 @@ export function ReviewJobsTable() {
     const frozen = [...activeSelected];
     if (frozen.length === 0) return;
     setActionError(null);
-    setBatchSummary(null);
+    setBatchResult(null);
     try {
       const results = await batchRetryMutation.mutateAsync(frozen);
       const accepted: number[] = [];
@@ -328,12 +364,18 @@ export function ReviewJobsTable() {
       }
       if (accepted.length === 0 && rejected.length === 0) {
         setSelectedIds([]);
-        setBatchSummary(`已提交 ${frozen.length} 条任务的批量重审`);
+        setBatchResult({
+          accepted: frozen,
+          rejected: [],
+          summary: `已提交 ${frozen.length} 条任务的批量重审`,
+        });
       } else {
         setSelectedIds(rejected);
-        setBatchSummary(
-          `批量重审完成：成功入队 ${accepted.length} 条${rejected.length > 0 ? `，拒绝 ${rejected.length} 条（已保留勾选）` : ''}`,
-        );
+        setBatchResult({
+          accepted,
+          rejected,
+          summary: `批量重审完成：成功入队 ${accepted.length} 条${rejected.length > 0 ? `，拒绝 ${rejected.length} 条（已保留勾选）` : ''}`,
+        });
       }
       setBatchConfirmOpen(false);
     } catch (err) {
@@ -539,24 +581,31 @@ export function ReviewJobsTable() {
 
             <Input
               aria-label="目标分支"
-              className="h-9 w-32 text-xs"
+              className="h-9 w-28 text-xs"
               onChange={(e) => setBranchDraft(e.target.value)}
               placeholder="目标分支"
               value={branchDraft}
             />
             <Input
-              aria-label="MR 编号"
-              className="h-9 w-24 text-xs"
-              onChange={(e) => setMrDraft(e.target.value)}
-              placeholder="MR 编号"
-              value={mrDraft}
+              aria-label="MR 编号或提交 SHA"
+              className="h-9 w-36 text-xs"
+              onChange={(e) => setRefDraft(e.target.value)}
+              placeholder="MR 编号或 SHA"
+              value={refDraft}
             />
             <Input
-              aria-label="提交 SHA"
-              className="h-9 w-36 text-xs"
-              onChange={(e) => setShaDraft(e.target.value)}
-              placeholder="提交 SHA"
-              value={shaDraft}
+              aria-label="创建起始日期"
+              className="h-9 w-34 text-xs"
+              onChange={(e) => setSinceDraft(e.target.value)}
+              type="date"
+              value={sinceDraft}
+            />
+            <Input
+              aria-label="创建结束日期"
+              className="h-9 w-34 text-xs"
+              onChange={(e) => setUntilDraft(e.target.value)}
+              type="date"
+              value={untilDraft}
             />
 
             <label className="flex items-center gap-1.5 text-xs text-muted">
@@ -590,6 +639,90 @@ export function ReviewJobsTable() {
             ) : null}
           </form>
 
+          {/* 已启用筛选条件标签条 */}
+          {(() => {
+            const chips: Array<{ key: string; label: string; value: string }> =
+              [];
+            const repoVal = searchParams.get('repository_id');
+            if (repoVal) {
+              const repoName =
+                repositories.find((r) => String(r.id) === repoVal)?.name ??
+                `#${repoVal}`;
+              chips.push({
+                key: 'repository_id',
+                label: '项目',
+                value: repoName,
+              });
+            }
+            const srcVal = searchParams.get('source');
+            if (srcVal) {
+              chips.push({
+                key: 'source',
+                label: '来源',
+                value:
+                  srcVal === 'premerge'
+                    ? '合并前 MR'
+                    : srcVal === 'mr'
+                      ? '合并后 MR'
+                      : '目标分支 Push',
+              });
+            }
+            const authorVal = searchParams.get('commit_author');
+            if (authorVal) {
+              chips.push({
+                key: 'commit_author',
+                label: '提交人',
+                value: authorVal,
+              });
+            }
+            const tbVal = searchParams.get('target_branch');
+            if (tbVal) {
+              chips.push({ key: 'target_branch', label: '分支', value: tbVal });
+            }
+            const mrVal = searchParams.get('mr_iid');
+            if (mrVal) {
+              chips.push({ key: 'mr_iid', label: 'MR', value: `!${mrVal}` });
+            }
+            const shaVal = searchParams.get('sha');
+            if (shaVal) {
+              chips.push({ key: 'sha', label: 'SHA', value: shaVal });
+            }
+            const sinceVal = searchParams.get('since');
+            if (sinceVal) {
+              chips.push({ key: 'since', label: '起始', value: sinceVal });
+            }
+            const untilVal = searchParams.get('until');
+            if (untilVal) {
+              chips.push({ key: 'until', label: '结束', value: untilVal });
+            }
+            if (chips.length === 0) return null;
+            return (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {chips.map((chip) => (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/40 px-2 py-0.5 text-foreground"
+                    key={chip.key}
+                  >
+                    {chip.label}：{chip.value}
+                    <button
+                      aria-label={`移除${chip.label}筛选`}
+                      className="text-muted hover:text-foreground"
+                      onClick={() =>
+                        updateUrl((next) => {
+                          next.delete(chip.key);
+                          next.delete('page');
+                        })
+                      }
+                      type="button"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
+
           {actionError ? (
             <div
               className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
@@ -599,9 +732,23 @@ export function ReviewJobsTable() {
             </div>
           ) : null}
 
-          {batchSummary ? (
-            <div className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
-              {batchSummary}
+          {batchResult ? (
+            <div className="space-y-1 rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+              <div>{batchResult.summary}</div>
+              {batchResult.accepted.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  <span>已入队：</span>
+                  {batchResult.accepted.map((id) => (
+                    <Link
+                      className="font-mono underline"
+                      href={detailHref(id)}
+                      key={`acc-${id}`}
+                    >
+                      #{id}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -668,12 +815,13 @@ export function ReviewJobsTable() {
                         />
                       </TableHead>
                     ) : null}
-                    <TableHead>任务</TableHead>
-                    <TableHead>项目 / 提交</TableHead>
+                    <TableHead>任务 / 项目</TableHead>
                     <TableHead>提交人</TableHead>
-                    <TableHead>状态与通知</TableHead>
-                    <TableHead>发现与门禁</TableHead>
-                    <TableHead>时间</TableHead>
+                    <TableHead>评审状态</TableHead>
+                    <TableHead>发现 / 价值反馈</TableHead>
+                    <TableHead>飞书</TableHead>
+                    <TableHead>耗时 / 尝试</TableHead>
+                    <TableHead>创建时间</TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -696,12 +844,46 @@ export function ReviewJobsTable() {
                       job.project_path ??
                       `项目 #${job.repository_id ?? '-'}`;
                     const notifyStatus =
-                      job.notification_status ?? job.delivery_status ?? null;
+                      job.delivery_status ?? job.notification_status ?? null;
+                    const deliveryMeta = notifyStatus
+                      ? (DELIVERY_LABELS[notifyStatus] ?? {
+                          label: notifyStatus,
+                          variant: 'secondary' as const,
+                        })
+                      : null;
+                    const rec = job as Record<string, unknown>;
+                    const timingObj = (rec.timing ?? null) as Record<
+                      string,
+                      unknown
+                    > | null;
+                    const durationSec =
+                      timingObj?.cumulative_execution_seconds ??
+                      timingObj?.execution_seconds ??
+                      rec.execution_seconds ??
+                      rec.duration_seconds;
+                    const findingCount =
+                      job.finding_count ??
+                      job.issue_summary?.finding_count ??
+                      0;
+                    const fbSummary = job.feedback_summary as
+                      | Record<string, number>
+                      | undefined;
+                    const pendingFb =
+                      job.pending_feedback_count ?? fbSummary?.unmarked ?? 0;
+                    const helpfulFb = fbSummary?.helpful ?? 0;
+                    const fpFb = fbSummary?.false_positive ?? 0;
+                    const recoveryFailed = Number(
+                      rec.recovery_delivery_failed_count ?? 0,
+                    );
 
                     return (
-                      <TableRow key={job.id}>
+                      <TableRow
+                        className="cursor-pointer hover:bg-secondary/25"
+                        key={job.id}
+                        onClick={() => router.push(detailHref(job.id))}
+                      >
                         {session.canOperate ? (
-                          <TableCell>
+                          <TableCell onClick={(e) => e.stopPropagation()}>
                             <input
                               aria-label={`选择任务 #${job.id}`}
                               checked={activeSelected.includes(job.id)}
@@ -711,24 +893,23 @@ export function ReviewJobsTable() {
                             />
                           </TableCell>
                         ) : null}
-                        <TableCell className="font-mono text-xs font-medium">
-                          <Link
-                            className="text-accent hover:underline"
-                            href={detailHref(job.id)}
-                          >
-                            #{job.id}
-                          </Link>
-                          {job.superseded ? (
-                            <Badge className="ml-1.5" variant="outline">
-                              已失效
-                            </Badge>
-                          ) : null}
-                        </TableCell>
                         <TableCell>
-                          <div className="font-medium text-foreground">
-                            {repoLabel}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link
+                              className="font-medium text-foreground hover:text-accent hover:underline"
+                              href={detailHref(job.id)}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {repoLabel}
+                            </Link>
+                            <span className="font-mono text-xs text-accent">
+                              #{job.id}
+                            </span>
+                            {job.superseded ? (
+                              <Badge variant="outline">已失效</Badge>
+                            ) : null}
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
                             {job.mr_iid ? <span>!{job.mr_iid}</span> : null}
                             {job.target_branch ? (
                               <span className="font-mono">
@@ -736,53 +917,93 @@ export function ReviewJobsTable() {
                               </span>
                             ) : null}
                             {job.commit_sha ? (
-                              <code className="rounded bg-secondary px-1 font-mono text-[11px]">
+                              <code className="rounded bg-secondary px-1 font-mono text-[10px]">
                                 {job.commit_sha.slice(0, 8)}
                               </code>
                             ) : null}
                           </div>
                         </TableCell>
                         <TableCell className="text-xs text-muted">
-                          {job.commit_author || '—'}
+                          {job.commit_author || '未记录'}
                         </TableCell>
                         <TableCell>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge variant={statusMeta.variant}>
-                              {statusMeta.label}
+                          <div className="flex flex-col items-start gap-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Badge variant={statusMeta.variant}>
+                                {statusMeta.label}
+                              </Badge>
+                              {gateMeta ? (
+                                <Badge variant={gateMeta.variant}>
+                                  {gateMeta.label}
+                                </Badge>
+                              ) : null}
+                            </div>
+                            {job.active_recovery_id ? (
+                              <span className="text-[11px] text-accent">
+                                补审中
+                              </span>
+                            ) : status === 'partial' ? (
+                              <span className="text-[11px] text-warning">
+                                覆盖不完整
+                              </span>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="space-y-0.5 text-xs">
+                            <div className="font-medium text-foreground">
+                              {findingCount} 条发现
+                            </div>
+                            {findingCount > 0 ? (
+                              <div className="flex flex-wrap gap-1.5 text-[11px] text-muted">
+                                {helpfulFb > 0 ? (
+                                  <span className="text-success">
+                                    已采纳 {helpfulFb}
+                                  </span>
+                                ) : null}
+                                {fpFb > 0 ? (
+                                  <span className="text-danger">
+                                    误报 {fpFb}
+                                  </span>
+                                ) : null}
+                                {pendingFb > 0 ? (
+                                  <span className="text-warning">
+                                    待反馈 {pendingFb}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {deliveryMeta ? (
+                            <Badge variant={deliveryMeta.variant}>
+                              {deliveryMeta.label}
                             </Badge>
-                            {notifyStatus === 'failed' ? (
-                              <Badge variant="destructive">通知失败</Badge>
-                            ) : null}
+                          ) : (
+                            <span className="text-muted">未创建</span>
+                          )}
+                          {recoveryFailed > 0 ? (
+                            <div className="mt-0.5 text-[11px] text-danger">
+                              补充失败 {recoveryFailed}
+                            </div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                          <div className="font-medium text-foreground">
+                            {formatDurationCompact(durationSec)}
+                          </div>
+                          <div className="text-[11px]">
+                            {job.attempts ?? 1} 次尝试
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span>
-                              {job.finding_count ??
-                                job.issue_summary?.finding_count ??
-                                0}{' '}
-                              条发现
-                            </span>
-                            {(job.pending_feedback_count ??
-                              job.feedback_summary?.unmarked ??
-                              0) > 0 ? (
-                              <Badge variant="warning">
-                                待反馈{' '}
-                                {job.pending_feedback_count ??
-                                  job.feedback_summary?.unmarked}
-                              </Badge>
-                            ) : null}
-                            {gateMeta ? (
-                              <Badge variant={gateMeta.variant}>
-                                {gateMeta.label}
-                              </Badge>
-                            ) : null}
-                          </div>
+                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                          {formatDateTime(job.created_at ?? job.finished_at)}
                         </TableCell>
-                        <TableCell className="text-xs text-muted">
-                          {formatDateTime(job.finished_at ?? job.created_at)}
-                        </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell
+                          className="text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <div className="flex justify-end gap-1.5">
                             <Button asChild size="sm" variant="ghost">
                               <Link href={detailHref(job.id)}>详情</Link>
@@ -938,9 +1159,21 @@ export function ReviewJobsTable() {
           <DialogHeader>
             <DialogTitle>删除评审任务 #{deleteTarget?.id}</DialogTitle>
             <DialogDescription>
-              删除后该任务的评审结论、发现及报告记录将被永久移除且不可恢复。
+              删除后该任务的评审结论、发现、价值反馈、补审记录及报告工件将被永久移除且不可恢复；不会撤回已发送的飞书消息或
+              GitLab 评论。
             </DialogDescription>
           </DialogHeader>
+          {deleteTarget ? (
+            <div className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-foreground">
+              项目：
+              {deleteTarget.repository_name ??
+                `#${deleteTarget.repository_id ?? '-'}`}{' '}
+              · 状态：
+              {STATUS_LABELS[jobRawStatus(deleteTarget)]?.label ??
+                jobRawStatus(deleteTarget)}{' '}
+              · 尝试 {deleteTarget.attempts ?? 1} 次
+            </div>
+          ) : null}
           <DialogFooter>
             <Button
               onClick={() => setDeleteTarget(null)}

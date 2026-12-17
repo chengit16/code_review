@@ -411,7 +411,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           ref={mainRef}
           tabIndex={-1}
         >
-          <div className="mx-auto max-w-6xl">{children}</div>
+          <div className="mx-auto max-w-[1440px]">{children}</div>
         </div>
       </div>
     </WorkspaceSessionContext.Provider>

@@ -1,12 +1,12 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Activity, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
+import { ChevronDown, Info, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
-import { Badge, type BadgeProps } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -128,19 +128,14 @@ function formatDuration(seconds: number | null): string {
   return `${Number((seconds / 3600).toFixed(1))} 小时`;
 }
 
-function statusBadgeVariant(status: string): BadgeProps['variant'] {
-  const lower = status.toLowerCase();
-  if (lower === 'succeeded' || lower === 'complete' || lower === 'completed') {
-    return 'success';
-  }
-  if (lower === 'running' || lower === 'queued' || lower === 'pending') {
-    return 'warning';
-  }
-  if (lower === 'failed' || lower === 'error' || lower === 'partial') {
-    return 'destructive';
-  }
-  return 'secondary';
-}
+const PUB_STATE_LABELS: Record<string, string> = {
+  sent: '已发送',
+  failed: '发送失败',
+  queued: '排队中',
+  pending: '待处理',
+  skipped: '已跳过',
+  superseded: '已失效',
+};
 
 /** 1:1 对齐 8781 的项目总览：URL 深链同步、首次接入引导、双维视图、3 抽屉下钻与实时摘要。 */
 export function OverviewDashboard() {
@@ -184,6 +179,12 @@ export function OverviewDashboard() {
   const [refreshMessage, setRefreshMessage] = useState('');
   const [showTrendTable, setShowTrendTable] = useState(false);
   const [showMethodology, setShowMethodology] = useState(false);
+  const [openMetricKey, setOpenMetricKey] = useState<string | null>(null);
+  const [showDiagnosis, setShowDiagnosis] = useState(false);
+  const [projectSortBy, setProjectSortBy] = useState<
+    'unmarked' | 'total' | 'false_positive'
+  >('unmarked');
+  const [projectPage, setProjectPage] = useState(1);
 
   const updateParams = (mutate: (next: URLSearchParams) => void) => {
     const next = new URLSearchParams(searchParams.toString());
@@ -286,6 +287,9 @@ export function OverviewDashboard() {
           key: item.name,
           label: item.name,
           total: item.total,
+          helpful: item.helpful,
+          false_positive: item.false_positive,
+          ignored: item.ignored,
           unmarked: item.unmarked,
           projectId: undefined as number | undefined,
           category: item.name,
@@ -294,13 +298,34 @@ export function OverviewDashboard() {
           key: String(item.id),
           label: item.name,
           total: item.total,
+          helpful: item.helpful,
+          false_positive: item.false_positive,
+          ignored: item.ignored,
           unmarked: item.unmarked,
           projectId: item.id,
           category: undefined as string | undefined,
         }));
 
-  const sortedComparison = [...comparisonRows].sort(
-    (a, b) => b.unmarked - a.unmarked || b.total - a.total,
+  const sortedComparison = [...comparisonRows].sort((a, b) => {
+    if (projectSortBy === 'total') return b.total - a.total;
+    if (projectSortBy === 'false_positive') {
+      return b.false_positive - a.false_positive || b.total - a.total;
+    }
+    return b.unmarked - a.unmarked || b.total - a.total;
+  });
+  const projectPageSize = 8;
+  const projectTotalPages = Math.max(
+    1,
+    Math.ceil(sortedComparison.length / projectPageSize),
+  );
+  const safeProjectPage = Math.min(projectPage, projectTotalPages);
+  const pagedComparison = sortedComparison.slice(
+    (safeProjectPage - 1) * projectPageSize,
+    safeProjectPage * projectPageSize,
+  );
+  const maxTimingP90 = Math.max(
+    1,
+    ...(dashboard?.timings ?? []).map((t) => Math.max(t.p50 ?? 0, t.p90 ?? 0)),
   );
 
   const pendingSeverity =
@@ -572,12 +597,29 @@ export function OverviewDashboard() {
               const ratio = dashboard.current[key];
               const prior = dashboard.previous[key];
               const delta = formatDelta(ratio, prior);
+              const isOpen = openMetricKey === key;
+              const pubCounts = dashboard.publication_counts as
+                | Record<string, number>
+                | undefined;
               return (
-                <Card key={key} title={basis}>
+                <Card className="relative" key={key}>
                   <CardHeader className="pb-1.5">
-                    <span className="text-xs font-medium text-muted">
-                      {label}
-                    </span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-medium text-muted">
+                        {label}
+                      </span>
+                      <button
+                        aria-expanded={isOpen}
+                        aria-label={`查看${label}口径与明细`}
+                        className="rounded p-0.5 text-muted hover:bg-secondary hover:text-foreground"
+                        onClick={() =>
+                          setOpenMetricKey((cur) => (cur === key ? null : key))
+                        }
+                        type="button"
+                      >
+                        <Info className="size-3.5" />
+                      </button>
+                    </div>
                     <CardTitle className="text-2xl">
                       {formatPercent(ratio)}
                     </CardTitle>
@@ -608,6 +650,27 @@ export function OverviewDashboard() {
                       >
                         发布失败 {failedPubCount} 条 ›
                       </button>
+                    ) : null}
+                    {isOpen ? (
+                      <div className="mt-2 space-y-1 rounded-lg border border-border bg-secondary/25 p-2 text-[11px] text-muted">
+                        <p className="text-foreground">{basis}</p>
+                        <p>
+                          上期：{prior.numerator} / {prior.denominator}（
+                          {formatPercent(prior)}）
+                        </p>
+                        {key === 'publication' && pubCounts ? (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {Object.entries(pubCounts).map(([st, cnt]) => (
+                              <span
+                                className="rounded bg-surface px-1.5 py-0.5 text-foreground"
+                                key={st}
+                              >
+                                {PUB_STATE_LABELS[st] ?? st} {cnt}
+                              </span>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
                     ) : null}
                   </CardContent>
                 </Card>
@@ -697,90 +760,6 @@ export function OverviewDashboard() {
         </Card>
       ) : (
         <>
-          {/* 基础运行统计 4 卡片 */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between text-muted">
-                  <span className="text-xs font-medium">活动队列</span>
-                  <Activity className="size-4 text-accent" />
-                </div>
-                <CardTitle className="text-2xl">
-                  {(overview.data.activity?.running ??
-                    overview.data.summary.running) +
-                    (overview.data.activity?.queued ??
-                      overview.data.summary.queued)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted">
-                执行中{' '}
-                {overview.data.activity?.running ??
-                  overview.data.summary.running}{' '}
-                · 排队{' '}
-                {overview.data.activity?.queued ?? overview.data.summary.queued}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between text-muted">
-                  <span className="text-xs font-medium">已完成任务</span>
-                  <CheckCircle2 className="size-4 text-success" />
-                </div>
-                <CardTitle className="text-2xl">
-                  {overview.data.summary.complete}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted">
-                累计 {overview.data.summary.total} · 已接入{' '}
-                {overview.data.summary.repositories} 个仓库
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-2">
-                <div className="flex items-center justify-between text-muted">
-                  <span className="text-xs font-medium">待关注异常</span>
-                  <AlertTriangle className="size-4 text-warning" />
-                </div>
-                <CardTitle className="text-2xl">
-                  {overview.data.summary.attention}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted">
-                通知失败 {overview.data.summary.notification_failed} ·
-                预合入异常{' '}
-                {overview.data.todo.premerge_failed +
-                  overview.data.todo.premerge_partial}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="pb-2">
-                <span className="text-xs font-medium text-muted">
-                  去重开放问题
-                </span>
-                <CardTitle className="text-2xl">
-                  {overview.data.issue_todo?.open_count ?? '-'}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-wrap gap-1.5 text-xs">
-                {overview.data.issue_todo?.severity_counts ? (
-                  <>
-                    <Badge variant="destructive">
-                      严重 {overview.data.issue_todo.severity_counts.critical}
-                    </Badge>
-                    <Badge variant="warning">
-                      高 {overview.data.issue_todo.severity_counts.high}
-                    </Badge>
-                  </>
-                ) : (
-                  <span className="text-muted">等待数据</span>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-
           {/* 维度 A：质量与反馈 */}
           {panelView === 'quality' ? (
             <>
@@ -957,110 +936,178 @@ export function OverviewDashboard() {
 
               {sortedComparison.length > 0 || pendingSeverity !== undefined ? (
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <Card>
-                    <CardHeader className="flex flex-row items-center justify-between">
+                  <Card className="lg:col-span-2">
+                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
                       <CardTitle className="text-base">
-                        {repositoryId ? '发现类别' : '项目对比'}
+                        {repositoryId ? '按发现类别查看' : '按项目查看'}
                       </CardTitle>
-                      <Link
-                        className="text-xs text-accent hover:underline"
-                        href={
-                          repositoryId
-                            ? `/jobs?repository_id=${encodeURIComponent(repositoryId)}`
-                            : '/jobs'
-                        }
-                      >
-                        查看评审任务
-                      </Link>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="排序方式"
+                          className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                          onChange={(e) => {
+                            setProjectSortBy(
+                              e.target.value as
+                                | 'unmarked'
+                                | 'total'
+                                | 'false_positive',
+                            );
+                            setProjectPage(1);
+                          }}
+                          value={projectSortBy}
+                        >
+                          <option value="unmarked">按待反馈降序</option>
+                          <option value="total">按有效发现降序</option>
+                          <option value="false_positive">按误报数降序</option>
+                        </select>
+                        <Link
+                          className="text-xs text-accent hover:underline"
+                          href={
+                            repositoryId
+                              ? `/jobs?repository_id=${encodeURIComponent(repositoryId)}`
+                              : '/jobs'
+                          }
+                        >
+                          查看评审任务
+                        </Link>
+                      </div>
                     </CardHeader>
-                    <CardContent>
+                    <CardContent className="space-y-3">
                       {sortedComparison.length === 0 ? (
                         <p className="text-sm text-muted">本期暂无有效发现。</p>
                       ) : (
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>
-                                {repositoryId ? '类别' : '项目'}
-                              </TableHead>
-                              <TableHead className="text-right">
-                                有效发现
-                              </TableHead>
-                              <TableHead className="text-right">
-                                待反馈
-                              </TableHead>
-                              <TableHead className="text-right">
-                                处理率
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {sortedComparison.slice(0, 6).map((row) => {
-                              const rate =
-                                row.total > 0
-                                  ? Math.round(
-                                      ((row.total - row.unmarked) / row.total) *
-                                        100,
-                                    )
-                                  : null;
-                              return (
-                                <TableRow key={row.key}>
-                                  <TableCell className="font-medium">
-                                    {row.projectId !== undefined ? (
-                                      <button
-                                        className="text-left text-accent hover:underline"
-                                        onClick={() =>
-                                          updateParams((next) => {
-                                            next.set(
-                                              'repository_id',
-                                              String(row.projectId),
-                                            );
-                                          })
-                                        }
-                                        type="button"
-                                      >
-                                        {row.label}
-                                      </button>
-                                    ) : (
-                                      row.label
-                                    )}
-                                  </TableCell>
-                                  <TableCell className="text-right">
-                                    {row.total}
-                                  </TableCell>
-                                  <TableCell className="text-right">
-                                    {row.unmarked > 0 ? (
-                                      <button
-                                        className="font-medium text-warning hover:underline"
-                                        onClick={() =>
-                                          openSampleDrawer({
-                                            feedback: 'unmarked',
-                                            ...(row.projectId === undefined
-                                              ? {}
-                                              : {
-                                                  repositoryId: row.projectId,
-                                                }),
-                                            ...(row.category === undefined
-                                              ? {}
-                                              : { category: row.category }),
-                                          })
-                                        }
-                                        type="button"
-                                      >
-                                        {row.unmarked}
-                                      </button>
-                                    ) : (
-                                      0
-                                    )}
-                                  </TableCell>
-                                  <TableCell className="text-right text-xs">
-                                    {rate === null ? '—' : `${rate}%`}
-                                  </TableCell>
+                        <>
+                          <div className="overflow-x-auto">
+                            <Table>
+                              <TableHeader>
+                                <TableRow>
+                                  <TableHead>
+                                    {repositoryId ? '类别' : '项目'}
+                                  </TableHead>
+                                  <TableHead className="text-right">
+                                    有效发现
+                                  </TableHead>
+                                  <TableHead className="text-right">
+                                    已采纳
+                                  </TableHead>
+                                  <TableHead className="text-right">
+                                    误报
+                                  </TableHead>
+                                  <TableHead className="text-right">
+                                    待反馈
+                                  </TableHead>
+                                  <TableHead className="text-right">
+                                    处理率
+                                  </TableHead>
                                 </TableRow>
-                              );
-                            })}
-                          </TableBody>
-                        </Table>
+                              </TableHeader>
+                              <TableBody>
+                                {pagedComparison.map((row) => {
+                                  const rate =
+                                    row.total > 0
+                                      ? Math.round(
+                                          ((row.total - row.unmarked) /
+                                            row.total) *
+                                            100,
+                                        )
+                                      : null;
+                                  return (
+                                    <TableRow key={row.key}>
+                                      <TableCell className="font-medium">
+                                        {row.projectId !== undefined ? (
+                                          <button
+                                            className="text-left text-accent hover:underline"
+                                            onClick={() =>
+                                              updateParams((next) => {
+                                                next.set(
+                                                  'repository_id',
+                                                  String(row.projectId),
+                                                );
+                                              })
+                                            }
+                                            type="button"
+                                          >
+                                            {row.label}
+                                          </button>
+                                        ) : (
+                                          row.label
+                                        )}
+                                      </TableCell>
+                                      <TableCell className="text-right">
+                                        {row.total}
+                                      </TableCell>
+                                      <TableCell className="text-right text-success">
+                                        {row.helpful}
+                                      </TableCell>
+                                      <TableCell className="text-right text-danger">
+                                        {row.false_positive}
+                                      </TableCell>
+                                      <TableCell className="text-right">
+                                        {row.unmarked > 0 ? (
+                                          <button
+                                            className="font-medium text-warning hover:underline"
+                                            onClick={() =>
+                                              openSampleDrawer({
+                                                feedback: 'unmarked',
+                                                ...(row.projectId === undefined
+                                                  ? {}
+                                                  : {
+                                                      repositoryId:
+                                                        row.projectId,
+                                                    }),
+                                                ...(row.category === undefined
+                                                  ? {}
+                                                  : { category: row.category }),
+                                              })
+                                            }
+                                            type="button"
+                                          >
+                                            {row.unmarked}
+                                          </button>
+                                        ) : (
+                                          0
+                                        )}
+                                      </TableCell>
+                                      <TableCell className="text-right text-xs">
+                                        {rate === null ? '—' : `${rate}%`}
+                                      </TableCell>
+                                    </TableRow>
+                                  );
+                                })}
+                              </TableBody>
+                            </Table>
+                          </div>
+
+                          {projectTotalPages > 1 ? (
+                            <div className="flex items-center justify-end gap-2 text-xs text-muted">
+                              <span>
+                                第 {safeProjectPage} / {projectTotalPages} 页
+                              </span>
+                              <Button
+                                disabled={safeProjectPage <= 1}
+                                onClick={() =>
+                                  setProjectPage((p) => Math.max(1, p - 1))
+                                }
+                                size="sm"
+                                variant="outline"
+                              >
+                                上一页
+                              </Button>
+                              <Button
+                                disabled={safeProjectPage >= projectTotalPages}
+                                onClick={() =>
+                                  setProjectPage((p) =>
+                                    Math.min(projectTotalPages, p + 1),
+                                  )
+                                }
+                                size="sm"
+                                variant="outline"
+                              >
+                                下一页
+                              </Button>
+                            </div>
+                          ) : null}
+                        </>
                       )}
                     </CardContent>
                   </Card>
@@ -1112,6 +1159,91 @@ export function OverviewDashboard() {
                   ) : null}
                 </div>
               ) : null}
+
+              {/* 可折叠「问题诊断」（8 列优化方向表：按类别/按项目） */}
+              {sortedComparison.length > 0 ? (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <button
+                      className="flex w-full items-center justify-between text-left"
+                      onClick={() => setShowDiagnosis((v) => !v)}
+                      type="button"
+                    >
+                      <CardTitle className="text-base">
+                        问题诊断与优化方向（按{repositoryId ? '类别' : '项目'}）
+                      </CardTitle>
+                      <ChevronDown
+                        className={`size-4 text-muted transition-transform ${showDiagnosis ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                  </CardHeader>
+                  {showDiagnosis ? (
+                    <CardContent className="overflow-x-auto">
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>
+                              {repositoryId ? '类别' : '项目'}
+                            </TableHead>
+                            <TableHead className="text-right">
+                              有效发现
+                            </TableHead>
+                            <TableHead className="text-right">已采纳</TableHead>
+                            <TableHead className="text-right">误报</TableHead>
+                            <TableHead className="text-right">
+                              暂不处理
+                            </TableHead>
+                            <TableHead className="text-right">待反馈</TableHead>
+                            <TableHead className="text-right">有效率</TableHead>
+                            <TableHead className="text-right">误报率</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {sortedComparison.map((row) => {
+                            const judged = row.helpful + row.false_positive;
+                            const helpfulPct =
+                              judged > 0
+                                ? `${((row.helpful / judged) * 100).toFixed(1)}%`
+                                : '—';
+                            const fpPct =
+                              judged > 0
+                                ? `${((row.false_positive / judged) * 100).toFixed(1)}%`
+                                : '—';
+                            return (
+                              <TableRow key={`diag-${row.key}`}>
+                                <TableCell className="font-medium text-xs">
+                                  {row.label}
+                                </TableCell>
+                                <TableCell className="text-right text-xs">
+                                  {row.total}
+                                </TableCell>
+                                <TableCell className="text-right text-xs text-success">
+                                  {row.helpful}
+                                </TableCell>
+                                <TableCell className="text-right text-xs text-danger">
+                                  {row.false_positive}
+                                </TableCell>
+                                <TableCell className="text-right text-xs text-muted">
+                                  {row.ignored}
+                                </TableCell>
+                                <TableCell className="text-right text-xs text-warning">
+                                  {row.unmarked}
+                                </TableCell>
+                                <TableCell className="text-right text-xs">
+                                  {helpfulPct}
+                                </TableCell>
+                                <TableCell className="text-right text-xs">
+                                  {fpPct}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </CardContent>
+                  ) : null}
+                </Card>
+              ) : null}
             </>
           ) : (
             /* 维度 B：效率与覆盖（双轴趋势图 + 文件覆盖 + 阶段耗时 + 失败原因饼图） */
@@ -1140,6 +1272,12 @@ export function OverviewDashboard() {
                       <span className="inline-flex items-center gap-1.5">
                         <i className="inline-block h-0.5 w-3 bg-[#d97928]" />
                         Token 消耗（右轴）
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-muted">
+                      <span>左轴上限：{runLeftMax} 次</span>
+                      <span>
+                        右轴上限：{runRightMax.toLocaleString('zh-CN')} Token
                       </span>
                     </div>
                     <div className="relative overflow-x-auto">
@@ -1278,35 +1416,61 @@ export function OverviewDashboard() {
                     <CardHeader>
                       <CardTitle className="text-base">处理时长分布</CardTitle>
                     </CardHeader>
-                    <CardContent>
-                      <Table>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>阶段</TableHead>
-                            <TableHead className="text-right">样本</TableHead>
-                            <TableHead className="text-right">P50</TableHead>
-                            <TableHead className="text-right">P90</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {dashboard.timings.map((row) => (
-                            <TableRow key={row.key}>
-                              <TableCell className="font-medium">
+                    <CardContent className="space-y-3">
+                      {dashboard.timings.map((row) => {
+                        const p50Pct =
+                          row.p50 != null
+                            ? Math.min(
+                                100,
+                                Math.max(
+                                  4,
+                                  Math.round((row.p50 / maxTimingP90) * 100),
+                                ),
+                              )
+                            : 0;
+                        const p90Pct =
+                          row.p90 != null
+                            ? Math.min(
+                                100,
+                                Math.max(
+                                  4,
+                                  Math.round((row.p90 / maxTimingP90) * 100),
+                                ),
+                              )
+                            : 0;
+                        return (
+                          <div className="space-y-1 text-xs" key={row.key}>
+                            <div className="flex items-center justify-between">
+                              <span className="font-medium text-foreground">
                                 {TIMING_LABELS[row.key] ?? row.key}
-                              </TableCell>
-                              <TableCell className="text-right text-xs text-muted">
-                                {row.samples}
-                              </TableCell>
-                              <TableCell className="text-right text-xs">
-                                {formatDuration(row.p50)}
-                              </TableCell>
-                              <TableCell className="text-right text-xs">
-                                {formatDuration(row.p90)}
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
+                                <span className="ml-1.5 font-normal text-muted">
+                                  （{row.samples} 样本）
+                                </span>
+                              </span>
+                              <span className="text-muted">
+                                P50{' '}
+                                <strong className="text-foreground">
+                                  {formatDuration(row.p50)}
+                                </strong>{' '}
+                                · P90{' '}
+                                <strong className="text-foreground">
+                                  {formatDuration(row.p90)}
+                                </strong>
+                              </span>
+                            </div>
+                            <div className="relative h-2.5 overflow-hidden rounded-full bg-secondary">
+                              <div
+                                className="absolute inset-y-0 left-0 rounded-full bg-accent/30"
+                                style={{ width: `${p90Pct}%` }}
+                              />
+                              <div
+                                className="absolute inset-y-0 left-0 rounded-full bg-accent"
+                                style={{ width: `${p50Pct}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </CardContent>
                   </Card>
                 ) : null}
@@ -1350,85 +1514,6 @@ export function OverviewDashboard() {
               ) : null}
             </div>
           )}
-
-          {/* 最近评审任务 */}
-          <Card className="p-0">
-            <div className="flex items-center justify-between border-b border-border px-6 py-4">
-              <h2 className="text-sm font-semibold">最近评审任务</h2>
-              <div className="flex items-center gap-3 text-xs">
-                <Link className="text-accent hover:underline" href="/findings">
-                  Findings 处置
-                </Link>
-                <Link className="text-accent hover:underline" href="/jobs">
-                  全部任务
-                </Link>
-              </div>
-            </div>
-            {overview.data.recent.length === 0 ? (
-              <p className="p-6 text-sm text-muted">暂无近期评审任务。</p>
-            ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>ID</TableHead>
-                    <TableHead>仓库</TableHead>
-                    <TableHead>提交</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>门禁</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {overview.data.recent.map((job) => {
-                    const displayStatus =
-                      job.list_status ??
-                      job.effective_status ??
-                      job.status ??
-                      'unknown';
-                    const repoLabel =
-                      job.repository_name ??
-                      job.project_path ??
-                      job.repo_name ??
-                      `Job #${job.id}`;
-                    return (
-                      <TableRow key={job.id}>
-                        <TableCell className="font-mono text-xs">
-                          <Link
-                            className="text-accent hover:underline"
-                            href={`/jobs/${job.id}`}
-                          >
-                            #{job.id}
-                          </Link>
-                        </TableCell>
-                        <TableCell className="font-medium">
-                          {repoLabel}
-                          {job.mr_iid ? (
-                            <span className="ml-2 text-xs text-muted">
-                              !{job.mr_iid}
-                            </span>
-                          ) : null}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted">
-                          {job.commit_sha ? job.commit_sha.slice(0, 10) : '-'}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={statusBadgeVariant(displayStatus)}>
-                            {displayStatus}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          {job.gate_decision ? (
-                            <Badge variant="outline">{job.gate_decision}</Badge>
-                          ) : (
-                            <span className="text-xs text-muted">-</span>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            )}
-          </Card>
         </>
       )}
 

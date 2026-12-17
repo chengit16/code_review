@@ -72,6 +72,6 @@ describe('EventsTable', () => {
     ).toBeGreaterThan(0);
     expect(screen.getByText('合并请求 MR')).toBeInTheDocument();
     expect(screen.getByText('#99')).toBeInTheDocument();
-    expect(screen.getByText('done')).toBeInTheDocument();
+    expect(screen.getAllByText('已完成').length).toBeGreaterThan(0);
   });
 });

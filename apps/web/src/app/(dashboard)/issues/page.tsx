@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 export default function IssuesPage() {
   return (
     <main className="space-y-6">
-      <h1 className="text-2xl font-bold tracking-tight">待跟进问题</h1>
+      <h1 className="text-2xl font-bold tracking-tight">历史问题与修复记录</h1>
       <Suspense fallback={<Skeleton className="h-96 w-full" />}>
         <ReviewIssuesTable />
       </Suspense>

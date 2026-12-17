@@ -16,6 +16,10 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
+import {
+  FindingDescription,
+  hasExpandableFindingSections,
+} from '@/components/shared/finding-description';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -94,6 +98,31 @@ const SEVERITY_VARIANT: Record<
   low: 'secondary',
 };
 
+const JOB_STATUS_LABELS: Record<
+  string,
+  {
+    label: string;
+    variant: 'success' | 'warning' | 'destructive' | 'secondary';
+  }
+> = {
+  complete: { label: '已完成', variant: 'success' },
+  succeeded: { label: '已完成', variant: 'success' },
+  partial: { label: '部分完成', variant: 'warning' },
+  failed: { label: '失败', variant: 'destructive' },
+  running: { label: '运行中', variant: 'warning' },
+  queued: { label: '排队中', variant: 'secondary' },
+  skipped: { label: '已跳过', variant: 'secondary' },
+  cancelled: { label: '已取消', variant: 'secondary' },
+};
+
+const SEVERITY_CN_LABELS: Record<string, string> = {
+  critical: '严重',
+  high: '高危',
+  medium: '中危',
+  low: '低危',
+  unclassified: '未分级',
+};
+
 const FAILURE_STAGE_LABELS: Record<string, string> = {
   configuration: '配置校验',
   git: 'Git 拉取与提交准备',
@@ -156,7 +185,14 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const [activeTab, setActiveTab] = useState<JobDetailTab>('result');
   const [severityFilter, setSeverityFilter] = useState('all');
   const [feedbackFilter, setFeedbackFilter] = useState('all');
+  const [handlingFilter, setHandlingFilter] = useState<
+    'all' | 'pending' | 'handled'
+  >('all');
   const [fileFilter, setFileFilter] = useState('');
+  const [expandedFindings, setExpandedFindings] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandAllEvidence, setExpandAllEvidence] = useState(false);
   const [gateMergePrompt, setGateMergePrompt] = useState<
     'pass' | 'overridden' | null
   >(null);
@@ -428,6 +464,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         ) {
           return false;
         }
+        if (handlingFilter === 'pending' && item.currentFeedback) return false;
+        if (handlingFilter === 'handled' && !item.currentFeedback) return false;
         const pathText = (item.file ?? item.path ?? '').toLowerCase();
         if (
           fileFilter.trim() &&
@@ -444,6 +482,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
     feedbackReasonsMap,
     fileFilter,
     findings,
+    handlingFilter,
     issueIdsMap,
     jobId,
     severityFilter,
@@ -596,6 +635,33 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const isActive = rawStatus === 'queued' || rawStatus === 'running';
   const mrUrl = typeof job?.mr_url === 'string' ? job.mr_url : null;
   const commitUrl = typeof job?.commit_url === 'string' ? job.commit_url : null;
+  const statusMeta = JOB_STATUS_LABELS[status.toLowerCase()] ?? {
+    label: status,
+    variant: 'secondary' as const,
+  };
+  const hasExecutionAttention =
+    rawStatus === 'failed' ||
+    rawStatus === 'partial' ||
+    delivery?.status === 'failed';
+  const manifestObj = (resultObj.manifest ?? null) as Record<
+    string,
+    unknown
+  > | null;
+  const coverageObj = (manifestObj?.coverage ?? null) as Record<
+    string,
+    unknown
+  > | null;
+  const usageObj = (resultObj.usage ??
+    manifestObj?.usage ??
+    job?.usage ??
+    null) as Record<string, unknown> | null;
+  const failureAnalysis = (job?.failure_analysis ?? null) as Record<
+    string,
+    unknown
+  > | null;
+  const anyExpandable = filteredFindings.some((item) =>
+    item.bodyText ? hasExpandableFindingSections(item.bodyText) : false,
+  );
 
   return (
     <div className="space-y-4">
@@ -651,9 +717,22 @@ export function JobDetailView({ jobId }: { jobId: number }) {
       {/* 页头标题与操作栏 */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
-          <h1 className="text-xl font-bold tracking-tight text-foreground">
-            任务 #{jobId}
-            {repoName ? ` · ${repoName}` : ''}
+          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold tracking-tight text-foreground">
+            <span>
+              任务 #{jobId}
+              {repoName ? ` · ${repoName}` : ''}
+            </span>
+            {job ? (
+              <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+            ) : null}
+            {job?.mr_state === 'merged' ? (
+              <Badge variant="success">MR 已合并</Badge>
+            ) : job?.mr_state === 'opened' ? (
+              <Badge variant="outline">MR 未合并</Badge>
+            ) : null}
+            {job?.superseded ? (
+              <Badge variant="warning">已失效版本</Badge>
+            ) : null}
           </h1>
           {job ? (
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -805,7 +884,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
               <CardContent className="p-3">
                 <div className="text-[11px] text-muted">评审状态</div>
                 <div className="mt-1 font-semibold text-foreground">
-                  {status}
+                  {statusMeta.label}
                 </div>
               </CardContent>
             </Card>
@@ -905,6 +984,13 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   type="button"
                 >
                   {label}
+                  {key === 'execution' && hasExecutionAttention ? (
+                    <span
+                      aria-hidden="true"
+                      className="ml-1.5 inline-block size-2 rounded-full bg-danger"
+                      title="存在执行或通知异常"
+                    />
+                  ) : null}
                   {count !== null ? (
                     <span className="ml-1.5 rounded bg-black/15 px-1.5 py-0.5 text-[11px]">
                       {count}
@@ -930,6 +1016,25 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                 }}
               />
 
+              {job.superseded ? (
+                <div
+                  className="rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
+                  role="status"
+                >
+                  当前任务已由更新的提交或重审任务替代，结论仅供参考。
+                </div>
+              ) : null}
+
+              {effectiveDoc?.version ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/20 px-3.5 py-2 text-xs text-muted">
+                  <span>
+                    当前有效结论版本：第 {effectiveSourceAttempt} 次尝试 · 修订
+                    v{effectiveRevision}
+                  </span>
+                  <span>覆盖发现 {findings.length} 条</span>
+                </div>
+              ) : null}
+
               <Card>
                 <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
                   <CardTitle className="text-sm">
@@ -937,16 +1042,30 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   </CardTitle>
                   <div className="flex flex-wrap items-center gap-2">
                     <select
+                      aria-label="处理状态筛选"
+                      className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                      onChange={(e) =>
+                        setHandlingFilter(
+                          e.target.value as 'all' | 'pending' | 'handled',
+                        )
+                      }
+                      value={handlingFilter}
+                    >
+                      <option value="all">全部状态</option>
+                      <option value="pending">待反馈</option>
+                      <option value="handled">已反馈</option>
+                    </select>
+                    <select
                       aria-label="严重级别筛选"
                       className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
                       onChange={(e) => setSeverityFilter(e.target.value)}
                       value={severityFilter}
                     >
                       <option value="all">全部级别</option>
-                      <option value="critical">Critical</option>
-                      <option value="high">High</option>
-                      <option value="medium">Medium</option>
-                      <option value="low">Low</option>
+                      <option value="critical">严重</option>
+                      <option value="high">高危</option>
+                      <option value="medium">中危</option>
+                      <option value="low">低危</option>
                     </select>
                     <select
                       aria-label="反馈状态筛选"
@@ -956,9 +1075,9 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                     >
                       <option value="all">全部反馈</option>
                       <option value="pending">待反馈</option>
-                      <option value="helpful">有效</option>
+                      <option value="helpful">已采纳</option>
                       <option value="false_positive">误报</option>
-                      <option value="ignored">忽略</option>
+                      <option value="ignored">暂不处理</option>
                     </select>
                     <Input
                       aria-label="按文件路径筛选"
@@ -967,6 +1086,24 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                       placeholder="按文件路径过滤…"
                       value={fileFilter}
                     />
+                    {anyExpandable ? (
+                      <Button
+                        onClick={() => {
+                          const next = !expandAllEvidence;
+                          setExpandAllEvidence(next);
+                          const mapped: Record<string, boolean> = {};
+                          for (const item of filteredFindings) {
+                            mapped[item.findingId] = next;
+                          }
+                          setExpandedFindings(mapped);
+                        }}
+                        size="sm"
+                        type="button"
+                        variant="ghost"
+                      >
+                        {expandAllEvidence ? '收起全部依据' : '展开全部依据'}
+                      </Button>
+                    ) : null}
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -992,7 +1129,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                               <Badge
                                 variant={SEVERITY_VARIANT[sev] ?? 'secondary'}
                               >
-                                {sev}
+                                {SEVERITY_CN_LABELS[sev] ?? sev}
                               </Badge>
                               <code className="font-mono text-xs text-foreground">
                                 {pathStr}
@@ -1012,9 +1149,9 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                               {session.canFeedback
                                 ? (
                                     [
-                                      ['helpful', '有效'],
+                                      ['helpful', '已采纳'],
                                       ['false_positive', '误报'],
-                                      ['ignored', '忽略'],
+                                      ['ignored', '暂不处理'],
                                     ] as const
                                   ).map(([verdict, label]) => {
                                     const active =
@@ -1041,7 +1178,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                                     );
                                   })
                                 : null}
-                              {session.canEdit ? (
+                              {session.canEdit &&
+                              item.currentFeedback === 'false_positive' ? (
                                 <Button asChild size="sm" variant="ghost">
                                   <Link href={ruleDraftHref}>
                                     沉淀到评审规则 →
@@ -1057,9 +1195,24 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                             </div>
                           ) : null}
                           {item.bodyText ? (
-                            <p className="whitespace-pre-wrap text-xs text-foreground/90">
-                              {item.bodyText}
-                            </p>
+                            <FindingDescription
+                              compact={
+                                !(
+                                  expandedFindings[item.findingId] ??
+                                  expandAllEvidence
+                                )
+                              }
+                              content={item.bodyText}
+                              expandDisabled={saveFeedback.isPending}
+                              onToggleExpand={() =>
+                                setExpandedFindings((prev) => ({
+                                  ...prev,
+                                  [item.findingId]: !(
+                                    prev[item.findingId] ?? expandAllEvidence
+                                  ),
+                                }))
+                              }
+                            />
                           ) : null}
                           {item.suggestion ? (
                             <div className="rounded-md bg-secondary/40 p-2 text-xs text-foreground">
@@ -1195,6 +1348,187 @@ export function JobDetailView({ jobId }: { jobId: number }) {
           {/* Tab 3: 执行与费用 */}
           {activeTab === 'execution' ? (
             <div className="space-y-4" id="job-execution">
+              {/* 执行耗时与用量总览（6 项网格） */}
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm">执行事实与阶段耗时</CardTitle>
+                </CardHeader>
+                <CardContent className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="rounded-lg border border-border px-3 py-2">
+                    <div className="text-[11px] text-muted">首次排队</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {typeof timing?.queue_seconds === 'number'
+                        ? `${timing.queue_seconds.toFixed(1)}s`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border px-3 py-2">
+                    <div className="text-[11px] text-muted">本次执行</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {typeof timing?.execution_seconds === 'number'
+                        ? `${timing.execution_seconds.toFixed(1)}s`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border px-3 py-2">
+                    <div className="text-[11px] text-muted">累计执行</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {typeof timing?.cumulative_execution_seconds === 'number'
+                        ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border px-3 py-2">
+                    <div className="text-[11px] text-muted">端到端耗时</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {typeof timing?.elapsed_seconds === 'number'
+                        ? `${timing.elapsed_seconds.toFixed(1)}s`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border px-3 py-2">
+                    <div className="text-[11px] text-muted">总尝试次数</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {attempts} 次
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border px-3 py-2">
+                    <div className="text-[11px] text-muted">执行状态</div>
+                    <div className="mt-0.5 font-semibold text-foreground">
+                      {statusMeta.label}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* 故障诊断卡片（部分完成/失败） */}
+              {failureAnalysis ? (
+                <Card className="border-warning/40">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">故障原因分析</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-1.5 text-xs">
+                    {failureAnalysis.summary ? (
+                      <p className="font-medium text-foreground">
+                        {String(failureAnalysis.summary)}
+                      </p>
+                    ) : null}
+                    {failureAnalysis.suggestion ? (
+                      <p className="text-muted">
+                        处置建议：{String(failureAnalysis.suggestion)}
+                      </p>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              ) : null}
+
+              {/* 模型用量与覆盖情况双卡 */}
+              <div
+                className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+                id="job-cost"
+              >
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">模型用量与费用</CardTitle>
+                  </CardHeader>
+                  <CardContent className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+                    <div className="rounded border border-border px-2.5 py-2">
+                      <div className="text-[11px] text-muted">输入 Token</div>
+                      <div className="mt-0.5 font-semibold text-foreground">
+                        {usageObj?.input_tokens != null
+                          ? Number(usageObj.input_tokens).toLocaleString(
+                              'zh-CN',
+                            )
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="rounded border border-border px-2.5 py-2">
+                      <div className="text-[11px] text-muted">输出 Token</div>
+                      <div className="mt-0.5 font-semibold text-foreground">
+                        {usageObj?.output_tokens != null
+                          ? Number(usageObj.output_tokens).toLocaleString(
+                              'zh-CN',
+                            )
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="rounded border border-border px-2.5 py-2">
+                      <div className="text-[11px] text-muted">总 Token</div>
+                      <div className="mt-0.5 font-semibold text-foreground">
+                        {usageObj?.total_tokens != null
+                          ? Number(usageObj.total_tokens).toLocaleString(
+                              'zh-CN',
+                            )
+                          : '—'}
+                      </div>
+                    </div>
+                    <div className="rounded border border-border px-2.5 py-2">
+                      <div className="text-[11px] text-muted">费用估算</div>
+                      <div className="mt-0.5 font-semibold text-foreground">
+                        {usageObj?.cost_display
+                          ? String(usageObj.cost_display)
+                          : usageObj?.estimated_cost != null
+                            ? String(usageObj.estimated_cost)
+                            : '—'}
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-sm">
+                      {effectiveDoc ? '初审覆盖情况（保留原记录）' : '覆盖情况'}
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="text-xs">
+                    {coverageObj ? (
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                        <div className="rounded border border-border px-2.5 py-2">
+                          <div className="text-[11px] text-muted">选中文件</div>
+                          <div className="mt-0.5 font-semibold text-foreground">
+                            {Array.isArray(coverageObj.selected)
+                              ? coverageObj.selected.length
+                              : 0}
+                          </div>
+                        </div>
+                        <div className="rounded border border-border px-2.5 py-2">
+                          <div className="text-[11px] text-muted">
+                            完成 / 复用
+                          </div>
+                          <div className="mt-0.5 font-semibold text-success">
+                            {(Array.isArray(coverageObj.completed)
+                              ? coverageObj.completed.length
+                              : 0) +
+                              (Array.isArray(coverageObj.reused)
+                                ? coverageObj.reused.length
+                                : 0)}
+                          </div>
+                        </div>
+                        <div className="rounded border border-border px-2.5 py-2">
+                          <div className="text-[11px] text-muted">失败</div>
+                          <div className="mt-0.5 font-semibold text-danger">
+                            {Array.isArray(coverageObj.failed)
+                              ? coverageObj.failed.length
+                              : 0}
+                          </div>
+                        </div>
+                        <div className="rounded border border-border px-2.5 py-2">
+                          <div className="text-[11px] text-muted">豁免</div>
+                          <div className="mt-0.5 font-semibold text-muted">
+                            {Array.isArray(coverageObj.waived)
+                              ? coverageObj.waived.length
+                              : 0}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-muted">尚无 OCR 覆盖结果</p>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+
               <JobRecoveryPanel
                 canEdit={session.canEdit}
                 canOperate={session.canOperate}

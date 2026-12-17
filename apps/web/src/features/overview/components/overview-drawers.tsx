@@ -2,6 +2,8 @@
 
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Sheet,
@@ -49,6 +51,21 @@ export interface QualitySamplesSheetProps {
   onClear: () => void;
 }
 
+const SAMPLE_SEVERITY_LABELS: Record<string, string> = {
+  critical: '严重',
+  high: '高危',
+  medium: '中危',
+  low: '低危',
+  unclassified: '未分级',
+};
+
+const SAMPLE_FEEDBACK_LABELS: Record<string, string> = {
+  helpful: '已采纳',
+  false_positive: '误报',
+  ignored: '暂不处理',
+  unmarked: '未反馈',
+};
+
 /** 首页评审质量样本抽屉（按需读取 `/api/review-effectiveness/findings`）。 */
 export function QualitySamplesSheet({
   open,
@@ -66,6 +83,7 @@ export function QualitySamplesSheet({
   onFilterChange,
   onClear,
 }: QualitySamplesSheetProps) {
+  const router = useRouter();
   const samples = useQuery({
     ...overviewQualitySamplesQuery({
       days,
@@ -186,31 +204,46 @@ export function QualitySamplesSheet({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {samples.data.items.map((item) => (
-                      <TableRow key={item.finding_id}>
-                        <TableCell className="space-y-1">
-                          <Link
-                            className="block font-medium text-accent hover:underline"
-                            href={`/jobs/${item.job_id}#job-result`}
-                          >
-                            {item.excerpt || `查看任务 #${item.job_id}`}
-                          </Link>
-                          <div className="font-mono text-xs text-muted">
-                            {item.path}
-                          </div>
-                          <div className="text-[11px] text-muted">
-                            {item.repository_name} · 第 {item.source_attempt} 次
-                            · 版本 {item.revision}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {item.category || '-'} / {item.severity}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {item.feedback}
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {samples.data.items.map((item) => {
+                      const targetHref = `/jobs/${item.job_id}#job-result`;
+                      return (
+                        <TableRow
+                          className="cursor-pointer hover:bg-secondary/25"
+                          key={item.finding_id}
+                          onClick={() => router.push(targetHref)}
+                        >
+                          <TableCell className="space-y-1">
+                            <Link
+                              className="block font-medium text-accent hover:underline"
+                              href={targetHref}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {item.excerpt || `查看任务 #${item.job_id}`}
+                            </Link>
+                            <div className="font-mono text-xs text-muted">
+                              {item.path}
+                            </div>
+                            <div className="text-[11px] text-muted">
+                              {item.repository_name} · {item.finding_id} · 第{' '}
+                              {item.source_attempt} 次 · 版本 {item.revision}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <div>{item.category || '未分类'}</div>
+                            <Badge className="mt-1" variant="outline">
+                              {SAMPLE_SEVERITY_LABELS[item.severity] ??
+                                item.severity}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <Badge variant="secondary">
+                              {SAMPLE_FEEDBACK_LABELS[item.feedback] ??
+                                item.feedback}
+                            </Badge>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               )}

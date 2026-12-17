@@ -6,9 +6,18 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
+import { FindingDescription } from '@/components/shared/finding-description';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
   Sheet,
@@ -57,6 +66,16 @@ const STATUS_LABEL: Record<string, string> = {
   merged: '已合并',
 };
 
+const SEVERITY_CN: Record<
+  string,
+  { label: string; variant: 'destructive' | 'warning' | 'secondary' }
+> = {
+  critical: { label: '严重', variant: 'destructive' },
+  high: { label: '高危', variant: 'destructive' },
+  medium: { label: '中危', variant: 'warning' },
+  low: { label: '低危', variant: 'secondary' },
+};
+
 const MUTABLE_STATUSES = new Set([
   'open',
   'fixed',
@@ -103,7 +122,14 @@ export function ReviewIssuesTable() {
   >({});
   const [detailIssueId, setDetailIssueId] = useState<number | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
+  const [batchNote, setBatchNote] = useState('');
+  const [batchConfirmStatus, setBatchConfirmStatus] = useState<
+    'open' | 'fixed' | 'ignored' | 'false_positive' | null
+  >(null);
   const [mergeTargetId, setMergeTargetId] = useState('');
+  const [mergeConfirmTarget, setMergeConfirmTarget] = useState<number | null>(
+    null,
+  );
   const [banner, setBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
@@ -111,8 +137,25 @@ export function ReviewIssuesTable() {
     const paramId = searchParams.get('issue');
     if (paramId && /^\d+$/.test(paramId)) {
       setDetailIssueId(Number(paramId));
+    } else {
+      setDetailIssueId(null);
     }
   }, [searchParams]);
+
+  function openIssueDetail(id: number) {
+    setDetailIssueId(id);
+    const next = new URLSearchParams(searchParams.toString());
+    next.set('issue', String(id));
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+  }
+
+  function closeIssueDetail() {
+    setDetailIssueId(null);
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete('issue');
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
 
   const listQuery = useQuery(reviewIssuesListQuery(filter));
   const repositoriesQuery = useQuery(reviewIssuesRepositoriesQuery());
@@ -177,21 +220,23 @@ export function ReviewIssuesTable() {
     }
   }
 
-  async function handleBatchStatus(
-    status: 'open' | 'fixed' | 'ignored' | 'false_positive',
-  ) {
-    if (selectedTargets.length === 0) return;
+  async function confirmBatchStatus() {
+    if (!batchConfirmStatus || selectedTargets.length === 0) return;
+    const status = batchConfirmStatus;
+    setBatchConfirmStatus(null);
     setBanner(null);
     setErrorBanner(null);
     try {
       await batchUpdate.mutateAsync({
         status,
         targets: selectedTargets,
+        ...(batchNote.trim() ? { note: batchNote.trim() } : {}),
       });
       setBanner(
         `已批量将 ${selectedTargets.length} 条问题更新为「${STATUS_LABEL[status]}」`,
       );
       setSelectedMap({});
+      setBatchNote('');
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : '批量更新状态失败');
     }
@@ -215,7 +260,7 @@ export function ReviewIssuesTable() {
     }
   }
 
-  async function handleMerge() {
+  function requestMerge() {
     if (!detailIssueId) return;
     const targetId = Number(mergeTargetId.trim());
     if (
@@ -226,13 +271,13 @@ export function ReviewIssuesTable() {
       setErrorBanner('请输入有效的目标主问题 ID（不能与当前问题相同）');
       return;
     }
-    if (
-      !window.confirm(
-        `确认将问题 #${detailIssueId} 合并到主问题 #${targetId}？合并后当前问题状态将变为已合并。`,
-      )
-    ) {
-      return;
-    }
+    setMergeConfirmTarget(targetId);
+  }
+
+  async function confirmMerge() {
+    if (!detailIssueId || !mergeConfirmTarget) return;
+    const targetId = mergeConfirmTarget;
+    setMergeConfirmTarget(null);
     setBanner(null);
     setErrorBanner(null);
     try {
@@ -286,17 +331,22 @@ export function ReviewIssuesTable() {
           })}
         </div>
 
-        <Button
-          disabled={listQuery.isFetching}
-          onClick={() => void listQuery.refetch()}
-          size="sm"
-          variant="outline"
-        >
-          <RefreshCw
-            className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
-          />
-          刷新
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link href="/findings">前往评审发现 →</Link>
+          </Button>
+          <Button
+            disabled={listQuery.isFetching}
+            onClick={() => void listQuery.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            <RefreshCw
+              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+            />
+            刷新
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -386,14 +436,14 @@ export function ReviewIssuesTable() {
               <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   disabled={batchUpdate.isPending}
-                  onClick={() => void handleBatchStatus('fixed')}
+                  onClick={() => setBatchConfirmStatus('fixed')}
                   size="sm"
                 >
                   批量标为已修复
                 </Button>
                 <Button
                   disabled={batchUpdate.isPending}
-                  onClick={() => void handleBatchStatus('ignored')}
+                  onClick={() => setBatchConfirmStatus('ignored')}
                   size="sm"
                   variant="outline"
                 >
@@ -401,7 +451,7 @@ export function ReviewIssuesTable() {
                 </Button>
                 <Button
                   disabled={batchUpdate.isPending}
-                  onClick={() => void handleBatchStatus('false_positive')}
+                  onClick={() => setBatchConfirmStatus('false_positive')}
                   size="sm"
                   variant="destructive"
                 >
@@ -453,9 +503,12 @@ export function ReviewIssuesTable() {
                       </TableHead>
                     ) : null}
                     <TableHead>ID</TableHead>
+                    <TableHead>级别</TableHead>
                     <TableHead>项目 / 文件</TableHead>
                     <TableHead>问题摘要</TableHead>
+                    <TableHead>提交人</TableHead>
                     <TableHead>出现次数</TableHead>
+                    <TableHead>最近发现</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
@@ -463,10 +516,16 @@ export function ReviewIssuesTable() {
                 <TableBody>
                   {items.map((item) => {
                     const mutable = MUTABLE_STATUSES.has(item.status);
+                    const sevKey = (item.severity ?? '').toLowerCase();
+                    const sevMeta = SEVERITY_CN[sevKey];
                     return (
-                      <TableRow key={item.id}>
+                      <TableRow
+                        className="cursor-pointer hover:bg-secondary/25"
+                        key={item.id}
+                        onClick={() => openIssueDetail(item.id)}
+                      >
                         {session.canOperate ? (
-                          <TableCell>
+                          <TableCell onClick={(e) => e.stopPropagation()}>
                             <input
                               aria-label={`选择问题 #${item.id}`}
                               checked={Boolean(selectedMap[item.id])}
@@ -480,6 +539,11 @@ export function ReviewIssuesTable() {
                           #{item.id}
                         </TableCell>
                         <TableCell>
+                          <Badge variant={sevMeta?.variant ?? 'secondary'}>
+                            {sevMeta?.label ?? item.severity ?? '未分级'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
                           <div className="text-xs font-medium text-foreground">
                             {item.repository_name ?? '—'}
                           </div>
@@ -491,7 +555,15 @@ export function ReviewIssuesTable() {
                           {item.content ?? item.title ?? item.summary ?? '—'}
                         </TableCell>
                         <TableCell className="text-xs text-muted">
+                          {item.last_author ?? '—'}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted">
                           {item.occurrence_count ?? 1} 次
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                          {item.updated_at
+                            ? new Date(item.updated_at).toLocaleString('zh-CN')
+                            : '—'}
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -506,9 +578,12 @@ export function ReviewIssuesTable() {
                             {STATUS_LABEL[item.status] ?? item.status}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell
+                          className="text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <Button
-                            onClick={() => setDetailIssueId(item.id)}
+                            onClick={() => openIssueDetail(item.id)}
                             size="sm"
                             variant="ghost"
                           >
@@ -557,7 +632,7 @@ export function ReviewIssuesTable() {
       {/* 问题结构化详情抽屉：发现描述 + 出现记录 + 时间线 + 重复问题合并 */}
       <Sheet
         onOpenChange={(open) => {
-          if (!open) setDetailIssueId(null);
+          if (!open) closeIssueDetail();
         }}
         open={detailIssueId !== null}
       >
@@ -593,9 +668,9 @@ export function ReviewIssuesTable() {
                   {String(detail.title ?? detail.summary ?? '无标题')}
                 </div>
                 {detail.description || detail.content ? (
-                  <p className="whitespace-pre-wrap text-foreground/90">
-                    {String(detail.description ?? detail.content)}
-                  </p>
+                  <FindingDescription
+                    content={String(detail.description ?? detail.content)}
+                  />
                 ) : null}
               </div>
 
@@ -641,17 +716,38 @@ export function ReviewIssuesTable() {
                     <GitMerge className="size-3.5" />
                     合并重复问题（管理员）
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      aria-label="快速选择当前页主问题"
+                      className="h-8 max-w-60 rounded-md border border-input bg-surface px-2 text-xs"
+                      onChange={(e) => {
+                        if (e.target.value) setMergeTargetId(e.target.value);
+                      }}
+                      value=""
+                    >
+                      <option value="">从本页候选主问题选择…</option>
+                      {items
+                        .filter((cand) => cand.id !== detailIssueId)
+                        .map((cand) => (
+                          <option key={cand.id} value={String(cand.id)}>
+                            #{cand.id} ·{' '}
+                            {(cand.content ?? cand.title ?? cand.path).slice(
+                              0,
+                              28,
+                            )}
+                          </option>
+                        ))}
+                    </select>
                     <Input
                       aria-label="目标主问题 ID"
-                      className="h-8 w-44 text-xs"
+                      className="h-8 w-36 text-xs"
                       onChange={(e) => setMergeTargetId(e.target.value)}
                       placeholder="输入主问题 ID，如 42"
                       value={mergeTargetId}
                     />
                     <Button
                       disabled={mergeIssue.isPending || !mergeTargetId.trim()}
-                      onClick={() => void handleMerge()}
+                      onClick={requestMerge}
                       size="sm"
                       variant="outline"
                     >
@@ -751,6 +847,83 @@ export function ReviewIssuesTable() {
           ) : null}
         </SheetContent>
       </Sheet>
+
+      {/* 批量状态更新确认弹窗 */}
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) setBatchConfirmStatus(null);
+        }}
+        open={Boolean(batchConfirmStatus)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              批量更新 {selectedTargets.length} 条问题为「
+              {batchConfirmStatus ? STATUS_LABEL[batchConfirmStatus] : ''}」？
+            </DialogTitle>
+            <DialogDescription>
+              可附带一条统一的处理备注记入每条问题的流转时间线。
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            aria-label="批量处理备注"
+            onChange={(e) => setBatchNote(e.target.value)}
+            placeholder="填写统一处理备注（可选）"
+            value={batchNote}
+          />
+          <DialogFooter>
+            <Button
+              onClick={() => setBatchConfirmStatus(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={batchUpdate.isPending}
+              onClick={() => void confirmBatchStatus()}
+              type="button"
+            >
+              确认批量更新
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 重复问题合并确认弹窗 */}
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) setMergeConfirmTarget(null);
+        }}
+        open={Boolean(mergeConfirmTarget)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              将问题 #{detailIssueId} 合并到主问题 #{mergeConfirmTarget}？
+            </DialogTitle>
+            <DialogDescription>
+              合并后当前问题状态将变为「已合并」，所有命中记录归入主问题。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setMergeConfirmTarget(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={mergeIssue.isPending}
+              onClick={() => void confirmMerge()}
+              type="button"
+            >
+              确认合并
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

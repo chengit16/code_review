@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { RefreshCw, RotateCcw } from 'lucide-react';
+import { RefreshCw, RotateCcw, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
@@ -9,6 +9,14 @@ import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -36,6 +44,16 @@ const STATUS_TABS = [
   { value: 'done', label: '已完成' },
   { value: 'needs_attention', label: '需关注' },
 ] as const;
+
+const EVENT_STATUS_LABELS: Record<string, string> = {
+  queued: '排队中',
+  running: '处理中',
+  done: '已完成',
+  processed: '已完成',
+  needs_attention: '需关注',
+  failed: '失败',
+  skipped: '已跳过',
+};
 
 function parseParams(params: URLSearchParams): EventSearchParams {
   const repoId = params.get('repository_id');
@@ -70,6 +88,12 @@ export function EventsTable() {
   const session = useWorkspaceSession();
 
   const [mrDraft, setMrDraft] = useState(searchParams.get('mr_iid') ?? '');
+  const [sinceDraft, setSinceDraft] = useState(searchParams.get('since') ?? '');
+  const [untilDraft, setUntilDraft] = useState(searchParams.get('until') ?? '');
+  const [confirmAction, setConfirmAction] = useState<{
+    kind: 'retry' | 'full';
+    id: number;
+  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -94,33 +118,28 @@ export function EventsTable() {
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }
 
-  async function handleRetry(id: number) {
-    if (!window.confirm(`确认重试处理事件 #${id}？`)) return;
+  async function executeConfirmedAction() {
+    if (!confirmAction) return;
+    const { kind, id } = confirmAction;
+    setConfirmAction(null);
     setNotice(null);
     setErrorMsg(null);
     try {
-      await retryEvent.mutateAsync(id);
-      setNotice(`已提交事件 #${id} 重试`);
+      if (kind === 'retry') {
+        await retryEvent.mutateAsync(id);
+        setNotice(`已提交事件 #${id} 重试`);
+      } else {
+        await fullReviewEvent.mutateAsync(id);
+        setNotice(`已对事件 #${id} 发起完整重审`);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '重试事件失败');
-    }
-  }
-
-  async function handleFullReview(id: number) {
-    if (
-      !window.confirm(
-        `确认对事件 #${id} 触发完整重审？将重新拉取 diff 并调用模型。`,
-      )
-    ) {
-      return;
-    }
-    setNotice(null);
-    setErrorMsg(null);
-    try {
-      await fullReviewEvent.mutateAsync(id);
-      setNotice(`已对事件 #${id} 发起完整重审`);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '发起完整重审失败');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : kind === 'retry'
+            ? '重试事件失败'
+            : '发起完整重审失败',
+      );
     }
   }
 
@@ -159,17 +178,22 @@ export function EventsTable() {
           })}
         </div>
 
-        <Button
-          disabled={eventsQuery.isFetching}
-          onClick={() => void eventsQuery.refetch()}
-          size="sm"
-          variant="outline"
-        >
-          <RefreshCw
-            className={`mr-1.5 size-3.5 ${eventsQuery.isFetching ? 'animate-spin' : ''}`}
-          />
-          刷新
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button asChild size="sm" variant="outline">
+            <Link href="/jobs">去任务页补审 MR</Link>
+          </Button>
+          <Button
+            disabled={eventsQuery.isFetching}
+            onClick={() => void eventsQuery.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            <RefreshCw
+              className={`mr-1.5 size-3.5 ${eventsQuery.isFetching ? 'animate-spin' : ''}`}
+            />
+            刷新
+          </Button>
+        </div>
       </div>
 
       {notice ? (
@@ -196,6 +220,10 @@ export function EventsTable() {
                 next.delete('page');
                 if (mrDraft.trim()) next.set('mr_iid', mrDraft.trim());
                 else next.delete('mr_iid');
+                if (sinceDraft) next.set('since', sinceDraft);
+                else next.delete('since');
+                if (untilDraft) next.set('until', untilDraft);
+                else next.delete('until');
               });
             }}
           >
@@ -227,6 +255,22 @@ export function EventsTable() {
               value={mrDraft}
             />
 
+            <Input
+              aria-label="起始日期"
+              className="h-9 w-34 text-xs"
+              onChange={(e) => setSinceDraft(e.target.value)}
+              type="date"
+              value={sinceDraft}
+            />
+
+            <Input
+              aria-label="结束日期"
+              className="h-9 w-34 text-xs"
+              onChange={(e) => setUntilDraft(e.target.value)}
+              type="date"
+              value={untilDraft}
+            />
+
             <label className="flex items-center gap-1.5 text-xs text-muted">
               <input
                 checked={searchParams.get('actionable_only') === 'true'}
@@ -245,7 +289,69 @@ export function EventsTable() {
             <Button size="sm" type="submit" variant="secondary">
               查询
             </Button>
+            {searchParams.toString() ? (
+              <Button
+                onClick={() => {
+                  setMrDraft('');
+                  setSinceDraft('');
+                  setUntilDraft('');
+                  router.replace(pathname, { scroll: false });
+                }}
+                size="sm"
+                type="button"
+                variant="ghost"
+              >
+                重置
+              </Button>
+            ) : null}
           </form>
+
+          {(() => {
+            const chips: Array<{ key: string; label: string; value: string }> =
+              [];
+            const repoVal = searchParams.get('repository_id');
+            if (repoVal) {
+              const name =
+                repositories.find((r) => String(r.id) === repoVal)?.name ??
+                `#${repoVal}`;
+              chips.push({ key: 'repository_id', label: '项目', value: name });
+            }
+            const mrVal = searchParams.get('mr_iid');
+            if (mrVal)
+              chips.push({ key: 'mr_iid', label: 'MR', value: `!${mrVal}` });
+            const sinceVal = searchParams.get('since');
+            if (sinceVal)
+              chips.push({ key: 'since', label: '起始', value: sinceVal });
+            const untilVal = searchParams.get('until');
+            if (untilVal)
+              chips.push({ key: 'until', label: '结束', value: untilVal });
+            if (chips.length === 0) return null;
+            return (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {chips.map((chip) => (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/40 px-2 py-0.5 text-foreground"
+                    key={chip.key}
+                  >
+                    {chip.label}：{chip.value}
+                    <button
+                      aria-label={`移除${chip.label}筛选`}
+                      className="text-muted hover:text-foreground"
+                      onClick={() =>
+                        updateUrl((next) => {
+                          next.delete(chip.key);
+                          next.delete('page');
+                        })
+                      }
+                      type="button"
+                    >
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
 
           {eventsQuery.isPending ? (
             <Skeleton className="h-24 w-full" />
@@ -314,17 +420,25 @@ export function EventsTable() {
                           {sha ? sha.slice(0, 8) : '—'}
                         </TableCell>
                         <TableCell>
-                          <Badge
-                            variant={
-                              status === 'done' || status === 'processed'
-                                ? 'success'
-                                : needsAttention
-                                  ? 'destructive'
-                                  : 'secondary'
-                            }
-                          >
-                            {status}
-                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge
+                              variant={
+                                status === 'done' || status === 'processed'
+                                  ? 'success'
+                                  : needsAttention
+                                    ? 'destructive'
+                                    : 'secondary'
+                              }
+                            >
+                              {EVENT_STATUS_LABELS[status] ?? status}
+                            </Badge>
+                            {typeof ev.attempts === 'number' &&
+                            ev.attempts > 1 ? (
+                              <span className="text-[11px] text-muted">
+                                {ev.attempts} 次
+                              </span>
+                            ) : null}
+                          </div>
                         </TableCell>
                         <TableCell className="font-mono text-xs">
                           {latestJobId ? (
@@ -349,7 +463,9 @@ export function EventsTable() {
                             <div className="flex justify-end gap-1.5">
                               <Button
                                 disabled={retryEvent.isPending}
-                                onClick={() => void handleRetry(id)}
+                                onClick={() =>
+                                  setConfirmAction({ kind: 'retry', id })
+                                }
                                 size="sm"
                                 variant="outline"
                               >
@@ -358,7 +474,9 @@ export function EventsTable() {
                               </Button>
                               <Button
                                 disabled={fullReviewEvent.isPending}
-                                onClick={() => void handleFullReview(id)}
+                                onClick={() =>
+                                  setConfirmAction({ kind: 'full', id })
+                                }
                                 size="sm"
                                 variant="outline"
                               >
@@ -405,6 +523,44 @@ export function EventsTable() {
           </div>
         </CardContent>
       </Card>
+
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) setConfirmAction(null);
+        }}
+        open={Boolean(confirmAction)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {confirmAction?.kind === 'full'
+                ? `确认对事件 #${confirmAction.id} 触发完整重审？`
+                : `确认重试处理事件 #${confirmAction?.id}？`}
+            </DialogTitle>
+            <DialogDescription>
+              {confirmAction?.kind === 'full'
+                ? '将重新拉取 diff 并调用模型进行完整代码评审，可能产生模型调用费用。'
+                : '将重新排队处理该事件并尝试恢复中断流程。'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setConfirmAction(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={retryEvent.isPending || fullReviewEvent.isPending}
+              onClick={() => void executeConfirmedAction()}
+              type="button"
+            >
+              确认执行
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

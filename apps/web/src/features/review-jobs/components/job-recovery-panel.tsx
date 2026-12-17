@@ -365,6 +365,25 @@ export function JobRecoveryPanel({
                   type="number"
                   value={tokenBudget}
                 />
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {[
+                    { label: '60k', value: '60000' },
+                    { label: '120k', value: '120000' },
+                    { label: '240k', value: '240000' },
+                  ].map((preset) => (
+                    <Button
+                      key={preset.value}
+                      onClick={() => setTokenBudget(preset.value)}
+                      size="sm"
+                      type="button"
+                      variant={
+                        tokenBudget === preset.value ? 'default' : 'outline'
+                      }
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
               </div>
             </div>
             <DialogFooter>
