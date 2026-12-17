@@ -56,6 +56,7 @@ import {
   reviewJobsRepositoriesQuery,
   type TaskNeighborsQueryParams,
 } from '../api/queries';
+import { JobAgentComparisonPanel } from './job-agent-comparison-panel';
 import { type GitlabGateInfo, JobGatePanel } from './job-gate-panel';
 import { JobRecoveryPanel } from './job-recovery-panel';
 
@@ -1128,29 +1129,15 @@ export function JobDetailView({ jobId }: { jobId: number }) {
             </div>
           ) : null}
 
-          {/* Tab 2: 双评审对比（S7 将完整接入 AgentComparisonPanel） */}
+          {/* Tab 2: 双评审对比 */}
           {activeTab === 'comparison' ? (
-            <Card id="job-agent-comparison">
-              <CardHeader className="flex flex-row items-center justify-between gap-2">
-                <CardTitle className="text-sm">自建 Agent 双评审对比</CardTitle>
-                <Button asChild size="sm" variant="outline">
-                  <Link href="/agent">打开自建 Agent 中心</Link>
-                </Button>
-              </CardHeader>
-              <CardContent className="space-y-2 text-xs text-muted">
-                <p>
-                  本标签用于对照基线 OCR 评审与自建 Agent
-                  评审的逐条发现、影子历史版本及能力轨迹证据。
-                </p>
-                <Button
-                  onClick={() => selectTab('result')}
-                  size="sm"
-                  variant="secondary"
-                >
-                  切回主结论与发现
-                </Button>
-              </CardContent>
-            </Card>
+            <JobAgentComparisonPanel
+              canManagePilot={session.canEdit}
+              canOperate={session.canOperate}
+              jobId={jobId}
+              onViewResult={() => selectTab('result')}
+              sourceAttempt={attempts}
+            />
           ) : null}
 
           {/* Tab 3: 执行与费用 */}

@@ -588,6 +588,112 @@ async function installWorkbenchMocks(page: Page) {
       return;
     }
 
+    if (pathname === '/api/agent-capabilities') {
+      await route.fulfill(
+        jsonResponse({
+          default_scheme_id: 1,
+          schemes: [
+            {
+              id: 1,
+              name: '存量安全审查基线 v1',
+              published: true,
+              is_default: true,
+            },
+          ],
+          skills: [
+            {
+              id: 10,
+              name: 'sql-guard',
+              pattern: '**/*.ts',
+              body: '检查 SQL 拼接注入风险',
+            },
+          ],
+          services: [],
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/agent/shadow-settings') {
+      await route.fulfill(jsonResponse({ auto_shadow_enabled: true }));
+      return;
+    }
+
+    if (pathname === '/api/agent/evolution/dashboard') {
+      await route.fulfill(
+        jsonResponse({ parity_rate: '92.5%', total_samples: 18 }),
+      );
+      return;
+    }
+
+    if (
+      pathname === '/api/agent/evolution/runs' ||
+      pathname === '/api/agent/evolution/samples'
+    ) {
+      await route.fulfill(jsonResponse([]));
+      return;
+    }
+
+    if (pathname === '/api/jobs/99/agent-comparisons') {
+      await route.fulfill(
+        jsonResponse({
+          pilot_enabled: false,
+          items: [{ id: 501, status: 'completed' }],
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/jobs/99/agent-comparisons/501') {
+      await route.fulfill(
+        jsonResponse({
+          id: 501,
+          status: 'completed',
+          ocr: {
+            findings: [
+              { id: 'o1', path: 'src/query.ts', title: 'SQL 拼接风险' },
+            ],
+          },
+          agent: {
+            findings: [
+              { id: 'a1', path: 'src/query.ts', title: '禁止 $queryRawUnsafe' },
+            ],
+          },
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/review-rules') {
+      await route.fulfill(
+        jsonResponse({
+          global: {
+            include: ['src/**/*'],
+            exclude: [],
+            rules: [
+              {
+                path: 'src/**/*.ts',
+                rule: '严格类型检查',
+                merge_system_rule: true,
+              },
+            ],
+          },
+          repositories: [],
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/review-rules/global/revisions') {
+      await route.fulfill(jsonResponse([]));
+      return;
+    }
+
+    if (pathname === '/api/config-history-search') {
+      await route.fulfill(jsonResponse({ items: [], total: 0 }));
+      return;
+    }
+
     if (pathname === '/api/operations/performance') {
       await route.fulfill(jsonResponse({ window: '24h', p50_seconds: 12 }));
       return;
@@ -693,8 +799,25 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     ).toBeVisible();
     await page.getByRole('link', { name: '详情' }).first().click();
     await expect(page.getByRole('heading', { name: /任务 #99/ })).toBeVisible();
+    await page.getByRole('tab', { name: /双评审对比/ }).click();
+    await expect(page.getByText('禁止 $queryRawUnsafe')).toBeVisible();
     await page.getByRole('tab', { name: /文件与历史/ }).click();
     await expect(page.getByText('变更文件清单')).toBeVisible();
+
+    await page.goto('/agent');
+    await expect(page.getByText('存量安全审查基线 v1')).toBeVisible();
+    await page.getByRole('tab', { name: '能力库 (Skill / MCP)' }).click();
+    await expect(page.getByText('sql-guard')).toBeVisible();
+    await page.getByRole('tab', { name: 'Mastra v2 引擎' }).click();
+    await expect(page.getByText('默认安全审查方案')).toBeVisible();
+
+    await page.goto('/review-rules');
+    await expect(page.locator('input[value="src/**/*.ts"]')).toBeVisible();
+
+    await page.goto('/config-history');
+    await expect(
+      page.getByRole('heading', { name: '配置历史', exact: true }),
+    ).toBeVisible();
 
     await page.goto('/repositories');
     await page.getByRole('button', { name: '新增仓库' }).click();
