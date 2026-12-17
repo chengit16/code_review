@@ -33,9 +33,7 @@ import { createUserFormSchema } from '../schema';
 export function UsersPanel() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<'admin' | 'developer' | 'viewer'>(
-    'developer',
-  );
+  const [role, setRole] = useState<'admin' | 'reviewer' | 'reader'>('reviewer');
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -133,7 +131,7 @@ export function UsersPanel() {
                   <Input
                     id="user-password"
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="至少 6 位"
+                    placeholder="至少 12 位"
                     type="password"
                     value={password}
                   />
@@ -149,14 +147,12 @@ export function UsersPanel() {
                     className="flex h-9 w-full rounded-md border border-border bg-bg px-3 text-sm"
                     id="user-role"
                     onChange={(e) =>
-                      setRole(
-                        e.target.value as 'admin' | 'developer' | 'viewer',
-                      )
+                      setRole(e.target.value as 'admin' | 'reviewer' | 'reader')
                     }
                     value={role}
                   >
-                    <option value="developer">developer</option>
-                    <option value="viewer">viewer</option>
+                    <option value="reviewer">reviewer</option>
+                    <option value="reader">reader</option>
                     <option value="admin">admin</option>
                   </select>
                 </div>

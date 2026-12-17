@@ -1,15 +1,14 @@
 import { queryOptions } from '@tanstack/react-query';
 import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import {
+  getLdapSettingsApiAuthLdapGet,
   listModelProfilesApiModelProfilesGet,
   listNotificationTargetsApiNotificationTargetsGet,
-  listReviewRulesApiReviewRulesGet,
+  listUsersApiAuthUsersGet,
+  modeApiAuthModeGet,
+  modelUsageApiModelProfileUsageGet,
+  readConfigApiFeedbackConfigGet,
 } from '@/lib/legacy-api-client';
-import {
-  modelProfileListSchema,
-  notificationTargetListSchema,
-  reviewRuleListSchema,
-} from '../schema';
 import { systemSettingsKeys } from './keys';
 
 export const modelProfilesQuery = (client: LegacyClient = legacyApiClient) =>
@@ -19,10 +18,23 @@ export const modelProfilesQuery = (client: LegacyClient = legacyApiClient) =>
       const { data, error } = await listModelProfilesApiModelProfilesGet({
         client,
       });
-      if (error !== undefined || data === undefined) {
-        throw error ?? new Error('模型档案响应为空');
-      }
-      return modelProfileListSchema.parse(data);
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
+    },
+    retry: false,
+  });
+
+export const modelProfileUsageQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: systemSettingsKeys.modelUsage(),
+    queryFn: async () => {
+      const { data, error } = await modelUsageApiModelProfileUsageGet({
+        client,
+      });
+      if (error !== undefined || data === undefined) return {};
+      return data as Record<string, unknown>;
     },
     retry: false,
   });
@@ -31,29 +43,58 @@ export const notificationTargetsQuery = (
   client: LegacyClient = legacyApiClient,
 ) =>
   queryOptions({
-    queryKey: systemSettingsKeys.notifications(),
+    queryKey: systemSettingsKeys.feishu(),
     queryFn: async () => {
       const { data, error } =
         await listNotificationTargetsApiNotificationTargetsGet({ client });
-      if (error !== undefined || data === undefined) {
-        throw error ?? new Error('通知目标响应为空');
-      }
-      return notificationTargetListSchema.parse(data);
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
     },
     retry: false,
   });
 
-export const reviewRulesQuery = (client: LegacyClient = legacyApiClient) =>
+export const feedbackConfigQuery = (client: LegacyClient = legacyApiClient) =>
   queryOptions({
-    queryKey: systemSettingsKeys.rules(),
+    queryKey: systemSettingsKeys.feedbackConfig(),
     queryFn: async () => {
-      const { data, error } = await listReviewRulesApiReviewRulesGet({
-        client,
-      });
-      if (error !== undefined || data === undefined) {
-        throw error ?? new Error('评审规则响应为空');
-      }
-      return reviewRuleListSchema.parse(data);
+      const { data, error } = await readConfigApiFeedbackConfigGet({ client });
+      if (error !== undefined || data === undefined) return null;
+      return data as Record<string, unknown>;
+    },
+    retry: false,
+  });
+
+export const settingsAuthModeQuery = (client: LegacyClient = legacyApiClient) =>
+  queryOptions({
+    queryKey: systemSettingsKeys.authMode(),
+    queryFn: async () => {
+      const { data, error } = await modeApiAuthModeGet({ client });
+      if (error !== undefined || data === undefined) return null;
+      return data as Record<string, unknown>;
+    },
+    retry: false,
+  });
+
+export const settingsAuthUsersQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: systemSettingsKeys.authUsers(),
+    queryFn: async () => {
+      const { data, error } = await listUsersApiAuthUsersGet({ client });
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
+    },
+    retry: false,
+  });
+
+export const settingsAuthLdapQuery = (client: LegacyClient = legacyApiClient) =>
+  queryOptions({
+    queryKey: systemSettingsKeys.authLdap(),
+    queryFn: async () => {
+      const { data, error } = await getLdapSettingsApiAuthLdapGet({ client });
+      if (error !== undefined || data === undefined) return null;
+      return data as Record<string, unknown>;
     },
     retry: false,
   });

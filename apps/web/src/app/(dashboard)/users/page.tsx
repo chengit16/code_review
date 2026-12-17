@@ -1,12 +1,8 @@
-import { UsersPanel } from '@/features/users/components/users-panel';
+import { redirect } from 'next/navigation';
 
 export const dynamic = 'force-dynamic';
 
-export default function UsersPage() {
-  return (
-    <main className="space-y-6">
-      <h1 className="text-2xl font-bold tracking-tight">用户与权限</h1>
-      <UsersPanel />
-    </main>
-  );
+/** 1:1 对齐 8781 路由：/users 统一收口至系统设置「访问权限与 OpenLDAP」标签。 */
+export default function UsersRedirectPage() {
+  redirect('/settings?tab=users');
 }

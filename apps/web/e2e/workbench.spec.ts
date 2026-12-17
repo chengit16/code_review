@@ -571,9 +571,15 @@ async function installWorkbenchMocks(page: Page) {
       pathname === '/api/audit-logs' ||
       pathname === '/api/config-history' ||
       pathname === '/api/model-profiles' ||
-      pathname === '/api/feishu-targets'
+      pathname === '/api/feishu-targets' ||
+      pathname === '/api/notification-targets'
     ) {
       await route.fulfill(jsonResponse([]));
+      return;
+    }
+
+    if (pathname === '/api/model-profile-usage') {
+      await route.fulfill(jsonResponse({}));
       return;
     }
 

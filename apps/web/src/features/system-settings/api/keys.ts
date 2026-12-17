@@ -1,6 +1,10 @@
 export const systemSettingsKeys = {
   all: ['system-settings'] as const,
   models: () => ['system-settings', 'models'] as const,
-  notifications: () => ['system-settings', 'notifications'] as const,
-  rules: () => ['system-settings', 'rules'] as const,
+  modelUsage: () => ['system-settings', 'model-usage'] as const,
+  feishu: () => ['system-settings', 'feishu'] as const,
+  feedbackConfig: () => ['system-settings', 'feedback-config'] as const,
+  authMode: () => ['system-settings', 'auth-mode'] as const,
+  authUsers: () => ['system-settings', 'auth-users'] as const,
+  authLdap: () => ['system-settings', 'auth-ldap'] as const,
 };

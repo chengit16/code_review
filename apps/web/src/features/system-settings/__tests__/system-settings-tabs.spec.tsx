@@ -1,10 +1,28 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SystemSettingsTabs } from '../components/system-settings-tabs';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  usePathname: () => '/settings',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+vi.mock('@/components/layout/workspace-shell', () => ({
+  useWorkspaceSession: () => ({
+    mode: 'dev',
+    role: 'admin',
+    canEdit: true,
+    canOperate: true,
+    canDelete: true,
+    canFeedback: true,
+    username: 'admin',
+  }),
+}));
 
 vi.mock('@/lib/legacy-api-client', () => ({
   listModelProfilesApiModelProfilesGet: vi.fn().mockResolvedValue({
@@ -14,22 +32,58 @@ vi.mock('@/lib/legacy-api-client', () => ({
         name: '生产主模型',
         provider: 'openai',
         model: 'gpt-5.4',
-        reasoning_effort: 'high',
         is_active: true,
       },
     ],
     error: undefined,
   }),
+  modelUsageApiModelProfileUsageGet: vi.fn().mockResolvedValue({
+    data: { '1': 3 },
+    error: undefined,
+  }),
   listNotificationTargetsApiNotificationTargetsGet: vi.fn().mockResolvedValue({
-    data: [{ id: 2, name: '研发群飞书机器人', kind: 'feishu', enabled: true }],
+    data: [{ id: 2, name: '研发群飞书机器人' }],
     error: undefined,
   }),
-  listReviewRulesApiReviewRulesGet: vi.fn().mockResolvedValue({
-    data: [{ id: 3, repository_id: null, content: { strict: true } }],
+  readConfigApiFeedbackConfigGet: vi.fn().mockResolvedValue({
+    data: { enabled: false },
     error: undefined,
   }),
+  modeApiAuthModeGet: vi.fn().mockResolvedValue({
+    data: { mode: 'dev' },
+    error: undefined,
+  }),
+  listUsersApiAuthUsersGet: vi.fn().mockResolvedValue({
+    data: [{ id: 1, username: 'admin', role: 'admin' }],
+    error: undefined,
+  }),
+  getLdapSettingsApiAuthLdapGet: vi.fn().mockResolvedValue({
+    data: { enabled: false },
+    error: undefined,
+  }),
+  createModelProfileApiModelProfilesPost: vi.fn(),
+  updateModelProfileApiModelProfilesProfileIdPatch: vi.fn(),
+  deleteModelProfileApiModelProfilesProfileIdDelete: vi.fn(),
   activateModelProfileApiModelProfilesProfileIdActivatePost: vi.fn(),
+  getModelCatalogApiModelCatalogPost: vi.fn(),
+  enqueueConnectionCheckApiConnectionChecksPost: vi.fn(),
+  createNotificationTargetApiNotificationTargetsPost: vi.fn(),
+  updateNotificationTargetApiNotificationTargetsTargetIdPatch: vi.fn(),
+  deleteNotificationTargetApiNotificationTargetsTargetIdDelete: vi.fn(),
+  saveConfigApiFeedbackConfigPut: vi.fn(),
+  testConfigApiFeedbackConfigTestPost: vi.fn(),
+  testLocalConfigApiFeedbackConfigTestLocalPost: vi.fn(),
+  changeModeApiAuthModePut: vi.fn(),
+  createUserApiAuthUsersPost: vi.fn(),
+  updateUserApiAuthUsersUserIdPatch: vi.fn(),
+  deleteUserApiAuthUsersUserIdDelete: vi.fn(),
+  putLdapSettingsApiAuthLdapPut: vi.fn(),
+  postLdapTestApiAuthLdapTestPost: vi.fn(),
 }));
+
+afterEach(() => {
+  cleanup();
+});
 
 function renderWithQuery(ui: ReactNode) {
   const client = new QueryClient({
@@ -41,12 +95,17 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('SystemSettingsTabs', () => {
-  it('展示模型档案、通知与规则计数及生效模型', async () => {
+  it('展示四标签系统设置并渲染默认启用评审模型', async () => {
     renderWithQuery(<SystemSettingsTabs />);
 
     expect(await screen.findByText('生产主模型')).toBeInTheDocument();
-    expect(screen.getByText('当前生效')).toBeInTheDocument();
-    expect(screen.getByText('飞书通知（1）')).toBeInTheDocument();
-    expect(screen.getByText('评审规则（1）')).toBeInTheDocument();
+    expect(screen.getByText('默认启用')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '飞书通知' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('tab', { name: '优化反馈联动' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('tab', { name: '访问权限与 OpenLDAP' }),
+    ).toBeInTheDocument();
   });
 });

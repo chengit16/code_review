@@ -14,9 +14,12 @@ export const userItemSchema = z
 export const userListSchema = z.array(userItemSchema);
 
 export const createUserFormSchema = z.object({
-  username: z.string().trim().min(2, '用户名至少 2 位').max(64),
-  password: z.string().min(6, '初始密码至少 6 位').max(128),
-  role: z.enum(['admin', 'developer', 'viewer']),
+  username: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9._-]{3,64}$/, '用户名需为 3~64 位字母数字或 ._-'),
+  password: z.string().min(12, '初始密码至少 12 位').max(128),
+  role: z.enum(['admin', 'reviewer', 'reader']),
 });
 
 export type UserItem = z.infer<typeof userItemSchema>;
