@@ -1,10 +1,28 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FeedbackWorkbench } from '../components/feedback-workbench';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  usePathname: () => '/feedback',
+  useSearchParams: () => new URLSearchParams(),
+}));
+
+vi.mock('@/components/layout/workspace-shell', () => ({
+  useWorkspaceSession: () => ({
+    mode: 'dev',
+    role: 'admin',
+    canEdit: true,
+    canOperate: true,
+    canDelete: true,
+    canFeedback: true,
+    username: 'admin',
+  }),
+}));
 
 vi.mock('@/lib/legacy-api-client', () => ({
   listIssuesApiFeedbackGet: vi.fn().mockResolvedValue({
@@ -16,30 +34,31 @@ vi.mock('@/lib/legacy-api-client', () => ({
           kind: 'optimization',
           module: '评审发现',
           priority: 'P1',
-          status: 'open',
+          status: 'pending_review',
         },
       ],
       total: 1,
+      status_counts: { total: 1, pending_review: 1 },
     },
     error: undefined,
   }),
-  reviewFeedbackSummaryApiReviewFeedbackSummaryGet: vi.fn().mockResolvedValue({
-    data: [
-      {
-        repository_name: 'seakoi/api',
-        helpful: 12,
-        false_positive: 2,
-        ignored: 1,
-      },
-    ],
+  listTargetsApiFeedbackTargetsGet: vi.fn().mockResolvedValue({
+    data: { platform_enabled: true, repositories: [] },
     error: undefined,
   }),
-  effectivenessApiReviewEffectivenessGet: vi.fn().mockResolvedValue({
-    data: { window_days: 14, coverage_rate: 0.96 },
-    error: undefined,
-  }),
+  readIssueApiFeedbackIssueIdGet: vi.fn(),
   createIssueApiFeedbackPost: vi.fn(),
+  reviewIssueApiFeedbackIssueIdReviewPost: vi.fn(),
+  advanceProgressApiFeedbackIssueIdProgressPost: vi.fn(),
+  postCommentApiFeedbackIssueIdCommentsPost: vi.fn(),
+  retryAutomationApiFeedbackIssueIdAutomationRetryPost: vi.fn(),
+  reviewFeedbackSummaryApiReviewFeedbackSummaryGet: vi.fn(),
+  effectivenessApiReviewEffectivenessGet: vi.fn(),
 }));
+
+afterEach(() => {
+  cleanup();
+});
 
 function renderWithQuery(ui: ReactNode) {
   const client = new QueryClient({
@@ -51,11 +70,12 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('FeedbackWorkbench', () => {
-  it('渲染反馈列表并在空表单提交时触发校验告警', async () => {
+  it('渲染反馈列表并在打开弹窗空表单提交时触发校验告警', async () => {
     renderWithQuery(<FeedbackWorkbench />);
 
     expect(await screen.findByText('希望减少空行误报')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '提交反馈' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认提交' }));
     expect(screen.getByRole('alert')).toHaveTextContent(
       '反馈标题至少 2 个字符',
     );

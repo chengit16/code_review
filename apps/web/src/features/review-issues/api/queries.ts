@@ -3,6 +3,7 @@ import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import {
   issueDetailApiReviewIssuesIssueIdGet,
   listIssuesApiReviewIssuesGet,
+  listRepositoriesApiRepositoriesGet,
 } from '@/lib/legacy-api-client';
 import { reviewIssuesListResponseSchema } from '../schema';
 import { type IssuesFilterKey, reviewIssuesKeys } from './keys';
@@ -19,8 +20,12 @@ export const reviewIssuesListQuery = (
         query: {
           ...(filter.status === 'all' ? {} : { status: filter.status }),
           ...(filter.severity === 'all' ? {} : { severity: filter.severity }),
+          ...(filter.repositoryId && /^\d+$/.test(filter.repositoryId)
+            ? { repository_id: Number(filter.repositoryId) }
+            : {}),
+          ...(filter.q.trim().length > 0 ? { q: filter.q.trim() } : {}),
           page: filter.page,
-          page_size: 20,
+          page_size: filter.pageSize,
         },
       });
       if (error !== undefined || data === undefined) {
@@ -45,7 +50,31 @@ export const reviewIssueDetailQuery = (
       if (error !== undefined || data === undefined) {
         throw error ?? new Error('问题详情响应为空');
       }
-      return data;
+      return data as Record<string, unknown>;
     },
+    retry: false,
+  });
+
+export const reviewIssuesRepositoriesQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: reviewIssuesKeys.repositories(),
+    queryFn: async () => {
+      const { data, error } = await listRepositoriesApiRepositoriesGet({
+        client,
+      });
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data
+        .filter(
+          (item): item is { id: number; name: string } =>
+            typeof item === 'object' &&
+            item !== null &&
+            typeof (item as Record<string, unknown>).id === 'number' &&
+            typeof (item as Record<string, unknown>).name === 'string',
+        )
+        .map((item) => ({ id: item.id, name: item.name }));
+    },
+    staleTime: 60_000,
     retry: false,
   });

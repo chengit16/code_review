@@ -30,10 +30,16 @@ export const feedbackIssueItemSchema = z
   })
   .passthrough();
 
-export const feedbackListResponseSchema = z.object({
-  items: z.array(feedbackIssueItemSchema).default([]),
-  total: z.number().default(0),
-});
+export const feedbackListResponseSchema = z
+  .object({
+    items: z.array(feedbackIssueItemSchema).default([]),
+    total: z.number().default(0),
+    page: z.number().default(1),
+    page_size: z.number().default(20),
+    status_counts: z.record(z.string(), z.number()).optional(),
+    counts: z.record(z.string(), z.number()).optional(),
+  })
+  .passthrough();
 
 export const feedbackSummaryItemSchema = z
   .object({

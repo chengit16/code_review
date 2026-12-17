@@ -1,8 +1,18 @@
 export interface FindingsFilterKey {
   handling: 'all' | 'pending' | 'handled';
+  feedback:
+    | 'all'
+    | 'helpful'
+    | 'false_positive'
+    | 'ignored'
+    | 'fixed'
+    | 'unmarked';
   severity: string;
+  repositoryId: string;
+  commitAuthor: string;
   q: string;
   page: number;
+  pageSize: number;
 }
 
 export const reviewFindingsKeys = {
@@ -12,10 +22,15 @@ export const reviewFindingsKeys = {
       'review-findings',
       'list',
       filter.handling,
+      filter.feedback,
       filter.severity,
+      filter.repositoryId,
+      filter.commitAuthor,
       filter.q,
       String(filter.page),
+      String(filter.pageSize),
     ] as const,
   detail: (findingId: string) =>
     ['review-findings', 'detail', findingId] as const,
+  repositories: () => ['review-findings', 'repositories'] as const,
 };

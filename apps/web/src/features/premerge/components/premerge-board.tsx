@@ -1,7 +1,8 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -47,12 +48,34 @@ function statusVariant(status: string | undefined) {
 
 /** 预合入评审列表与详情抽屉。 */
 export function PremergeBoard() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [keyword, setKeyword] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const bookmarkRaw = searchParams.get('review') ?? searchParams.get('id');
+  const bookmarkId =
+    bookmarkRaw && /^\d+$/.test(bookmarkRaw) ? Number(bookmarkRaw) : null;
+
   const listQuery = useQuery(premergeListQuery());
+  const bookmarkDetailQuery = useQuery({
+    ...premergeDetailQuery(bookmarkId ?? 0),
+    enabled: bookmarkId !== null,
+  });
+
+  useEffect(() => {
+    if (!bookmarkId || !bookmarkDetailQuery.data) return;
+    const record = bookmarkDetailQuery.data as Record<string, unknown>;
+    const linkedJobId = Number(record.review_job_id ?? record.job_id ?? 0);
+    if (linkedJobId > 0) {
+      router.replace(`/jobs/${linkedJobId}`);
+    } else {
+      setSelectedId(bookmarkId);
+    }
+  }, [bookmarkDetailQuery.data, bookmarkId, router]);
+
   const detailQuery = useQuery({
     ...premergeDetailQuery(selectedId ?? 0),
     enabled: selectedId !== null,

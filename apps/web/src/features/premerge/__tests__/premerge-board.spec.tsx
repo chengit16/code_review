@@ -1,9 +1,14 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PremergeBoard } from '../components/premerge-board';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 vi.mock('@/lib/legacy-api-client', () => ({
   listReviewsApiPremergeReviewsGet: vi.fn().mockResolvedValue({
@@ -25,6 +30,10 @@ vi.mock('@/lib/legacy-api-client', () => ({
   retryReviewApiPremergeReviewsReviewIdRetryPost: vi.fn(),
   cancelReviewApiPremergeReviewsReviewIdCancelPost: vi.fn(),
 }));
+
+afterEach(() => {
+  cleanup();
+});
 
 describe('PremergeBoard', () => {
   it('渲染预合入评审列表与门禁状态', async () => {
