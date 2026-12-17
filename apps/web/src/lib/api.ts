@@ -99,6 +99,17 @@ export function parseProblemDetails(error: unknown): ParsedProblem {
       fieldErrors,
     };
   }
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'detail' in error &&
+    typeof (error as { detail?: unknown }).detail === 'string'
+  ) {
+    return {
+      message: (error as { detail: string }).detail,
+      fieldErrors: {},
+    };
+  }
   if (error instanceof Error && error.message.length > 0) {
     return { message: error.message, fieldErrors: {} };
   }

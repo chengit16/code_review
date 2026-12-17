@@ -9,6 +9,7 @@ import {
   History,
   Layers,
   ListChecks,
+  LogIn,
   MessageSquareText,
   Radio,
   ServerCog,
@@ -78,6 +79,13 @@ export function DashboardNav() {
               </Link>
             );
           })}
+          <Link
+            className="ml-1 inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary/60"
+            href="/login"
+          >
+            <LogIn className="size-3.5" />
+            <span>登录</span>
+          </Link>
         </nav>
       </div>
     </header>
