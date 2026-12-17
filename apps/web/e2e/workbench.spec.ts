@@ -567,6 +567,32 @@ async function installWorkbenchMocks(page: Page) {
       return;
     }
 
+    if (pathname === '/api/event-search') {
+      await route.fulfill(
+        jsonResponse({
+          items: [
+            {
+              id: 88,
+              repository_name: 'seakoi/open-code-review',
+              event_type: 'merge_request',
+              commit_sha: 'a1b2c3d4e5f6',
+              status: 'done',
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 25,
+          status_counts: { total: 1, done: 1 },
+        }),
+      );
+      return;
+    }
+
+    if (pathname === '/api/operations/performance') {
+      await route.fulfill(jsonResponse({ window: '24h', p50_seconds: 12 }));
+      return;
+    }
+
     if (
       pathname === '/api/audit-logs' ||
       pathname === '/api/config-history' ||
@@ -646,10 +672,11 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       page.getByText('active_workers', { exact: true }),
     ).toBeVisible();
-    await page.getByRole('tab', { name: '调度器配置' }).click();
     await expect(
       page.getByText('max_concurrency', { exact: true }),
     ).toBeVisible();
+    await page.getByRole('tab', { name: '性能分析' }).click();
+    await expect(page.getByText(/性能与成本瓶颈快照/)).toBeVisible();
 
     await page.goto('/users');
     await expect(page.getByText('当前鉴权模式: local')).toBeVisible();

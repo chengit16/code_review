@@ -4,6 +4,7 @@ import { listAuditEvents } from '@/lib/api-client';
 import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import {
   configHistorySearchApiConfigHistorySearchGet,
+  type ListAuditLogsApiAuditLogsGetData,
   listAuditLogsApiAuditLogsGet,
 } from '@/lib/legacy-api-client';
 import {
@@ -11,6 +12,10 @@ import {
   legacyAuditResponseSchema,
 } from '../schema';
 import { auditLogsKeys, type ConfigHistoryKind } from './keys';
+
+export type LegacyAuditFilter = NonNullable<
+  ListAuditLogsApiAuditLogsGetData['query']
+>;
 
 export const v2AuditEventsQuery = (client: Client = apiClient) =>
   queryOptions({
@@ -28,16 +33,23 @@ export const v2AuditEventsQuery = (client: Client = apiClient) =>
     retry: false,
   });
 
-export const legacyAuditLogsQuery = (client: LegacyClient = legacyApiClient) =>
+export const legacyAuditLogsQuery = (
+  filter: LegacyAuditFilter = {},
+  client: LegacyClient = legacyApiClient,
+) =>
   queryOptions({
-    queryKey: auditLogsKeys.legacy(),
+    queryKey: [...auditLogsKeys.legacy(), JSON.stringify(filter)] as const,
     queryFn: async () => {
-      const { data, error } = await listAuditLogsApiAuditLogsGet({ client });
+      const { data, error } = await listAuditLogsApiAuditLogsGet({
+        client,
+        query: filter,
+      });
       if (error !== undefined || data === undefined) {
         throw error ?? new Error('存量审计日志响应为空');
       }
       return legacyAuditResponseSchema.parse(data);
     },
+    refetchInterval: 15_000,
     retry: false,
   });
 
