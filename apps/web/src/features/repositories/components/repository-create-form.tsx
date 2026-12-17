@@ -17,8 +17,14 @@ const createRepoSchema = z.object({
 });
 
 /** 新增接入仓库表单。 */
-export function RepositoryCreateForm() {
-  const [expanded, setExpanded] = useState(false);
+export function RepositoryCreateForm({
+  defaultExpanded = false,
+  onSuccess,
+}: {
+  defaultExpanded?: boolean;
+  onSuccess?: () => void;
+} = {}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [name, setName] = useState('');
   const [projectId, setProjectId] = useState('');
   const [gitlabUrl, setGitlabUrl] = useState('https://gitlab.example.com');
@@ -57,6 +63,7 @@ export function RepositoryCreateForm() {
       setProjectId('');
       setRemoteUrl('');
       setExpanded(false);
+      onSuccess?.();
     } catch (err) {
       setFormError(parseProblemDetails(err).message);
     }

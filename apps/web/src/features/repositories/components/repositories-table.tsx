@@ -1,25 +1,24 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { Plus, RefreshCw, Settings2, Trash2 } from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useMemo, useState } from 'react';
+import { useWorkspaceSession } from '@/components/layout/workspace-shell';
+import { CopyButton } from '@/components/shared/copy-button';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -29,204 +28,379 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { parseProblemDetails } from '@/lib/api';
+import {
+  useDeleteRepositoryMutation,
+  useUpdateRepositoryMutation,
+} from '../api/mutations';
 import {
   repositoriesListQuery,
-  repositoryEffectiveConfigQuery,
+  repositoryReadinessQuery,
+  serviceAddressesQuery,
 } from '../api/queries';
+import type { RepositoryItem } from '../schema';
+import {
+  type RepoConfigSection,
+  RepositoryConfigSheet,
+} from './repository-config-sheet';
+import { RepositoryCreateForm } from './repository-create-form';
 
-function RepositoryConfigSheet({
-  onOpenChange,
-  repositoryId,
-}: {
-  repositoryId: number | null;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const query = useQuery({
-    ...repositoryEffectiveConfigQuery(repositoryId ?? 0),
-    enabled: repositoryId !== null,
-  });
-
-  return (
-    <Sheet onOpenChange={onOpenChange} open={repositoryId !== null}>
-      <SheetContent className="max-w-2xl overflow-y-auto">
-        <SheetHeader>
-          <SheetTitle>
-            仓库生效配置 {repositoryId === null ? '' : `#${repositoryId}`}
-          </SheetTitle>
-          <SheetDescription>
-            当前项目实际继承与覆盖后的脱敏配置快照
-          </SheetDescription>
-        </SheetHeader>
-
-        {query.isPending ? (
-          <Skeleton className="h-40 w-full" />
-        ) : query.isError ? (
-          <div className="space-y-2 rounded-lg border border-danger/40 p-4">
-            <p className="text-sm text-danger" role="alert">
-              {parseProblemDetails(query.error).message}
-            </p>
-            <Button
-              onClick={() => query.refetch()}
-              size="sm"
-              variant="secondary"
-            >
-              重试
-            </Button>
-          </div>
-        ) : (
-          <pre className="overflow-x-auto rounded-lg border border-border bg-bg p-4 font-mono text-xs text-foreground">
-            {JSON.stringify(query.data, null, 2)}
-          </pre>
-        )}
-      </SheetContent>
-    </Sheet>
-  );
-}
-
-/** 存量 GitLab 仓库接入清单与生效配置查看面板。 */
+/** 仓库接入列表：全局 Webhook 回调复制条、就绪度轮询、筛选、行内启停、5 标签配置与删除。 */
 export function RepositoriesTable() {
-  const [keyword, setKeyword] = useState('');
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const query = useQuery(repositoriesListQuery());
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const session = useWorkspaceSession();
 
-  const q = keyword.trim().toLowerCase();
-  const items = (query.data ?? []).filter((repo) => {
-    if (q.length === 0) return true;
-    return [repo.name, repo.gitlab_project_path, repo.repo_url]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
-      .includes(q);
-  });
+  const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'enabled' | 'disabled'
+  >('all');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<RepositoryItem | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const listQuery = useQuery(repositoriesListQuery());
+  const readinessQuery = useQuery(repositoryReadinessQuery());
+  const addressesQuery = useQuery(serviceAddressesQuery());
+
+  const updateRepo = useUpdateRepositoryMutation();
+  const deleteRepo = useDeleteRepositoryMutation();
+
+  const items = listQuery.data ?? [];
+  const readinessMap = useMemo(() => {
+    const map = new Map<number, Record<string, unknown>>();
+    for (const row of readinessQuery.data ?? []) {
+      const id = Number(row.repository_id ?? row.id ?? 0);
+      if (id > 0) map.set(id, row);
+    }
+    return map;
+  }, [readinessQuery.data]);
+
+  const webhookCallbackUrl = String(
+    addressesQuery.data?.webhook_url ??
+      addressesQuery.data?.gitlab_webhook_url ??
+      'http://127.0.0.1:8781/webhooks/gitlab',
+  );
+
+  const selectedRepoIdParam = searchParams.get('repository');
+  const sectionParam = (searchParams.get('section') ??
+    'basic') as RepoConfigSection;
+  const activeRepo = useMemo(() => {
+    if (!selectedRepoIdParam || !/^\d+$/.test(selectedRepoIdParam)) return null;
+    const id = Number(selectedRepoIdParam);
+    return items.find((item) => item.id === id) ?? null;
+  }, [items, selectedRepoIdParam]);
+
+  function openRepoConfig(
+    repoId: number,
+    section: RepoConfigSection = 'basic',
+  ) {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set('repository', String(repoId));
+    next.set('section', section);
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+  }
+
+  function closeRepoConfig() {
+    const next = new URLSearchParams(searchParams.toString());
+    next.delete('repository');
+    next.delete('section');
+    const qs = next.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }
+
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase();
+    return items.filter((repo) => {
+      if (statusFilter === 'enabled' && repo.enabled === false) return false;
+      if (statusFilter === 'disabled' && repo.enabled !== false) return false;
+      if (!kw) return true;
+      const haystack = [
+        repo.name ?? '',
+        repo.gitlab_project_path ?? '',
+        repo.path_with_namespace ?? '',
+        String(repo.id),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(kw);
+    });
+  }, [items, keyword, statusFilter]);
+
+  async function handleToggleEnabled(repo: RepositoryItem) {
+    setActionError(null);
+    try {
+      await updateRepo.mutateAsync({
+        repositoryId: repo.id,
+        body: { enabled: repo.enabled === false },
+      });
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '切换项目状态失败');
+    }
+  }
+
+  async function handleDeleteConfirm() {
+    if (!deleteTarget) return;
+    setActionError(null);
+    try {
+      await deleteRepo.mutateAsync(deleteTarget.id);
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : '删除项目失败');
+    }
+  }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <label className="sr-only" htmlFor="repo-search">
-            搜索仓库名称或路径
-          </label>
-          <Input
-            className="w-64"
-            id="repo-search"
-            onChange={(event) => setKeyword(event.target.value)}
-            placeholder="搜索仓库名称 / GitLab 路径"
-            value={keyword}
-          />
+      {/* 全局 Webhook 回调地址条 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium text-foreground">
+            全局 GitLab Webhook 回调地址：
+          </span>
+          <code className="rounded bg-secondary px-2 py-0.5 font-mono text-[11px] text-foreground">
+            {webhookCallbackUrl}
+          </code>
+          <CopyButton label="复制地址" value={webhookCallbackUrl} />
         </div>
-        <Button
-          disabled={query.isFetching}
-          onClick={() => query.refetch()}
-          size="sm"
-          variant="secondary"
-        >
-          <RefreshCw className="size-3.5" />
-          <span>刷新</span>
+        <Button asChild size="sm" variant="link">
+          <Link href="/onboarding">打开接入向导 →</Link>
         </Button>
       </div>
 
-      {query.isPending ? (
-        <Card>
-          <CardContent className="space-y-3">
-            <Skeleton className="h-10 w-full" />
-            <Skeleton className="h-10 w-full" />
-          </CardContent>
-        </Card>
-      ) : query.isError ? (
-        <Card className="border-danger/40">
-          <CardHeader>
-            <CardTitle className="text-danger">加载仓库配置失败</CardTitle>
-            <CardDescription role="alert">
-              {parseProblemDetails(query.error).message}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button
-              onClick={() => query.refetch()}
-              size="sm"
-              variant="secondary"
-            >
-              重试
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label="搜索仓库"
+            className="h-9 w-56 text-xs"
+            onChange={(e) => setKeyword(e.target.value)}
+            placeholder="按项目名称或路径搜索…"
+            value={keyword}
+          />
+          <select
+            aria-label="启用状态筛选"
+            className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+            onChange={(e) =>
+              setStatusFilter(e.target.value as 'all' | 'enabled' | 'disabled')
+            }
+            value={statusFilter}
+          >
+            <option value="all">全部状态</option>
+            <option value="enabled">已启用</option>
+            <option value="disabled">已停用</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {session.canEdit ? (
+            <Button onClick={() => setCreateOpen(true)} size="sm">
+              <Plus className="mr-1.5 size-4" />
+              新增仓库
             </Button>
-          </CardContent>
-        </Card>
-      ) : items.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>暂无匹配仓库</CardTitle>
-            <CardDescription>
-              请确认已接入 GitLab 项目或清空搜索条件。
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      ) : (
-        <Card className="p-0">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>ID</TableHead>
-                <TableHead>项目名称 / 路径</TableHead>
-                <TableHead>默认分支</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead>Webhook 入口</TableHead>
-                <TableHead className="text-right">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((repo) => {
-                const active = repo.enabled ?? repo.is_active ?? true;
-                return (
-                  <TableRow key={repo.id}>
-                    <TableCell className="font-mono text-xs">
-                      #{repo.id}
-                    </TableCell>
-                    <TableCell>
-                      <div className="font-medium text-foreground">
-                        {repo.name ||
-                          repo.gitlab_project_path ||
-                          `Repo #${repo.id}`}
-                      </div>
-                      {repo.gitlab_project_path ? (
-                        <div className="font-mono text-xs text-muted">
-                          {repo.gitlab_project_path}
-                        </div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted">
-                      {repo.default_branch ?? '-'}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={active ? 'success' : 'secondary'}>
-                        {active ? '已启用' : '已停用'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="max-w-xs truncate font-mono text-xs text-muted">
-                      {repo.webhook_url ?? '-'}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        onClick={() => setSelectedId(repo.id)}
-                        size="sm"
-                        variant="secondary"
-                      >
-                        生效配置
-                      </Button>
-                    </TableCell>
+          ) : null}
+          <Button
+            disabled={listQuery.isFetching}
+            onClick={() => void listQuery.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            <RefreshCw
+              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+            />
+            刷新
+          </Button>
+        </div>
+      </div>
+
+      {actionError ? (
+        <div
+          className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+          role="alert"
+        >
+          {actionError}
+        </div>
+      ) : null}
+
+      <Card>
+        <CardContent className="pt-5">
+          {listQuery.isPending ? (
+            <div className="space-y-2">
+              <Skeleton className="h-10 w-full" />
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : listQuery.isError ? (
+            <div className="py-8 text-center text-sm text-danger" role="alert">
+              读取仓库列表失败。
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="py-12 text-center text-sm text-muted">
+              暂无已接入项目。
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>项目名称</TableHead>
+                    <TableHead>GitLab 路径</TableHead>
+                    <TableHead>就绪度</TableHead>
+                    <TableHead>启用状态</TableHead>
+                    <TableHead className="text-right">操作</TableHead>
                   </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </Card>
-      )}
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((repo) => {
+                    const ready = readinessMap.get(repo.id);
+                    const readyStatus = String(ready?.status ?? '');
+                    const isEnabled = repo.enabled !== false;
+                    const pathDisplay =
+                      repo.gitlab_project_path ??
+                      String(repo.path_with_namespace ?? '—');
+
+                    return (
+                      <TableRow key={repo.id}>
+                        <TableCell>
+                          <div className="font-medium text-foreground">
+                            {repo.name}
+                          </div>
+                          <div className="text-[11px] text-muted">
+                            #{repo.id} · 分支 {repo.default_branch ?? 'main'}
+                          </div>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted">
+                          {pathDisplay}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={
+                              readyStatus === 'ready'
+                                ? 'success'
+                                : readyStatus === 'attention' ||
+                                    readyStatus === 'blocked'
+                                  ? 'warning'
+                                  : 'secondary'
+                            }
+                          >
+                            {readyStatus === 'ready'
+                              ? '已就绪'
+                              : readyStatus || '待诊断'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          <button
+                            className="inline-flex items-center gap-1.5"
+                            disabled={!session.canEdit || updateRepo.isPending}
+                            onClick={() => void handleToggleEnabled(repo)}
+                            type="button"
+                          >
+                            <Badge
+                              variant={isEnabled ? 'success' : 'secondary'}
+                            >
+                              {isEnabled ? '已启用' : '已停用'}
+                            </Badge>
+                          </button>
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <div className="flex justify-end gap-1.5">
+                            <Button
+                              onClick={() => openRepoConfig(repo.id, 'basic')}
+                              size="sm"
+                              variant="outline"
+                            >
+                              <Settings2 className="mr-1 size-3.5" />
+                              配置
+                            </Button>
+                            <Button
+                              onClick={() =>
+                                openRepoConfig(repo.id, 'diagnostics')
+                              }
+                              size="sm"
+                              variant="ghost"
+                            >
+                              诊断
+                            </Button>
+                            {session.canEdit ? (
+                              <Button
+                                aria-label={`删除仓库 ${repo.name}`}
+                                onClick={() => setDeleteTarget(repo)}
+                                size="sm"
+                                variant="ghost"
+                              >
+                                <Trash2 className="size-3.5 text-danger" />
+                              </Button>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <RepositoryConfigSheet
-        onOpenChange={(open) => {
-          if (!open) setSelectedId(null);
+        canEdit={session.canEdit}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) closeRepoConfig();
         }}
-        repositoryId={selectedId}
+        onSectionChange={(nextSection) => {
+          if (activeRepo) openRepoConfig(activeRepo.id, nextSection);
+        }}
+        repository={activeRepo}
+        section={sectionParam}
+        webhookCallbackUrl={webhookCallbackUrl}
       />
+
+      <Dialog onOpenChange={setCreateOpen} open={createOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>新增 GitLab 项目</DialogTitle>
+            <DialogDescription>
+              接入后可立即复制 Webhook Secret 并在 5 标签配置中调整门禁与模型。
+            </DialogDescription>
+          </DialogHeader>
+          <RepositoryCreateForm
+            defaultExpanded
+            onSuccess={() => setCreateOpen(false)}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        open={Boolean(deleteTarget)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>删除项目「{deleteTarget?.name}」</DialogTitle>
+            <DialogDescription>
+              删除后将停止接收该项目的 Webhook 事件，确认继续？
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setDeleteTarget(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={deleteRepo.isPending}
+              onClick={() => void handleDeleteConfirm()}
+              type="button"
+              variant="destructive"
+            >
+              {deleteRepo.isPending ? '删除中…' : '确认删除'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
