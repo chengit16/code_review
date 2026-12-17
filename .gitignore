@@ -20,6 +20,7 @@ node_modules/
 apps/*/.env
 apps/*/.env.local
 apps/api/dist/
+apps/api/dist-worker/
 packages/shared/dist/
 coverage/
 *.log

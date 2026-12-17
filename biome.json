@@ -23,6 +23,7 @@
       "docs/index.md",
       "!README.md",
       "!**/dist",
+      "!**/dist-worker",
       "!**/.next",
       "!**/.turbo",
       "!**/src/lib/api-client",

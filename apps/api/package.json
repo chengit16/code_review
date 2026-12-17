@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "nest start --watch",
-    "worker:dev": "tsx src/worker.main.ts",
+    "worker:dev": "tsc -p tsconfig.build.json --outDir dist-worker && tsc-alias -p tsconfig.build.json --outDir dist-worker && node dist-worker/worker.main.js",
     "worker:start": "node dist/worker.main.js",
     "build": "nest build && tsc-alias -p tsconfig.build.json",
     "start": "node dist/main.js",

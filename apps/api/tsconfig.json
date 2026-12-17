@@ -26,5 +26,5 @@
     "vitest.config.mts",
     "vitest.integration.config.mts"
   ],
-  "exclude": ["dist", "node_modules"]
+  "exclude": ["dist", "dist-worker", "node_modules"]
 }
