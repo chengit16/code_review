@@ -52,7 +52,19 @@ vi.mock('@/lib/legacy-api-client', () => ({
   getEvolutionRunsApiAgentEvolutionRunsGet: vi.fn(),
   getEvolutionRunDetailApiAgentEvolutionRunsRunIdGet: vi.fn(),
   getEvolutionSamplesApiAgentEvolutionSamplesGet: vi.fn(),
-  listRepositoriesApiRepositoriesGet: vi.fn(),
+  listRepositoriesApiRepositoriesGet: vi.fn().mockResolvedValue({
+    data: [],
+    error: undefined,
+  }),
+  listModelProfilesApiModelProfilesGet: vi.fn().mockResolvedValue({
+    data: [],
+    error: undefined,
+  }),
+  getCheckApiAgentCapabilitiesChecksCheckIdGet: vi.fn().mockResolvedValue({
+    data: null,
+    error: undefined,
+  }),
+  createApiJobsJobIdAgentComparisonsPost: vi.fn(),
   createSchemeApiAgentCapabilitiesSchemesPost: vi.fn(),
   setPublicationApiAgentCapabilitiesSchemesSchemeIdPublicationPut: vi.fn(),
   setDefaultApiAgentCapabilitiesSchemesSchemeIdDefaultPut: vi.fn(),

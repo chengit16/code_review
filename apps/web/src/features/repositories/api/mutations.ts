@@ -9,6 +9,7 @@ import {
   enqueueConnectionCheckApiConnectionChecksPost,
   type GateSettingPayload,
   type PremergeSetting,
+  preflightRepositoryApiRepositoriesPreflightPost,
   type ProjectAgentInput,
   type ProjectLimits,
   type ProjectNotificationPolicy,
@@ -29,13 +30,19 @@ import { repositoriesKeys } from './keys';
 export function useCreateRepositoryMutation() {
   const queryClient = useQueryClient();
   return useMutation({
+    gcTime: 0,
     mutationFn: async (body: RepositoryCreate) => {
+      const preflight = await preflightRepositoryApiRepositoriesPreflightPost({
+        client: legacyApiClient,
+        body,
+      });
+      if (preflight.error !== undefined) throw preflight.error;
       const { data, error } = await createRepositoryApiRepositoriesPost({
         client: legacyApiClient,
         body,
       });
       if (error !== undefined) throw error;
-      return data;
+      return data as Record<string, unknown>;
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: repositoriesKeys.all });

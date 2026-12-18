@@ -37,6 +37,10 @@ vi.mock('@/lib/legacy-api-client', () => ({
     ],
     error: undefined,
   }),
+  listConnectionChecksApiConnectionChecksGet: vi.fn().mockResolvedValue({
+    data: [],
+    error: undefined,
+  }),
   modelUsageApiModelProfileUsageGet: vi.fn().mockResolvedValue({
     data: { '1': 3 },
     error: undefined,

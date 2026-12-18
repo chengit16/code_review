@@ -7,11 +7,13 @@ import {
 } from '@/lib/api-client';
 import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import {
+  getCheckApiAgentCapabilitiesChecksCheckIdGet,
   getEvolutionDashboardApiAgentEvolutionDashboardGet,
   getEvolutionRunDetailApiAgentEvolutionRunsRunIdGet,
   getEvolutionRunsApiAgentEvolutionRunsGet,
   getEvolutionSamplesApiAgentEvolutionSamplesGet,
   getShadowSettingsApiAgentShadowSettingsGet,
+  listModelProfilesApiModelProfilesGet,
   listRepositoriesApiRepositoriesGet,
   readCatalogApiAgentCapabilitiesGet,
   trialsApiAgentCapabilitiesSchemesSchemeIdTrialsGet,
@@ -148,6 +150,46 @@ export const agentEvolutionSamplesQuery = (
       return Array.isArray(items)
         ? (items as Array<Record<string, unknown>>)
         : [];
+    },
+    retry: false,
+  });
+
+export const agentModelProfilesQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: agentCenterKeys.modelProfiles(),
+    queryFn: async () => {
+      const { data, error } = await listModelProfilesApiModelProfilesGet({
+        client,
+      });
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export const agentCapabilityCheckQuery = (
+  checkId: number,
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: agentCenterKeys.capabilityCheck(checkId),
+    queryFn: async () => {
+      const { data, error } =
+        await getCheckApiAgentCapabilitiesChecksCheckIdGet({
+          client,
+          path: { check_id: checkId },
+        });
+      if (error !== undefined || !data) return null;
+      return data as unknown as Record<string, unknown>;
+    },
+    refetchInterval: (state) => {
+      const st = String(
+        (state.state.data as Record<string, unknown> | undefined)?.status ?? '',
+      );
+      return st === 'queued' || st === 'running' || !st ? 2_000 : false;
     },
     retry: false,
   });

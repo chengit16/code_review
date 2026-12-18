@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import {
   getLdapSettingsApiAuthLdapGet,
+  listConnectionChecksApiConnectionChecksGet,
   listModelProfilesApiModelProfilesGet,
   listNotificationTargetsApiNotificationTargetsGet,
   listUsersApiAuthUsersGet,
@@ -50,6 +51,22 @@ export const notificationTargetsQuery = (
       if (error !== undefined || !Array.isArray(data)) return [];
       return data as Array<Record<string, unknown>>;
     },
+    retry: false,
+  });
+
+export const settingsConnectionChecksQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: systemSettingsKeys.connectionChecks(),
+    queryFn: async () => {
+      const { data, error } = await listConnectionChecksApiConnectionChecksGet({
+        client,
+      });
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
+    },
+    refetchInterval: 10_000,
     retry: false,
   });
 

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RepositoriesTable } from '../components/repositories-table';
@@ -46,6 +46,27 @@ vi.mock('@/lib/legacy-api-client', () => ({
     data: { webhook_url: 'https://ocr.internal/webhooks/gitlab' },
     error: undefined,
   }),
+  listModelProfilesApiModelProfilesGet: vi.fn().mockResolvedValue({
+    data: [],
+    error: undefined,
+  }),
+  listNotificationTargetsApiNotificationTargetsGet: vi.fn().mockResolvedValue({
+    data: [],
+    error: undefined,
+  }),
+  readCatalogApiAgentCapabilitiesGet: vi.fn().mockResolvedValue({
+    data: { schemes: [] },
+    error: undefined,
+  }),
+  reviewFeedbackSummaryApiReviewFeedbackSummaryGet: vi.fn().mockResolvedValue({
+    data: [],
+    error: undefined,
+  }),
+  searchApiEventSearchGet: vi.fn().mockResolvedValue({
+    data: { items: [] },
+    error: undefined,
+  }),
+  createApiRepositoryQuerySessionsPost: vi.fn(),
   effectiveApiRepositoriesRepositoryIdEffectiveConfigurationGet: vi.fn(),
   readApiRepositoriesRepositoryIdLimitsGet: vi.fn(),
   settingApiRepositoriesRepositoryIdPremergeGet: vi.fn(),
@@ -84,8 +105,16 @@ describe('RepositoriesTable', () => {
   it('渲染已接入仓库列表、全局 Webhook 地址与就绪度', async () => {
     renderWithQuery(<RepositoriesTable />);
 
-    expect(await screen.findByText('open-code-review')).toBeInTheDocument();
-    expect(screen.getByText('seakoi/open-code-review')).toBeInTheDocument();
-    expect(screen.getByText('已就绪')).toBeInTheDocument();
+    const row = await screen.findByRole('row', { name: /open-code-review/ });
+    expect(within(row).getByText('open-code-review')).toBeInTheDocument();
+    expect(
+      within(row).getByText('seakoi/open-code-review'),
+    ).toBeInTheDocument();
+    expect(
+      await within(row).findByRole('button', { name: '已就绪' }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText('https://ocr.internal/webhooks/gitlab'),
+    ).toBeInTheDocument();
   });
 });

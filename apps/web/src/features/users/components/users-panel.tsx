@@ -261,11 +261,42 @@ export function UsersPanel() {
                 <p className="text-sm text-danger" role="alert">
                   {parseProblemDetails(ldapQuery.error).message}
                 </p>
-              ) : (
-                <pre className="overflow-x-auto rounded-lg border border-border bg-bg p-3 text-xs">
-                  {JSON.stringify(ldapQuery.data, null, 2)}
-                </pre>
-              )}
+              ) : ldapQuery.data ? (
+                <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
+                  {(
+                    [
+                      [
+                        '启用状态',
+                        ldapQuery.data.enabled ? '已启用' : '未启用',
+                      ],
+                      ['服务器地址', String(ldapQuery.data.server_url ?? '—')],
+                      ['Base DN', String(ldapQuery.data.base_dn ?? '—')],
+                      ['Bind DN', String(ldapQuery.data.bind_dn ?? '—')],
+                      ['用户属性', String(ldapQuery.data.user_attr ?? 'uid')],
+                      [
+                        '默认角色',
+                        String(ldapQuery.data.default_role ?? 'reviewer'),
+                      ],
+                      [
+                        'TLS 证书校验',
+                        ldapQuery.data.tls_verify !== false ? '开启' : '关闭',
+                      ],
+                      [
+                        '连接超时',
+                        `${String(ldapQuery.data.timeout_seconds ?? 5)} 秒`,
+                      ],
+                    ] as const
+                  ).map(([label, val]) => (
+                    <div
+                      className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/15 px-3 py-2"
+                      key={label}
+                    >
+                      <span className="text-muted">{label}</span>
+                      <span className="font-mono text-foreground">{val}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </CardContent>
           </Card>
         </TabsContent>

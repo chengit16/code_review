@@ -9,7 +9,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -24,14 +24,6 @@ import {
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
-import {
   useActivateModelProfileMutation,
   useCreateModelProfileMutation,
   useDeleteModelProfileMutation,
@@ -39,7 +31,11 @@ import {
   useTestModelConnectionMutation,
   useUpdateModelProfileMutation,
 } from '../api/mutations';
-import { modelProfilesQuery, modelProfileUsageQuery } from '../api/queries';
+import {
+  modelProfilesQuery,
+  modelProfileUsageQuery,
+  settingsConnectionChecksQuery,
+} from '../api/queries';
 
 const PROVIDER_OPTIONS = [
   { value: 'dashscope', label: '阿里云百炼 (dashscope)' },
@@ -56,10 +52,15 @@ const REASONING_EFFORT_OPTIONS = [
   { value: 'max', label: 'Max（最大推理）' },
 ] as const;
 
-/** 评审模型配置面板：支持增删改、自动拉取模型目录、推理强度、价格币种、激活默认与连通性测试。 */
+function isActiveProfile(item: Record<string, unknown>): boolean {
+  return Boolean(item.enabled ?? item.is_active ?? item.active);
+}
+
+/** 评审模型配置面板：1:1 对齐 8781 卡片网格、默认置顶、三态筛选、连通性状态徽章与弹窗二次确认。 */
 export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
   const modelsQuery = useQuery(modelProfilesQuery());
   const usageQuery = useQuery(modelProfileUsageQuery());
+  const checksQuery = useQuery(settingsConnectionChecksQuery());
 
   const createProfile = useCreateModelProfileMutation();
   const updateProfile = useUpdateModelProfileMutation();
@@ -69,7 +70,16 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
   const testConnection = useTestModelConnectionMutation();
 
   const [keyword, setKeyword] = useState('');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'default' | 'standby'
+  >('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [testConfirmId, setTestConfirmId] = useState<number | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: number;
+    name: string;
+  } | null>(null);
+
   const [editingId, setEditingId] = useState<number | null>(null);
   const [name, setName] = useState('');
   const [provider, setProvider] = useState('openai_compatible');
@@ -84,15 +94,36 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const profiles = (modelsQuery.data ?? []).filter((item) => {
+  const allProfiles = modelsQuery.data ?? [];
+  const defaultCount = allProfiles.filter(isActiveProfile).length;
+  const standbyCount = allProfiles.length - defaultCount;
+
+  const latestCheckByProfile = useMemo(() => {
+    const map = new Map<number, Record<string, unknown>>();
+    for (const chk of checksQuery.data ?? []) {
+      if (String(chk.kind ?? '') !== 'model') continue;
+      const pid = Number(chk.model_profile_id ?? 0);
+      if (pid > 0 && !map.has(pid)) map.set(pid, chk);
+    }
+    return map;
+  }, [checksQuery.data]);
+
+  const profiles = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    if (!kw) return true;
-    return [item.name, item.model, item.provider, item.base_url]
-      .map((v) => String(v ?? ''))
-      .join(' ')
-      .toLowerCase()
-      .includes(kw);
-  });
+    return [...allProfiles]
+      .filter((item) => {
+        const active = isActiveProfile(item);
+        if (statusFilter === 'default' && !active) return false;
+        if (statusFilter === 'standby' && active) return false;
+        if (!kw) return true;
+        return [item.name, item.model, item.provider, item.base_url]
+          .map((v) => String(v ?? ''))
+          .join(' ')
+          .toLowerCase()
+          .includes(kw);
+      })
+      .sort((a, b) => Number(isActiveProfile(b)) - Number(isActiveProfile(a)));
+  }, [allProfiles, keyword, statusFilter]);
 
   const usageMap = (usageQuery.data ?? {}) as Record<string, unknown>;
 
@@ -203,30 +234,65 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
     }
   }
 
-  async function handleTest(profileId: number) {
-    if (
-      !window.confirm(
-        '测试连通性将发送一次最小探活请求并可能产生极少量费用，继续？',
-      )
-    ) {
-      return;
-    }
+  async function confirmTest() {
+    if (!testConfirmId) return;
     setNotice(null);
     setErrorMsg(null);
     try {
-      await testConnection.mutateAsync(profileId);
-      setNotice(`已触发模型 #${profileId} 的连通性检测`);
+      await testConnection.mutateAsync(testConfirmId);
+      setNotice(`已触发模型 #${testConfirmId} 的连通性检测`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '发起连通性检测失败');
+    } finally {
+      setTestConfirmId(null);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      await deleteProfile.mutateAsync(deleteTarget.id);
+      setNotice(`已删除模型配置「${deleteTarget.name}」`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '删除模型配置失败');
+    } finally {
+      setDeleteTarget(null);
     }
   }
 
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle className="text-base">
-          评审模型配置（{profiles.length}）
-        </CardTitle>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle className="text-base">
+            评审模型配置（{allProfiles.length}）
+          </CardTitle>
+          <div className="flex items-center gap-1">
+            {(
+              [
+                ['all', '全部', allProfiles.length],
+                ['default', '默认', defaultCount],
+                ['standby', '备用', standbyCount],
+              ] as const
+            ).map(([val, label, count]) => (
+              <Button
+                key={val}
+                onClick={() => setStatusFilter(val)}
+                size="sm"
+                type="button"
+                variant={statusFilter === val ? 'default' : 'outline'}
+              >
+                {label}
+                <span className="ml-1 rounded bg-black/10 px-1 text-[10px]">
+                  {count}
+                </span>
+              </Button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <Input
             aria-label="筛选模型配置"
@@ -243,6 +309,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
           ) : null}
         </div>
       </CardHeader>
+
       <CardContent className="space-y-3">
         {notice ? (
           <div className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
@@ -259,126 +326,159 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
         ) : null}
 
         {modelsQuery.isPending ? (
-          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-32 w-full" />
         ) : profiles.length === 0 ? (
-          <p className="py-6 text-center text-xs text-muted">
-            暂无评审模型配置。
+          <p className="py-8 text-center text-xs text-muted">
+            暂无符合条件的评审模型配置。
           </p>
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>配置名称</TableHead>
-                  <TableHead>提供方 / 模型</TableHead>
-                  <TableHead>单价（每百万 Token）</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {profiles.map((item) => {
-                  const id = Number(item.id);
-                  const isActive = Boolean(
-                    item.enabled ?? item.is_active ?? item.active,
-                  );
-                  const usageCount = Number(usageMap[String(id)] ?? 0);
-                  return (
-                    <TableRow key={id}>
-                      <TableCell>
-                        <div className="font-medium text-foreground">
-                          {String(item.name ?? `模型 #${id}`)}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {profiles.map((item) => {
+              const id = Number(item.id);
+              const isActive = isActiveProfile(item);
+              const profileName = String(item.name ?? `模型 #${id}`);
+              const usageCount = Number(usageMap[String(id)] ?? 0);
+              const latestCheck = latestCheckByProfile.get(id);
+              const chkStatus = String(latestCheck?.status ?? '');
+              const chkPassed =
+                chkStatus === 'passed' ||
+                chkStatus === 'ok' ||
+                chkStatus === 'succeeded';
+
+              return (
+                <div
+                  className={`flex flex-col justify-between gap-3 rounded-xl border p-4 text-xs transition-colors ${
+                    isActive
+                      ? 'border-accent/60 bg-accent/5'
+                      : 'border-border bg-surface'
+                  }`}
+                  key={id}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-foreground">
+                          {profileName}
                         </div>
-                        {usageCount > 0 ? (
-                          <div className="text-[11px] text-muted">
-                            被 {usageCount} 个项目引用
-                          </div>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        <div className="font-mono text-xs text-foreground">
+                        <div className="font-mono text-[11px] text-muted">
                           {String(item.model ?? '—')}
                         </div>
-                        <div className="text-[11px] text-muted">
-                          {String(item.provider ?? '—')}
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted">
-                        {item.input_price_per_million != null
-                          ? `${String(item.price_currency ?? 'CNY')} ${String(item.input_price_per_million)} / ${String(item.output_price_per_million ?? '-')}`
-                          : '未设置'}
-                      </TableCell>
-                      <TableCell>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-end gap-1">
                         {isActive ? (
                           <Badge variant="success">默认启用</Badge>
                         ) : (
                           <Badge variant="secondary">备用</Badge>
                         )}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-1.5">
-                          <Button
-                            disabled={testConnection.isPending}
-                            onClick={() => void handleTest(id)}
-                            size="sm"
-                            variant="outline"
+                        {latestCheck ? (
+                          <Badge
+                            variant={
+                              chkPassed
+                                ? 'success'
+                                : chkStatus === 'failed'
+                                  ? 'destructive'
+                                  : 'outline'
+                            }
                           >
-                            <FlaskConical className="mr-1 size-3" />
-                            测连
+                            {chkPassed
+                              ? '连通通过'
+                              : chkStatus === 'failed'
+                                ? '连通失败'
+                                : chkStatus}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 rounded-lg bg-secondary/25 px-2.5 py-2 text-[11px] text-muted">
+                      <div className="flex justify-between gap-2">
+                        <span>提供方</span>
+                        <span className="font-mono text-foreground">
+                          {String(item.provider ?? '—')}
+                        </span>
+                      </div>
+                      {item.reasoning_effort ? (
+                        <div className="flex justify-between gap-2">
+                          <span>推理强度</span>
+                          <span className="text-foreground">
+                            {String(item.reasoning_effort)}
+                          </span>
+                        </div>
+                      ) : null}
+                      <div className="flex justify-between gap-2">
+                        <span>单价 (/1M)</span>
+                        <span className="text-foreground">
+                          {item.input_price_per_million != null
+                            ? `${String(item.price_currency ?? 'CNY')} ${String(item.input_price_per_million)} / ${String(item.output_price_per_million ?? '-')}`
+                            : '未设置'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span>项目引用</span>
+                        <span className="text-foreground">
+                          {usageCount > 0 ? `${usageCount} 个项目` : '暂无指定'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border pt-2.5">
+                    <Button
+                      disabled={testConnection.isPending}
+                      onClick={() => setTestConfirmId(id)}
+                      size="sm"
+                      variant="outline"
+                    >
+                      <FlaskConical className="mr-1 size-3" />
+                      测连
+                    </Button>
+                    <div className="flex items-center gap-1">
+                      {canEdit && !isActive ? (
+                        <Button
+                          disabled={activateProfile.isPending}
+                          onClick={() => activateProfile.mutate(id)}
+                          size="sm"
+                          variant="outline"
+                        >
+                          <CheckCircle2 className="mr-1 size-3" />
+                          设为默认
+                        </Button>
+                      ) : null}
+                      {canEdit ? (
+                        <>
+                          <Button
+                            aria-label={`编辑模型 ${profileName}`}
+                            onClick={() => openEdit(item)}
+                            size="sm"
+                            variant="ghost"
+                          >
+                            <Pencil className="size-3.5" />
                           </Button>
-                          {canEdit && !isActive ? (
+                          {!isActive ? (
                             <Button
-                              disabled={activateProfile.isPending}
-                              onClick={() => activateProfile.mutate(id)}
+                              aria-label={`删除模型 ${profileName}`}
+                              disabled={deleteProfile.isPending}
+                              onClick={() =>
+                                setDeleteTarget({ id, name: profileName })
+                              }
                               size="sm"
-                              variant="outline"
+                              variant="ghost"
                             >
-                              <CheckCircle2 className="mr-1 size-3" />
-                              设为默认
+                              <Trash2 className="size-3.5 text-danger" />
                             </Button>
                           ) : null}
-                          {canEdit ? (
-                            <>
-                              <Button
-                                aria-label={`编辑模型 ${String(item.name ?? id)}`}
-                                onClick={() => openEdit(item)}
-                                size="sm"
-                                variant="ghost"
-                              >
-                                <Pencil className="size-3.5" />
-                              </Button>
-                              {!isActive ? (
-                                <Button
-                                  aria-label={`删除模型 ${String(item.name ?? id)}`}
-                                  disabled={deleteProfile.isPending}
-                                  onClick={() => {
-                                    if (
-                                      window.confirm(
-                                        `确认删除模型配置「${String(item.name ?? id)}」？`,
-                                      )
-                                    ) {
-                                      deleteProfile.mutate(id);
-                                    }
-                                  }}
-                                  size="sm"
-                                  variant="ghost"
-                                >
-                                  <Trash2 className="size-3.5 text-danger" />
-                                </Button>
-                              ) : null}
-                            </>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </CardContent>
 
+      {/* 新增/编辑模型弹窗 */}
       <Dialog onOpenChange={setModalOpen} open={modalOpen}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
@@ -562,6 +662,73 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* 测连二次确认弹窗 */}
+      <Dialog
+        onOpenChange={(v) => {
+          if (!v) setTestConfirmId(null);
+        }}
+        open={testConfirmId !== null}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认发起模型连通性测试？</DialogTitle>
+            <DialogDescription>
+              该检测将发送一次最小探活请求，可能产生极少量 Token 费用。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setTestConfirmId(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={testConnection.isPending}
+              onClick={() => void confirmTest()}
+              type="button"
+            >
+              确认检测
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除确认弹窗 */}
+      <Dialog
+        onOpenChange={(v) => {
+          if (!v) setDeleteTarget(null);
+        }}
+        open={deleteTarget !== null}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>删除模型配置「{deleteTarget?.name}」？</DialogTitle>
+            <DialogDescription>
+              删除后引用该模型的项目将自动回退至全局默认模型。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setDeleteTarget(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={deleteProfile.isPending}
+              onClick={() => void confirmDelete()}
+              type="button"
+              variant="destructive"
+            >
+              确认删除
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </Card>

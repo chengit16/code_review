@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { legacyApiClient } from '@/lib/legacy-api';
 import {
   checkServiceApiAgentCapabilitiesServicesServiceIdChecksPost,
+  createApiJobsJobIdAgentComparisonsPost,
   createSchemeApiAgentCapabilitiesSchemesPost,
   createServiceApiAgentCapabilitiesServicesPost,
   createSkillApiAgentCapabilitiesSkillsPost,
@@ -101,6 +102,31 @@ export function usePreviewSchemeOnJobMutation() {
         });
       if (error !== undefined) throw error;
       return data;
+    },
+    onSuccess: (_data, input) => {
+      void queryClient.invalidateQueries({
+        queryKey: agentCenterKeys.schemeTrials(input.schemeId),
+      });
+    },
+  });
+}
+
+export function useCreateSchemeTrialComparisonMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { jobId: number; schemeId: number }) => {
+      const { data, error } = await createApiJobsJobIdAgentComparisonsPost({
+        client: legacyApiClient,
+        path: { job_id: input.jobId },
+        body: {
+          previous_id: null,
+          request_key: `scheme-trial-${input.schemeId}-${input.jobId}-${Date.now()}`,
+          source_attempt: 1,
+          trial_scheme_id: input.schemeId,
+        },
+      });
+      if (error !== undefined) throw error;
+      return data as unknown as Record<string, unknown>;
     },
     onSuccess: (_data, input) => {
       void queryClient.invalidateQueries({

@@ -258,11 +258,46 @@ export function PremergeBoard() {
             <p className="text-sm text-danger" role="alert">
               {parseProblemDetails(detailQuery.error).message}
             </p>
-          ) : (
-            <pre className="overflow-x-auto rounded-lg border border-border bg-bg p-3 text-xs">
-              {JSON.stringify(detailQuery.data, null, 2)}
-            </pre>
-          )}
+          ) : detailQuery.data ? (
+            <div className="space-y-3 pt-2 text-xs">
+              {(
+                [
+                  ['任务编号', `#${String(detailQuery.data.id ?? selectedId)}`],
+                  ['所属仓库', String(detailQuery.data.repository_name ?? '—')],
+                  [
+                    'MR 编号',
+                    detailQuery.data.mr_iid
+                      ? `!${String(detailQuery.data.mr_iid)}`
+                      : '—',
+                  ],
+                  ['评审状态', String(detailQuery.data.status ?? '—')],
+                  ['门禁状态', String(detailQuery.data.gate_status ?? '—')],
+                  [
+                    '源分支 → 目标分支',
+                    `${String(detailQuery.data.source_branch ?? '—')} → ${String(detailQuery.data.target_branch ?? '—')}`,
+                  ],
+                  ['提交 SHA', String(detailQuery.data.head_sha ?? '—')],
+                  ['创建时间', String(detailQuery.data.created_at ?? '—')],
+                ] as const
+              ).map(([label, val]) => (
+                <div
+                  className="flex items-center justify-between gap-2 rounded-md border border-border bg-secondary/15 px-3 py-2"
+                  key={label}
+                >
+                  <span className="text-muted">{label}</span>
+                  <span className="font-mono text-foreground">{val}</span>
+                </div>
+              ))}
+              {detailQuery.data.error ? (
+                <div
+                  className="rounded-md border border-danger/30 bg-danger/10 p-3 text-danger"
+                  role="alert"
+                >
+                  {String(detailQuery.data.error)}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </SheetContent>
       </Sheet>
     </div>

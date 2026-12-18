@@ -2,9 +2,15 @@
 
 import Image from 'next/image';
 import { useEffect, useState } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { legacyFetchBlob } from '@/lib/legacy-api';
 
-/** 带鉴权头的附件图片预览组件，使用 Blob URL 加载并在卸载时自动释放。 */
+/** 带鉴权头的附件图片预览组件：缩略图展示 + 760px 页内大图灯箱预览，卸载时自动释放 Blob URL。 */
 export function FeedbackAttachmentPreview({
   attachmentId,
   filename,
@@ -14,6 +20,7 @@ export function FeedbackAttachmentPreview({
 }) {
   const [src, setSrc] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -33,34 +40,58 @@ export function FeedbackAttachmentPreview({
     };
   }, [attachmentId]);
 
+  const caption = filename ?? `附件 #${attachmentId}`;
+
   if (failed) {
     return (
-      <div className="flex h-20 w-28 items-center justify-center rounded-lg border border-border bg-secondary/30 text-[11px] text-muted">
+      <div className="flex h-24 w-32 items-center justify-center rounded-lg border border-border bg-secondary/30 text-[11px] text-muted">
         图片加载失败
       </div>
     );
   }
   if (!src) {
     return (
-      <div className="h-20 w-28 animate-pulse rounded-lg border border-border bg-secondary/40" />
+      <div className="h-24 w-32 animate-pulse rounded-lg border border-border bg-secondary/40" />
     );
   }
   return (
-    <a
-      className="block overflow-hidden rounded-lg border border-border hover:border-accent"
-      href={src}
-      rel="noreferrer"
-      target="_blank"
-      title={filename ?? `附件 #${attachmentId}`}
-    >
-      <Image
-        alt={filename ?? `反馈截图 #${attachmentId}`}
-        className="h-20 w-28 object-cover"
-        height={80}
-        src={src}
-        unoptimized
-        width={112}
-      />
-    </a>
+    <>
+      <button
+        className="group w-32 overflow-hidden rounded-lg border border-border bg-surface text-left transition-colors hover:border-accent"
+        onClick={() => setLightboxOpen(true)}
+        title={`点击查看大图：${caption}`}
+        type="button"
+      >
+        <Image
+          alt={caption}
+          className="h-20 w-full object-cover"
+          height={80}
+          src={src}
+          unoptimized
+          width={128}
+        />
+        <div className="truncate border-t border-border px-1.5 py-1 text-[10px] text-muted group-hover:text-foreground">
+          {caption}
+        </div>
+      </button>
+
+      <Dialog onOpenChange={setLightboxOpen} open={lightboxOpen}>
+        <DialogContent className="max-w-[760px]">
+          <DialogHeader>
+            <DialogTitle className="truncate text-sm">{caption}</DialogTitle>
+          </DialogHeader>
+          <div className="flex justify-center overflow-hidden rounded-lg bg-secondary/20 p-2">
+            <Image
+              alt={caption}
+              className="max-h-[70vh] w-auto max-w-full object-contain"
+              height={600}
+              src={src}
+              unoptimized
+              width={720}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

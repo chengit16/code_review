@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { FlaskConical, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -50,8 +50,9 @@ const LDAP_DEFAULT_ROLE_OPTIONS = [
 ] as const;
 
 const USERNAME_PATTERN = /^[A-Za-z0-9._-]{3,64}$/;
+const PAGE_SIZE = 15;
 
-/** 访问权限与 OpenLDAP 配置面板：严格使用 admin / reviewer / reader 角色与 12 位密码规则。 */
+/** 访问权限与 OpenLDAP 配置面板：1:1 对齐 8781 顺序（1. 认证方式 → 2. OpenLDAP → 3. 账号管理 + 新增弹窗 + 搜索分页 + 创建时间）。 */
 export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
   const modeQuery = useQuery(settingsAuthModeQuery());
   const usersQuery = useQuery(settingsAuthUsersQuery());
@@ -63,6 +64,18 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
   const deleteUser = useDeleteAuthUserMutation();
   const saveLdap = useSaveLdapSettingsMutation();
   const testLdap = useTestLdapSettingsMutation();
+
+  // 确认弹窗
+  const [modeConfirmOpen, setModeConfirmOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: number;
+    username: string;
+  } | null>(null);
+
+  // 搜索与分页
+  const [userKeyword, setUserKeyword] = useState('');
+  const [userPage, setUserPage] = useState(1);
 
   // 创建用户表单
   const [username, setUsername] = useState('');
@@ -117,17 +130,27 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
     modeValue === 'users' || Boolean(modeQuery.data?.users_enabled);
   const users = usersQuery.data ?? [];
 
-  async function handleToggleMode() {
+  const filteredUsers = useMemo(() => {
+    const kw = userKeyword.trim().toLowerCase();
+    if (!kw) return users;
+    return users.filter((u) =>
+      [u.username, u.role, u.auth_source ?? u.source]
+        .map((v) => String(v ?? ''))
+        .join(' ')
+        .toLowerCase()
+        .includes(kw),
+    );
+  }, [users, userKeyword]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / PAGE_SIZE));
+  const safePage = Math.min(userPage, totalPages);
+  const pageUsers = filteredUsers.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE,
+  );
+
+  async function confirmToggleMode() {
     const next = !usersEnabled;
-    if (
-      !window.confirm(
-        next
-          ? '开启多用户账号模式后需使用账号密码或 LDAP 登录，请确认已存在管理员账号。确认切换？'
-          : '关闭多用户账号模式将回退至单口令/开发模式，确认继续？',
-      )
-    ) {
-      return;
-    }
     setNotice(null);
     setErrorMsg(null);
     try {
@@ -135,6 +158,8 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
       setNotice(next ? '已开启多用户账号模式' : '已关闭多用户账号模式');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '切换鉴权模式失败');
+    } finally {
+      setModeConfirmOpen(false);
     }
   }
 
@@ -159,6 +184,7 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
       });
       setUsername('');
       setPassword('');
+      setCreateModalOpen(false);
       setNotice(`已创建用户「${trimmed}」`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '创建用户失败');
@@ -188,6 +214,20 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
       setNotice('用户信息已更新');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '更新用户失败');
+    }
+  }
+
+  async function confirmDeleteUser() {
+    if (!deleteTarget) return;
+    setNotice(null);
+    setErrorMsg(null);
+    try {
+      await deleteUser.mutateAsync(deleteTarget.id);
+      setNotice(`已删除用户「${deleteTarget.username}」`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '删除用户失败');
+    } finally {
+      setDeleteTarget(null);
     }
   }
 
@@ -253,19 +293,19 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
         </div>
       ) : null}
 
-      {/* 鉴权模式切换 */}
+      {/* 1. 访问鉴权模式 */}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
           <div>
-            <CardTitle className="text-base">访问鉴权模式</CardTitle>
+            <CardTitle className="text-base">1. 访问鉴权模式</CardTitle>
             <p className="mt-0.5 text-xs text-muted">
-              当前鉴权模式: {modeValue}
+              当前鉴权模式：{modeValue}
             </p>
           </div>
           {canEdit ? (
             <Button
               disabled={changeMode.isPending}
-              onClick={() => void handleToggleMode()}
+              onClick={() => setModeConfirmOpen(true)}
               size="sm"
               variant={usersEnabled ? 'outline' : 'default'}
             >
@@ -275,146 +315,10 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
         </CardHeader>
       </Card>
 
-      {/* 用户列表与新增 */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            本地与目录账号（{users.length}）
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {canEdit ? (
-            <form
-              className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-secondary/15 p-3 text-xs sm:grid-cols-4"
-              onSubmit={handleCreateUser}
-            >
-              <Input
-                aria-label="新用户名"
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="用户名（3~64 位）"
-                value={username}
-              />
-              <Input
-                aria-label="初始密码"
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="初始密码（至少 12 位）"
-                type="password"
-                value={password}
-              />
-              <select
-                aria-label="用户角色"
-                className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
-                onChange={(e) =>
-                  setRole(e.target.value as 'admin' | 'reviewer' | 'reader')
-                }
-                value={role}
-              >
-                {ROLE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <Button disabled={createUser.isPending} size="sm" type="submit">
-                <Plus className="mr-1 size-3.5" />
-                新增账号
-              </Button>
-            </form>
-          ) : null}
-
-          {usersQuery.isPending ? (
-            <Skeleton className="h-24 w-full" />
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>用户名</TableHead>
-                    <TableHead>角色</TableHead>
-                    <TableHead>来源</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {users.map((u) => {
-                    const id = Number(u.id);
-                    const uname = String(u.username ?? '');
-                    const urole = String(u.role ?? 'reader');
-                    const authSource = String(
-                      u.auth_source ?? u.source ?? 'local',
-                    );
-                    const enabledFlag = Boolean(u.enabled);
-                    return (
-                      <TableRow key={id}>
-                        <TableCell className="font-medium text-foreground">
-                          {uname}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline">{urole}</Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted">
-                          {authSource === 'ldap' ? 'OpenLDAP' : '本地账号'}
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={enabledFlag ? 'success' : 'secondary'}
-                          >
-                            {enabledFlag ? '启用' : '停用'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {canEdit ? (
-                            <div className="flex justify-end gap-1.5">
-                              <Button
-                                aria-label={`编辑用户 ${uname}`}
-                                onClick={() => {
-                                  setEditUser(u);
-                                  setEditRole(
-                                    urole === 'admin' || urole === 'reader'
-                                      ? urole
-                                      : 'reviewer',
-                                  );
-                                  setEditEnabled(enabledFlag);
-                                  setEditPassword('');
-                                }}
-                                size="sm"
-                                variant="ghost"
-                              >
-                                <Pencil className="size-3.5" />
-                              </Button>
-                              <Button
-                                aria-label={`删除用户 ${uname}`}
-                                disabled={deleteUser.isPending}
-                                onClick={() => {
-                                  if (
-                                    window.confirm(`确认删除用户「${uname}」？`)
-                                  ) {
-                                    deleteUser.mutate(id);
-                                  }
-                                }}
-                                size="sm"
-                                variant="ghost"
-                              >
-                                <Trash2 className="size-3.5 text-danger" />
-                              </Button>
-                            </div>
-                          ) : null}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* OpenLDAP 配置表单 */}
+      {/* 2. OpenLDAP 目录认证 */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-          <CardTitle className="text-base">OpenLDAP 目录认证</CardTitle>
+          <CardTitle className="text-base">2. OpenLDAP 目录认证</CardTitle>
           <Button
             disabled={testLdap.isPending}
             onClick={() => void handleTestLdap()}
@@ -533,6 +437,233 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
         </CardContent>
       </Card>
 
+      {/* 3. 账号管理（弹窗新增 + 搜索分页 + 创建时间） */}
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base">
+            3. 账号管理（{users.length}）
+          </CardTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              aria-label="搜索账号"
+              className="h-8 w-44 text-xs"
+              onChange={(e) => {
+                setUserKeyword(e.target.value);
+                setUserPage(1);
+              }}
+              placeholder="搜索用户名或角色…"
+              value={userKeyword}
+            />
+            {canEdit ? (
+              <Button
+                onClick={() => {
+                  setErrorMsg(null);
+                  setCreateModalOpen(true);
+                }}
+                size="sm"
+              >
+                <Plus className="mr-1 size-3.5" />
+                新增账号
+              </Button>
+            ) : null}
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {usersQuery.isPending ? (
+            <Skeleton className="h-24 w-full" />
+          ) : pageUsers.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted">
+              暂无符合条件的账号记录。
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>用户名</TableHead>
+                    <TableHead>角色</TableHead>
+                    <TableHead>来源</TableHead>
+                    <TableHead>状态</TableHead>
+                    <TableHead>创建时间</TableHead>
+                    <TableHead className="text-right">操作</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {pageUsers.map((u) => {
+                    const id = Number(u.id);
+                    const uname = String(u.username ?? '');
+                    const urole = String(u.role ?? 'reader');
+                    const authSource = String(
+                      u.auth_source ?? u.source ?? 'local',
+                    );
+                    const enabledFlag = Boolean(u.enabled ?? true);
+                    return (
+                      <TableRow key={id}>
+                        <TableCell className="font-medium text-foreground">
+                          {uname}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline">{urole}</Badge>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted">
+                          {authSource === 'ldap' ? 'OpenLDAP' : '本地账号'}
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant={enabledFlag ? 'success' : 'secondary'}
+                          >
+                            {enabledFlag ? '启用' : '停用'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted">
+                          {String(u.created_at ?? '—')}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {canEdit ? (
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                aria-label={`编辑用户 ${uname}`}
+                                onClick={() => {
+                                  setEditUser(u);
+                                  setEditRole(
+                                    urole === 'admin' || urole === 'reader'
+                                      ? urole
+                                      : 'reviewer',
+                                  );
+                                  setEditEnabled(enabledFlag);
+                                  setEditPassword('');
+                                }}
+                                size="sm"
+                                variant="ghost"
+                              >
+                                <Pencil className="size-3.5" />
+                              </Button>
+                              <Button
+                                aria-label={`删除用户 ${uname}`}
+                                disabled={deleteUser.isPending}
+                                onClick={() =>
+                                  setDeleteTarget({ id, username: uname })
+                                }
+                                size="sm"
+                                variant="ghost"
+                              >
+                                <Trash2 className="size-3.5 text-danger" />
+                              </Button>
+                            </div>
+                          ) : null}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+
+          {filteredUsers.length > PAGE_SIZE ? (
+            <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
+              <span>
+                共{' '}
+                <strong className="text-foreground">
+                  {filteredUsers.length}
+                </strong>{' '}
+                个账号 · 第 {safePage} / {totalPages} 页
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  disabled={safePage <= 1}
+                  onClick={() => setUserPage((p) => Math.max(1, p - 1))}
+                  size="sm"
+                  variant="outline"
+                >
+                  上一页
+                </Button>
+                <Button
+                  disabled={safePage >= totalPages}
+                  onClick={() =>
+                    setUserPage((p) => Math.min(totalPages, p + 1))
+                  }
+                  size="sm"
+                  variant="outline"
+                >
+                  下一页
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      {/* 新增账号弹窗 */}
+      <Dialog onOpenChange={setCreateModalOpen} open={createModalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>新增本地账号</DialogTitle>
+            <DialogDescription>
+              用户名需为 3~64 位字母数字及 ._-，初始密码长度至少 12 位。
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-3 text-xs" onSubmit={handleCreateUser}>
+            <div className="space-y-1">
+              <label className="font-medium" htmlFor="new-user-name">
+                用户名
+              </label>
+              <Input
+                id="new-user-name"
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="例如：zhangsan"
+                required
+                value={username}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium" htmlFor="new-user-pwd">
+                初始密码
+              </label>
+              <Input
+                id="new-user-pwd"
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="至少 12 位强密码"
+                required
+                type="password"
+                value={password}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium" htmlFor="new-user-role">
+                账号角色
+              </label>
+              <select
+                className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                id="new-user-role"
+                onChange={(e) =>
+                  setRole(e.target.value as 'admin' | 'reviewer' | 'reader')
+                }
+                value={role}
+              >
+                {ROLE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <DialogFooter>
+              <Button
+                onClick={() => setCreateModalOpen(false)}
+                type="button"
+                variant="outline"
+              >
+                取消
+              </Button>
+              <Button disabled={createUser.isPending} type="submit">
+                确认创建
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* 编辑用户弹窗 */}
       <Dialog
         onOpenChange={(open) => {
@@ -599,6 +730,72 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* 切换鉴权模式确认弹窗 */}
+      <Dialog onOpenChange={setModeConfirmOpen} open={modeConfirmOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {usersEnabled ? '关闭多用户账号模式？' : '开启多用户账号模式？'}
+            </DialogTitle>
+            <DialogDescription>
+              {usersEnabled
+                ? '关闭后将回退至单口令/开发模式，确认继续？'
+                : '开启后需使用本地账号或 OpenLDAP 登录，请确认已创建管理员账号。'}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setModeConfirmOpen(false)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={changeMode.isPending}
+              onClick={() => void confirmToggleMode()}
+              type="button"
+            >
+              确认切换
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 删除用户确认弹窗 */}
+      <Dialog
+        onOpenChange={(v) => {
+          if (!v) setDeleteTarget(null);
+        }}
+        open={deleteTarget !== null}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>删除账号「{deleteTarget?.username}」？</DialogTitle>
+            <DialogDescription>
+              删除后该账号将无法继续登录平台，历史审计日志会保留。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setDeleteTarget(null)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={deleteUser.isPending}
+              onClick={() => void confirmDeleteUser()}
+              type="button"
+              variant="destructive"
+            >
+              确认删除
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -868,10 +868,19 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByText('最慢任务 Top 10')).toBeVisible();
 
     await page.goto('/users');
-    await expect(page.getByText('当前鉴权模式: local')).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\?tab=users$/);
+    await expect(
+      page.getByRole('tabpanel', { name: '访问权限与 OpenLDAP' }),
+    ).toBeVisible();
+    await expect(page.getByText('当前鉴权模式：local')).toBeVisible();
     await expect(
       page.getByRole('cell', { name: 'admin', exact: true }).first(),
     ).toBeVisible();
+    await page.getByRole('button', { name: '新增账号' }).click();
+    await expect(
+      page.getByRole('dialog', { name: '新增本地账号' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
 
     await page.goto('/jobs');
     await expect(
@@ -888,14 +897,25 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByText('历史报告与对比')).toBeVisible();
 
     await page.goto('/agent');
-    await expect(page.getByText('存量安全审查基线 v1')).toBeVisible();
+    await expect(
+      page.getByText('存量安全审查基线 v1', { exact: true }),
+    ).toBeVisible();
     await page.getByRole('tab', { name: '能力库 (Skill / MCP)' }).click();
     await expect(page.getByText('sql-guard')).toBeVisible();
     await page.getByRole('tab', { name: 'Mastra v2 引擎' }).click();
     await expect(page.getByText('默认安全审查方案')).toBeVisible();
 
-    await page.goto('/review-rules');
+    await page.goto('/review-rules?draft_path=src%2Fauth.ts&draft_rule=check');
     await expect(page.locator('input[value="src/**/*.ts"]')).toBeVisible();
+    await expect(page).toHaveURL(/\/review-rules$/);
+    await expect(page.locator('input[value="src/auth.ts"]')).toBeVisible();
+
+    await page.goto('/feedback');
+    await page.getByRole('button', { name: '提交反馈' }).click();
+    const feedback = page.getByRole('dialog', { name: '提交优化反馈' });
+    await expect(feedback.getByLabel('优先级')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(feedback).toBeHidden();
 
     await page.goto('/config-history');
     await expect(
@@ -904,6 +924,104 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
 
     await page.goto('/repositories');
     await page.getByRole('button', { name: '新增仓库' }).click();
-    await expect(page.getByLabel('仓库名称', { exact: true })).toBeVisible();
+    const create = page.getByRole('dialog', { name: '新增 GitLab 项目' });
+    await expect(
+      create.getByRole('button', { name: '保存仓库' }),
+    ).toBeDisabled();
+    await page.route(
+      /\/legacy-api\/api\/repository-query-sessions(?:\/|$)/,
+      (route) => {
+        const path = new URL(route.request().url()).pathname;
+        return route.fulfill(
+          jsonResponse(
+            path.endsWith('/branches')
+              ? { id: 82 }
+              : { session_id: 'repo-fixture', id: 81 },
+            {},
+            route.request().method() === 'POST' ? 202 : 200,
+          ),
+        );
+      },
+    );
+    let metadataReads = 0;
+    await page.route('**/legacy-api/api/repository-discoveries/*', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith('/81') && metadataReads++ === 0) {
+        return route.fulfill(jsonResponse({ status: 'queued', result: null }));
+      }
+      const result = path.endsWith('/81')
+        ? {
+            name: '已识别仓库',
+            project_id: 20,
+            path_with_namespace: 'demo/identified',
+            gitlab_url: 'https://gitlab.example.test',
+            remote_url: 'https://gitlab.example.test/demo/identified.git',
+            target_branch: 'main',
+          }
+        : {
+            items: [
+              { name: 'main', default: true },
+              { name: 'release', default: false },
+            ],
+            next_page: null,
+          };
+      return route.fulfill(jsonResponse({ status: 'passed', result }));
+    });
+    await create
+      .getByLabel('仓库地址')
+      .fill('https://gitlab.example.test/demo/identified.git');
+    await create.getByLabel('GitLab Token').fill('fixture-token');
+    await expect(create.getByText('已识别仓库', { exact: true })).toBeVisible();
+    await create
+      .getByRole('checkbox', { name: 'release', exact: true })
+      .check();
+    await expect(
+      create.getByRole('button', { name: '保存仓库' }),
+    ).toBeEnabled();
+    const saveRequests: string[] = [];
+    await page.route('**/legacy-api/api/repositories/preflight', (route) => {
+      saveRequests.push('preflight');
+      return route.fulfill(jsonResponse({ ok: true }));
+    });
+    await page.route('**/legacy-api/api/repositories', (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      saveRequests.push('create');
+      expect(route.request().postDataJSON()).toMatchObject({
+        name: '已识别仓库',
+        project_id: 20,
+        query_session_id: 'repo-fixture',
+        target_branches: ['main', 'release'],
+        premerge_enabled: true,
+        enable_default_branch_pushes: true,
+      });
+      return route.fulfill(jsonResponse({ id: 1 }, {}, 201));
+    });
+    await create.getByRole('button', { name: '保存仓库' }).click();
+    await expect(create).toBeHidden();
+    expect(saveRequests).toEqual(['preflight', 'create']);
+    await expect(page).toHaveURL(/repository=1&section=connection/);
+
+    const repository = page.getByRole('row', { name: /open-code-review/ });
+    const config = page.getByRole('dialog', {
+      name: /项目配置 · open-code-review/,
+    });
+    await expect(config).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(config).toBeHidden();
+    await repository.getByRole('button', { name: '编辑' }).click();
+    await expect(config.getByRole('tab')).toHaveCount(5);
+    await config.getByRole('tab', { name: '结果发布' }).click();
+    await expect(
+      config.getByRole('tabpanel', { name: '结果发布' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(config).toBeHidden();
+    await repository.getByRole('button', { name: '接入信息' }).click();
+    const access = page.getByRole('dialog', {
+      name: '接入信息 · open-code-review',
+    });
+    await expect(access).toBeVisible();
+    const accessBounds = await access.boundingBox();
+    expect(accessBounds?.width).toBe(378);
   });
 });

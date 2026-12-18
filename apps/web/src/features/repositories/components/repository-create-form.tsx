@@ -1,176 +1,408 @@
 'use client';
 
-import { type FormEvent, useState } from 'react';
-import { z } from 'zod';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { parseProblemDetails } from '@/lib/api';
+import {
+  cancelRepositoryDiscovery,
+  createRepositoryDiscovery,
+  waitForRepositoryDiscovery,
+} from '../api/discovery';
 import { useCreateRepositoryMutation } from '../api/mutations';
+import {
+  discoveredRepositoryBranchesQuery,
+  repositoryFeishuTargetsQuery,
+} from '../api/queries';
+import {
+  discoveredRepositorySchema,
+  repositoryConnectionSchema,
+} from '../schema';
 
-const createRepoSchema = z.object({
-  name: z.string().trim().min(1, '仓库名称不能为空').max(120),
-  project_id: z.string().trim().regex(/^\d+$/, 'Project ID 必须为正整数'),
-  gitlab_url: z.string().trim().url('请输入合法 GitLab URL'),
-  remote_url: z.string().trim().min(1, 'Git 远端地址不能为空'),
-  target_branch: z.string().trim().min(1, '目标分支不能为空').max(80),
-});
+const MAX_BRANCHES = 20;
 
-/** 新增接入仓库表单。 */
+type RepositoryCreateFormProps = {
+  onCancel: () => void;
+  onSavingChange: (saving: boolean) => void;
+  onSuccess: (createdId?: number) => void;
+};
+
 export function RepositoryCreateForm({
-  defaultExpanded = false,
+  onCancel,
+  onSavingChange,
   onSuccess,
-}: {
-  defaultExpanded?: boolean;
-  onSuccess?: () => void;
-} = {}) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-  const [name, setName] = useState('');
-  const [projectId, setProjectId] = useState('');
-  const [gitlabUrl, setGitlabUrl] = useState('https://gitlab.example.com');
+}: RepositoryCreateFormProps) {
   const [remoteUrl, setRemoteUrl] = useState('');
-  const [targetBranch, setTargetBranch] = useState('main');
-  const [notice, setNotice] = useState<string | null>(null);
+  const [gitlabToken, setGitlabToken] = useState('');
+  const [discovery, setDiscovery] = useState<{
+    sessionId: string;
+    repository: ReturnType<typeof discoveredRepositorySchema.parse>;
+  } | null>(null);
+  const [isDiscovering, setIsDiscovering] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [selectedBranches, setSelectedBranches] = useState<string[] | null>(
+    null,
+  );
+  const [branchSearch, setBranchSearch] = useState('');
+  const [search, setSearch] = useState('');
+  const [feishuTargetId, setFeishuTargetId] = useState('');
+  const [enablePushes, setEnablePushes] = useState(true);
+  const [premergeEnabled, setPremergeEnabled] = useState(true);
+  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
   const mutation = useCreateRepositoryMutation();
+  const feishuQuery = useQuery(repositoryFeishuTargetsQuery());
+  const branchesQuery = useInfiniteQuery(
+    discoveredRepositoryBranchesQuery(discovery?.sessionId ?? '', search),
+  );
 
-  const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setNotice(null);
-    setFormError(null);
-    const parsed = createRepoSchema.safeParse({
-      name,
-      project_id: projectId,
-      gitlab_url: gitlabUrl,
+  const branchNames = [
+    ...new Set(
+      branchesQuery.data?.pages.flatMap((page) =>
+        page.items.map((branch) => branch.name),
+      ),
+    ),
+  ];
+  const defaultBranch = discovery?.repository.target_branch ?? '';
+  const branches = selectedBranches ?? [];
+  const isReady = Boolean(discovery && branches.length > 0);
+  const canDiscover = repositoryConnectionSchema.safeParse({
+    remote_url: remoteUrl,
+    gitlab_token: gitlabToken,
+  }).success;
+
+  useEffect(() => {
+    const input = repositoryConnectionSchema.safeParse({
       remote_url: remoteUrl,
-      target_branch: targetBranch,
+      gitlab_token: gitlabToken,
     });
-    if (!parsed.success) {
-      setFormError(parsed.error.issues[0]?.message ?? '表单校验失败');
-      return;
+    if (!input.success) return;
+    const controller = new AbortController();
+    let sessionId: string | undefined;
+
+    const timer = setTimeout(
+      async () => {
+        setIsDiscovering(true);
+        try {
+          const queued = await createRepositoryDiscovery(input.data);
+          if (controller.signal.aborted) {
+            void cancelRepositoryDiscovery(queued.session_id).catch(
+              () => undefined,
+            );
+            return;
+          }
+          sessionId = queued.session_id;
+          const result = await waitForRepositoryDiscovery(
+            queued.id,
+            controller.signal,
+          );
+          if (!controller.signal.aborted) {
+            setDiscovery({
+              sessionId,
+              repository: discoveredRepositorySchema.parse(result),
+            });
+          }
+        } catch (error) {
+          if (!controller.signal.aborted) {
+            setDiscoveryError(parseProblemDetails(error).message);
+          }
+        } finally {
+          if (!controller.signal.aborted) setIsDiscovering(false);
+        }
+      },
+      revision > 0 ? 300 : 650,
+    );
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      if (sessionId)
+        void cancelRepositoryDiscovery(sessionId).catch(() => undefined);
+    };
+  }, [remoteUrl, gitlabToken, revision]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(branchSearch.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [branchSearch]);
+
+  const isDefaultBranchVerified = branchNames.includes(defaultBranch);
+  useEffect(() => {
+    if (defaultBranch && isDefaultBranchVerified) {
+      setSelectedBranches((current) => current ?? [defaultBranch]);
     }
+  }, [defaultBranch, isDefaultBranchVerified]);
+
+  function resetDiscovery() {
+    setDiscovery(null);
+    setSelectedBranches(null);
+    setBranchSearch('');
+    setSearch('');
+    setIsDiscovering(false);
+    setDiscoveryError(null);
+    setFormError(null);
+  }
+
+  function toggleBranch(branch: string) {
+    setSelectedBranches((current) => {
+      const selected = current ?? [];
+      return selected.includes(branch)
+        ? selected.filter((item) => item !== branch)
+        : [...selected, branch];
+    });
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!discovery || !isReady || mutation.isPending) return;
+    setFormError(null);
+    onSavingChange(true);
     try {
-      await mutation.mutateAsync({
-        name: parsed.data.name,
-        project_id: Number(parsed.data.project_id),
-        gitlab_url: parsed.data.gitlab_url,
-        remote_url: parsed.data.remote_url,
-        target_branch: parsed.data.target_branch,
+      const created = await mutation.mutateAsync({
+        ...discovery.repository,
+        remote_url: remoteUrl.trim(),
+        gitlab_token: gitlabToken.trim(),
+        query_session_id: discovery.sessionId,
+        target_branch: branches[0],
+        target_branches: branches,
+        feishu_target_id: feishuTargetId ? Number(feishuTargetId) : null,
+        enable_merge_requests: false,
+        enable_default_branch_pushes: enablePushes,
+        premerge_enabled: premergeEnabled,
       });
-      setNotice(`仓库 ${parsed.data.name} 已接入`);
-      setName('');
-      setProjectId('');
-      setRemoteUrl('');
-      setExpanded(false);
-      onSuccess?.();
-    } catch (err) {
-      setFormError(parseProblemDetails(err).message);
+      const createdId = Number(created?.id ?? 0);
+      onSuccess(createdId > 0 ? createdId : undefined);
+    } catch (error) {
+      setFormError(parseProblemDetails(error).message);
+    } finally {
+      onSavingChange(false);
+      mutation.reset();
     }
-  };
+  }
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle>接入新仓库</CardTitle>
-        <Button
-          onClick={() => setExpanded((prev) => !prev)}
-          size="sm"
-          variant="outline"
-        >
-          {expanded ? '收起表单' : '新增仓库'}
-        </Button>
-      </CardHeader>
-      {notice ? (
-        <CardContent className="pt-0">
-          <p className="text-xs text-foreground">{notice}</p>
-        </CardContent>
-      ) : null}
-      {expanded ? (
-        <CardContent className="space-y-3">
-          {formError ? (
+    <form className="space-y-4" onSubmit={handleSubmit}>
+      <fieldset className="space-y-3" disabled={mutation.isPending}>
+        <section className="space-y-3 rounded-lg border border-border p-4">
+          <h3 className="text-sm font-semibold">连接与识别仓库</h3>
+          <div className="space-y-1">
+            <label className="text-xs font-medium" htmlFor="new-repo-url">
+              仓库地址
+            </label>
+            <Input
+              id="new-repo-url"
+              type="url"
+              required
+              value={remoteUrl}
+              placeholder="https://gitlab.example.com/team/project.git"
+              onChange={(event) => {
+                resetDiscovery();
+                setRemoteUrl(event.target.value);
+              }}
+            />
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+              <label className="font-medium" htmlFor="new-repo-token">
+                GitLab Token
+              </label>
+              <span className="text-muted">需 read_repository 与 api 权限</span>
+            </div>
+            <Input
+              id="new-repo-token"
+              type="password"
+              autoComplete="new-password"
+              required
+              value={gitlabToken}
+              placeholder="填写项目访问 Token"
+              onChange={(event) => {
+                resetDiscovery();
+                setGitlabToken(event.target.value);
+              }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-secondary/40 px-3 py-2">
+            <span className="text-xs" role="status">
+              {discovery?.repository.name ??
+                (isDiscovering
+                  ? '正在识别仓库…'
+                  : '填写仓库地址与 Token 后自动识别')}
+            </span>
+            <Button
+              disabled={!canDiscover || isDiscovering}
+              onClick={() => {
+                resetDiscovery();
+                setRevision((value) => value + 1);
+              }}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              重新获取
+            </Button>
+          </div>
+          {discoveryError ? (
             <p className="text-xs text-danger" role="alert">
-              {formError}
+              {discoveryError}
             </p>
           ) : null}
-          <form className="grid gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
+        </section>
+
+        <section className="space-y-3 rounded-lg border border-border p-4">
+          <h3 className="text-sm font-semibold">分支、通知与评审触发</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
               <label
-                className="text-xs font-medium text-muted"
-                htmlFor="repo-name"
+                className="text-xs font-medium"
+                htmlFor="new-repo-branches"
               >
-                仓库名称
+                目标分支
               </label>
               <Input
-                id="repo-name"
-                onChange={(e) => setName(e.target.value)}
-                placeholder="open-code-review"
-                value={name}
+                id="new-repo-branches"
+                disabled={!discovery}
+                type="search"
+                placeholder="搜索目标分支"
+                value={branchSearch}
+                onChange={(event) => setBranchSearch(event.target.value)}
               />
+              {discovery ? (
+                <fieldset
+                  aria-label="可选分支"
+                  className="max-h-36 space-y-1 overflow-y-auto rounded-md border border-border p-2"
+                >
+                  {[...new Set([...branches, ...branchNames])].map((branch) => (
+                    <label
+                      className="flex items-center gap-2 text-xs"
+                      key={branch}
+                    >
+                      <input
+                        checked={branches.includes(branch)}
+                        disabled={
+                          branches.length >= MAX_BRANCHES &&
+                          !branches.includes(branch)
+                        }
+                        onChange={() => toggleBranch(branch)}
+                        type="checkbox"
+                      />
+                      {branch}
+                    </label>
+                  ))}
+                  {branchesQuery.isFetching ? (
+                    <p className="text-xs text-muted" role="status">
+                      正在读取分支…
+                    </p>
+                  ) : null}
+                  {branchesQuery.isError ? (
+                    <div className="space-y-1">
+                      <p className="text-xs text-danger" role="alert">
+                        {parseProblemDetails(branchesQuery.error).message}
+                      </p>
+                      <Button
+                        onClick={() => void branchesQuery.refetch()}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        重试分支查询
+                      </Button>
+                    </div>
+                  ) : null}
+                  {!branchesQuery.isFetching &&
+                  !branchesQuery.isError &&
+                  branchNames.length === 0 ? (
+                    <p className="text-xs text-muted">未找到分支</p>
+                  ) : null}
+                  {branchesQuery.hasNextPage ? (
+                    <Button
+                      disabled={branchesQuery.isFetching}
+                      onClick={() => void branchesQuery.fetchNextPage()}
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      加载更多分支
+                    </Button>
+                  ) : null}
+                </fieldset>
+              ) : null}
             </div>
             <div className="space-y-1">
-              <label
-                className="text-xs font-medium text-muted"
-                htmlFor="repo-project-id"
+              <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                <label className="font-medium" htmlFor="new-repo-feishu">
+                  飞书配置
+                </label>
+                {feishuQuery.isSuccess && feishuQuery.data.length === 0 ? (
+                  <Link className="text-accent" href="/settings?tab=feishu">
+                    新增通道
+                  </Link>
+                ) : null}
+              </div>
+              <select
+                className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                id="new-repo-feishu"
+                onChange={(event) => setFeishuTargetId(event.target.value)}
+                value={feishuTargetId}
               >
-                GitLab Project ID
-              </label>
-              <Input
-                id="repo-project-id"
-                onChange={(e) => setProjectId(e.target.value)}
-                placeholder="1024"
-                value={projectId}
+                <option value="">暂不关联</option>
+                {(feishuQuery.data ?? []).map((target) => (
+                  <option key={String(target.id)} value={String(target.id)}>
+                    {String(target.name ?? '')}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <fieldset
+            className="flex flex-wrap gap-4 text-xs"
+            aria-label="评审触发方式"
+          >
+            <label className="flex items-center gap-2">
+              <input
+                checked={premergeEnabled}
+                onChange={(event) => setPremergeEnabled(event.target.checked)}
+                type="checkbox"
               />
-            </div>
-            <div className="space-y-1">
-              <label
-                className="text-xs font-medium text-muted"
-                htmlFor="repo-gitlab-url"
-              >
-                GitLab 实例地址
-              </label>
-              <Input
-                id="repo-gitlab-url"
-                onChange={(e) => setGitlabUrl(e.target.value)}
-                placeholder="https://gitlab.example.com"
-                value={gitlabUrl}
+              合并前 MR 评审
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                checked={enablePushes}
+                onChange={(event) => setEnablePushes(event.target.checked)}
+                type="checkbox"
               />
-            </div>
-            <div className="space-y-1">
-              <label
-                className="text-xs font-medium text-muted"
-                htmlFor="repo-remote-url"
-              >
-                Git 远端地址
-              </label>
-              <Input
-                id="repo-remote-url"
-                onChange={(e) => setRemoteUrl(e.target.value)}
-                placeholder="https://gitlab.example.com/group/repo.git"
-                value={remoteUrl}
-              />
-            </div>
-            <div className="space-y-1">
-              <label
-                className="text-xs font-medium text-muted"
-                htmlFor="repo-branch"
-              >
-                默认目标分支
-              </label>
-              <Input
-                id="repo-branch"
-                onChange={(e) => setTargetBranch(e.target.value)}
-                value={targetBranch}
-              />
-            </div>
-            <div className="flex items-end justify-end">
-              <Button disabled={mutation.isPending} type="submit">
-                提交接入
-              </Button>
-            </div>
-          </form>
-        </CardContent>
+              目标分支 Push 评审
+            </label>
+          </fieldset>
+        </section>
+      </fieldset>
+
+      {formError ? (
+        <p className="text-xs text-danger" role="alert">
+          {formError}
+        </p>
       ) : null}
-    </Card>
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+        <span className="text-xs text-muted" role="status">
+          {isReady ? '' : '请先完成仓库识别并选择至少 1 个目标分支'}
+        </span>
+        <div className="ml-auto flex gap-2">
+          <Button
+            disabled={mutation.isPending}
+            onClick={onCancel}
+            type="button"
+            variant="outline"
+          >
+            取消
+          </Button>
+          <Button disabled={!isReady || mutation.isPending} type="submit">
+            {mutation.isPending ? '保存中…' : '保存仓库'}
+          </Button>
+        </div>
+      </footer>
+    </form>
   );
 }

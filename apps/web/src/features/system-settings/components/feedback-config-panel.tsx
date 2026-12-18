@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { FlaskConical, Save } from 'lucide-react';
+import { ChevronDown, ChevronUp, FlaskConical, Save } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,7 +14,7 @@ import {
 } from '../api/mutations';
 import { feedbackConfigQuery, modelProfilesQuery } from '../api/queries';
 
-/** 优化反馈自动化联动配置面板：支持本地仓库模式、GitLab Draft MR 模式与双连通测试。 */
+/** 优化反馈自动化联动配置面板：3 组语义分区（基础开关与模型 / 本地仓库模式 / 可折叠 GitLab 平台仓库高级配置）。 */
 export function FeedbackConfigPanel({ canEdit }: { canEdit: boolean }) {
   const configQuery = useQuery(feedbackConfigQuery());
   const modelsQuery = useQuery(modelProfilesQuery());
@@ -31,6 +31,7 @@ export function FeedbackConfigPanel({ canEdit }: { canEdit: boolean }) {
   const [localRepoPath, setLocalRepoPath] = useState('');
   const [localBaseBranch, setLocalBaseBranch] = useState('main');
   const [localAutoPush, setLocalAutoPush] = useState(false);
+  const [gitlabAdvancedOpen, setGitlabAdvancedOpen] = useState(false);
   const [gitlabUrl, setGitlabUrl] = useState('');
   const [gitlabProjectId, setGitlabProjectId] = useState('');
   const [baseBranch, setBaseBranch] = useState('main');
@@ -54,7 +55,8 @@ export function FeedbackConfigPanel({ canEdit }: { canEdit: boolean }) {
     setLocalRepoPath(String(cfg.local_repo_path ?? ''));
     setLocalBaseBranch(String(cfg.local_base_branch ?? 'main'));
     setLocalAutoPush(Boolean(cfg.local_auto_push));
-    setGitlabUrl(String(cfg.gitlab_url ?? ''));
+    const urlStr = String(cfg.gitlab_url ?? '');
+    setGitlabUrl(urlStr);
     setGitlabProjectId(
       cfg.gitlab_project_id != null ? String(cfg.gitlab_project_id) : '',
     );
@@ -62,6 +64,9 @@ export function FeedbackConfigPanel({ canEdit }: { canEdit: boolean }) {
     setVersion(typeof cfg.version === 'number' ? cfg.version : null);
     setGitlabToken('');
     setClearToken(false);
+    if (urlStr || cfg.gitlab_project_id) {
+      setGitlabAdvancedOpen(true);
+    }
   }, [configQuery.data]);
 
   async function handleSave(e: React.FormEvent) {
@@ -149,91 +154,98 @@ export function FeedbackConfigPanel({ canEdit }: { canEdit: boolean }) {
           <Skeleton className="h-40 w-full" />
         ) : (
           <form className="space-y-4" onSubmit={handleSave}>
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={enabled}
+            {/* 分组 1：基础开关与模型 */}
+            <div className="space-y-3 rounded-lg border border-border bg-secondary/15 p-3.5">
+              <div className="font-semibold text-foreground">
+                1. 基础开关与模型
+              </div>
+              <div className="flex flex-wrap gap-4">
+                <label className="flex items-center gap-1.5">
+                  <input
+                    checked={enabled}
+                    disabled={!canEdit}
+                    onChange={(e) => setEnabled(e.target.checked)}
+                    type="checkbox"
+                  />
+                  启用反馈自动化联动
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input
+                    checked={platformEnabled}
+                    disabled={!canEdit}
+                    onChange={(e) => setPlatformEnabled(e.target.checked)}
+                    type="checkbox"
+                  />
+                  允许提交平台优化反馈
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input
+                    checked={repoEnabled}
+                    disabled={!canEdit}
+                    onChange={(e) => setRepoEnabled(e.target.checked)}
+                    type="checkbox"
+                  />
+                  允许提交业务项目反馈
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input
+                    checked={autoDraftCode}
+                    disabled={!canEdit}
+                    onChange={(e) => setAutoDraftCode(e.target.checked)}
+                    type="checkbox"
+                  />
+                  审核通过后自动生成 AI 修复草稿
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input
+                    checked={autoCreateMr}
+                    disabled={!canEdit}
+                    onChange={(e) => setAutoCreateMr(e.target.checked)}
+                    type="checkbox"
+                  />
+                  自动创建 GitLab Draft MR
+                </label>
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-medium" htmlFor="fb-cfg-model">
+                  自动化分析与草稿模型
+                </label>
+                <select
+                  className="h-9 w-full max-w-sm rounded-lg border border-input bg-surface px-2.5 text-xs"
                   disabled={!canEdit}
-                  onChange={(e) => setEnabled(e.target.checked)}
-                  type="checkbox"
-                />
-                启用反馈自动化联动
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={platformEnabled}
-                  disabled={!canEdit}
-                  onChange={(e) => setPlatformEnabled(e.target.checked)}
-                  type="checkbox"
-                />
-                允许提交平台优化反馈
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={repoEnabled}
-                  disabled={!canEdit}
-                  onChange={(e) => setRepoEnabled(e.target.checked)}
-                  type="checkbox"
-                />
-                允许提交业务项目反馈
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={autoDraftCode}
-                  disabled={!canEdit}
-                  onChange={(e) => setAutoDraftCode(e.target.checked)}
-                  type="checkbox"
-                />
-                审核通过后自动生成 AI 修复草稿
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={autoCreateMr}
-                  disabled={!canEdit}
-                  onChange={(e) => setAutoCreateMr(e.target.checked)}
-                  type="checkbox"
-                />
-                自动创建 GitLab Draft MR
-              </label>
+                  id="fb-cfg-model"
+                  onChange={(e) => setModelProfileId(e.target.value)}
+                  value={modelProfileId}
+                >
+                  <option value="">跟随系统默认模型</option>
+                  {models.map((m) => (
+                    <option key={String(m.id)} value={String(m.id)}>
+                      {String(m.name ?? m.model ?? `#${String(m.id)}`)}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="font-medium" htmlFor="fb-cfg-model">
-                自动化使用模型
-              </label>
-              <select
-                className="h-9 w-full max-w-sm rounded-lg border border-input bg-surface px-2.5 text-xs"
-                disabled={!canEdit}
-                id="fb-cfg-model"
-                onChange={(e) => setModelProfileId(e.target.value)}
-                value={modelProfileId}
-              >
-                <option value="">跟随系统默认模型</option>
-                {models.map((m) => (
-                  <option key={String(m.id)} value={String(m.id)}>
-                    {String(m.name ?? m.model ?? `#${String(m.id)}`)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="space-y-2 rounded-lg border border-border p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-foreground">
-                    本地仓库模式
-                  </span>
-                  <Button
-                    disabled={testLocal.isPending}
-                    onClick={() => void runLocalTest()}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <FlaskConical className="mr-1 size-3" />
-                    检测本地仓库
-                  </Button>
-                </div>
+            {/* 分组 2：本地仓库模式 */}
+            <div className="space-y-2.5 rounded-lg border border-border p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-foreground">
+                  2. 本地仓库模式（本平台源码自举优化）
+                </span>
+                <Button
+                  disabled={testLocal.isPending}
+                  onClick={() => void runLocalTest()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <FlaskConical className="mr-1 size-3" />
+                  检测本地仓库
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Input
                   aria-label="本地仓库绝对路径"
                   disabled={!canEdit}
@@ -248,75 +260,93 @@ export function FeedbackConfigPanel({ canEdit }: { canEdit: boolean }) {
                   placeholder="main"
                   value={localBaseBranch}
                 />
-                <label className="flex items-center gap-1.5">
-                  <input
-                    checked={localAutoPush}
-                    disabled={!canEdit}
-                    onChange={(e) => setLocalAutoPush(e.target.checked)}
-                    type="checkbox"
-                  />
-                  本地生成草稿后自动推送分支
-                </label>
+              </div>
+              <label className="flex items-center gap-1.5">
+                <input
+                  checked={localAutoPush}
+                  disabled={!canEdit}
+                  onChange={(e) => setLocalAutoPush(e.target.checked)}
+                  type="checkbox"
+                />
+                本地生成草稿后自动推送分支到远端
+              </label>
+            </div>
+
+            {/* 分组 3：可折叠 GitLab 平台仓库高级配置 */}
+            <div className="rounded-lg border border-border p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  className="flex items-center gap-1.5 font-semibold text-foreground"
+                  onClick={() => setGitlabAdvancedOpen((prev) => !prev)}
+                  type="button"
+                >
+                  {gitlabAdvancedOpen ? (
+                    <ChevronUp className="size-4 text-muted" />
+                  ) : (
+                    <ChevronDown className="size-4 text-muted" />
+                  )}
+                  <span>3. GitLab 平台仓库高级配置（Issue / Draft MR）</span>
+                </button>
+                <Button
+                  disabled={testGitlab.isPending}
+                  onClick={() => void runGitlabTest()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <FlaskConical className="mr-1 size-3" />
+                  测试 GitLab 连通
+                </Button>
               </div>
 
-              <div className="space-y-2 rounded-lg border border-border p-3">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-foreground">
-                    GitLab 平台仓库模式
-                  </span>
-                  <Button
-                    disabled={testGitlab.isPending}
-                    onClick={() => void runGitlabTest()}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <FlaskConical className="mr-1 size-3" />
-                    测试 GitLab 连通
-                  </Button>
+              {gitlabAdvancedOpen ? (
+                <div className="mt-3 space-y-2.5 border-t border-border pt-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <Input
+                      aria-label="GitLab 地址"
+                      disabled={!canEdit}
+                      onChange={(e) => setGitlabUrl(e.target.value)}
+                      placeholder="https://gitlab.example.com"
+                      value={gitlabUrl}
+                    />
+                    <Input
+                      aria-label="GitLab Project ID"
+                      disabled={!canEdit}
+                      onChange={(e) => setGitlabProjectId(e.target.value)}
+                      placeholder="Project ID"
+                      type="number"
+                      value={gitlabProjectId}
+                    />
+                    <Input
+                      aria-label="目标基线分支"
+                      disabled={!canEdit}
+                      onChange={(e) => setBaseBranch(e.target.value)}
+                      placeholder="main"
+                      value={baseBranch}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Input
+                      aria-label="GitLab Token"
+                      className="max-w-sm"
+                      disabled={!canEdit || clearToken}
+                      onChange={(e) => setGitlabToken(e.target.value)}
+                      placeholder="留空保持已保存令牌"
+                      type="password"
+                      value={gitlabToken}
+                    />
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        checked={clearToken}
+                        disabled={!canEdit}
+                        onChange={(e) => setClearToken(e.target.checked)}
+                        type="checkbox"
+                      />
+                      清空已保存的 GitLab Token
+                    </label>
+                  </div>
                 </div>
-                <Input
-                  aria-label="GitLab 地址"
-                  disabled={!canEdit}
-                  onChange={(e) => setGitlabUrl(e.target.value)}
-                  placeholder="https://gitlab.example.com"
-                  value={gitlabUrl}
-                />
-                <div className="grid grid-cols-2 gap-2">
-                  <Input
-                    aria-label="GitLab Project ID"
-                    disabled={!canEdit}
-                    onChange={(e) => setGitlabProjectId(e.target.value)}
-                    placeholder="Project ID"
-                    type="number"
-                    value={gitlabProjectId}
-                  />
-                  <Input
-                    aria-label="目标基线分支"
-                    disabled={!canEdit}
-                    onChange={(e) => setBaseBranch(e.target.value)}
-                    placeholder="main"
-                    value={baseBranch}
-                  />
-                </div>
-                <Input
-                  aria-label="GitLab Token"
-                  disabled={!canEdit || clearToken}
-                  onChange={(e) => setGitlabToken(e.target.value)}
-                  placeholder="留空保持已保存令牌"
-                  type="password"
-                  value={gitlabToken}
-                />
-                <label className="flex items-center gap-1.5">
-                  <input
-                    checked={clearToken}
-                    disabled={!canEdit}
-                    onChange={(e) => setClearToken(e.target.checked)}
-                    type="checkbox"
-                  />
-                  清空已保存的 GitLab Token
-                </label>
-              </div>
+              ) : null}
             </div>
 
             {canEdit ? (

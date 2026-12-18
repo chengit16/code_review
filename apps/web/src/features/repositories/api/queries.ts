@@ -1,18 +1,25 @@
-import { queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { type LegacyClient, legacyApiClient } from '@/lib/legacy-api';
 import {
+  branchesApiRepositoryQuerySessionsSessionIdBranchesPost,
   effectiveApiRepositoriesRepositoryIdEffectiveConfigurationGet,
   getGateSettingApiRepositoriesRepositoryIdGitlabGateGet,
   getProjectApiRepositoriesRepositoryIdAgentSettingsGet,
   listConnectionChecksApiConnectionChecksGet,
+  listModelProfilesApiModelProfilesGet,
+  listNotificationTargetsApiNotificationTargetsGet,
   listRepositoriesApiRepositoriesGet,
   readApiRepositoriesRepositoryIdLimitsGet,
+  readCatalogApiAgentCapabilitiesGet,
   repositoryReadinessApiRepositoryReadinessGet,
+  reviewFeedbackSummaryApiReviewFeedbackSummaryGet,
+  searchApiEventSearchGet,
   serviceAddressesApiServiceAddressesGet,
   settingApiRepositoriesRepositoryIdGitlabPublicationGet,
   settingApiRepositoriesRepositoryIdPremergeGet,
 } from '@/lib/legacy-api-client';
-import { repositoryListSchema } from '../schema';
+import { repositoryBranchesSchema, repositoryListSchema } from '../schema';
+import { waitForRepositoryDiscovery } from './discovery';
 import { repositoriesKeys } from './keys';
 
 export const repositoriesListQuery = (client: LegacyClient = legacyApiClient) =>
@@ -58,6 +65,92 @@ export const serviceAddressesQuery = (client: LegacyClient = legacyApiClient) =>
       return data as Record<string, unknown>;
     },
     staleTime: 60_000,
+    retry: false,
+  });
+
+export const repositoryModelProfilesQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: repositoriesKeys.modelProfiles(),
+    queryFn: async () => {
+      const { data, error } = await listModelProfilesApiModelProfilesGet({
+        client,
+      });
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+
+export const repositoryFeishuTargetsQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: repositoriesKeys.feishuTargets(),
+    queryFn: async () => {
+      const { data, error } =
+        await listNotificationTargetsApiNotificationTargetsGet({ client });
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+
+export const repositoryAgentSchemesQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: repositoriesKeys.agentSchemes(),
+    queryFn: async () => {
+      const { data, error } = await readCatalogApiAgentCapabilitiesGet({
+        client,
+      });
+      if (error !== undefined || !data) return [];
+      const rec = data as Record<string, unknown>;
+      return Array.isArray(rec.schemes)
+        ? (rec.schemes as Array<Record<string, unknown>>)
+        : [];
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+
+export const repositoryFeedbackSummaryQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: repositoriesKeys.feedbackSummary(),
+    queryFn: async () => {
+      const { data, error } =
+        await reviewFeedbackSummaryApiReviewFeedbackSummaryGet({ client });
+      if (error !== undefined || !Array.isArray(data)) return [];
+      return data as Array<Record<string, unknown>>;
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+
+export const repositoryRecentEventsQuery = (
+  repositoryId: number,
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: repositoriesKeys.recentEvents(repositoryId),
+    queryFn: async () => {
+      const { data, error } = await searchApiEventSearchGet({
+        client,
+        query: { repository_id: repositoryId, page: 1, page_size: 5 },
+      });
+      if (error !== undefined || !data) return [];
+      if (Array.isArray(data)) return data as Array<Record<string, unknown>>;
+      const rec = data as Record<string, unknown>;
+      return Array.isArray(rec.items)
+        ? (rec.items as Array<Record<string, unknown>>)
+        : [];
+    },
     retry: false,
   });
 
@@ -189,4 +282,31 @@ export const repositoryConnectionChecksQuery = (
     },
     refetchInterval: 5_000,
     retry: false,
+  });
+
+export const discoveredRepositoryBranchesQuery = (
+  sessionId: string,
+  search: string,
+) =>
+  infiniteQueryOptions({
+    queryKey: repositoriesKeys.discoveryBranches(sessionId, search),
+    enabled: Boolean(sessionId),
+    initialPageParam: 1,
+    staleTime: Number.POSITIVE_INFINITY,
+    retry: false,
+    queryFn: async ({ pageParam, signal }) => {
+      const { data, error } =
+        await branchesApiRepositoryQuerySessionsSessionIdBranchesPost({
+          client: legacyApiClient,
+          path: { session_id: sessionId },
+          body: { search, page: pageParam },
+        });
+      if (error !== undefined) throw error;
+      const id = data?.id;
+      if (!id) throw new Error('未能登记分支查询，请重试');
+      return repositoryBranchesSchema.parse(
+        await waitForRepositoryDiscovery(id, signal),
+      );
+    },
+    getNextPageParam: (lastPage) => lastPage.next_page,
   });

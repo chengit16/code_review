@@ -30,3 +30,35 @@ export const repositoryItemSchema = z
 export const repositoryListSchema = z.array(repositoryItemSchema);
 
 export type RepositoryItem = z.infer<typeof repositoryItemSchema>;
+
+export const repositoryDiscoverySessionSchema = z.object({
+  id: z.number().int().positive(),
+  session_id: z.string().min(1),
+});
+
+export const repositoryDiscoveryResultSchema = z.object({
+  status: z.string(),
+  error: z.string().nullish(),
+  result: z.unknown(),
+});
+
+export const discoveredRepositorySchema = z.object({
+  name: z.string().min(1),
+  project_id: z.number().int().positive(),
+  gitlab_url: z.url({ protocol: /^https$/ }),
+  path_with_namespace: z.string().min(1),
+  target_branch: z.string(),
+});
+
+export const repositoryBranchesSchema = z.object({
+  items: z.array(z.object({ name: z.string().min(1) })),
+  next_page: z.number().int().positive().nullable(),
+});
+
+export const repositoryConnectionSchema = z.object({
+  remote_url: z
+    .string()
+    .trim()
+    .pipe(z.url({ protocol: /^https$/ })),
+  gitlab_token: z.string().trim().min(1),
+});
