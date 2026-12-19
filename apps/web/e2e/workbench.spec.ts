@@ -992,9 +992,12 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
       page.getByRole('cell', { name: 'admin', exact: true }).first(),
     ).toBeVisible();
     await page.getByRole('button', { name: '新增账号' }).click();
+    const account = page.getByRole('dialog', { name: '添加账号' });
+    await expect(account.getByLabel('角色', { exact: true })).toBeVisible();
     await expect(
-      page.getByRole('dialog', { name: '新增本地账号' }),
+      account.getByRole('button', { name: '保存账号' }),
     ).toBeVisible();
+    expect((await account.boundingBox())?.width).toBe(650);
     await page.keyboard.press('Escape');
 
     await page.goto('/jobs');

@@ -606,9 +606,9 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
 
       {/* 新增账号弹窗 */}
       <Dialog onOpenChange={setCreateModalOpen} open={createModalOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-[650px]">
           <DialogHeader>
-            <DialogTitle>新增本地账号</DialogTitle>
+            <DialogTitle>添加账号</DialogTitle>
             <DialogDescription>
               用户名需为 3~64 位字母数字及 ._-，初始密码长度至少 12 位。
             </DialogDescription>
@@ -619,6 +619,7 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                 用户名
               </label>
               <Input
+                autoComplete="username"
                 id="new-user-name"
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="例如：zhangsan"
@@ -627,21 +628,8 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
               />
             </div>
             <div className="space-y-1">
-              <label className="font-medium" htmlFor="new-user-pwd">
-                初始密码
-              </label>
-              <Input
-                id="new-user-pwd"
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="至少 12 位强密码"
-                required
-                type="password"
-                value={password}
-              />
-            </div>
-            <div className="space-y-1">
               <label className="font-medium" htmlFor="new-user-role">
-                账号角色
+                角色
               </label>
               <select
                 className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
@@ -658,6 +646,20 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                 ))}
               </select>
             </div>
+            <div className="space-y-1">
+              <label className="font-medium" htmlFor="new-user-pwd">
+                初始密码
+              </label>
+              <Input
+                autoComplete="new-password"
+                id="new-user-pwd"
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="至少 12 位强密码"
+                required
+                type="password"
+                value={password}
+              />
+            </div>
             <DialogFooter>
               <Button
                 onClick={() => setCreateModalOpen(false)}
@@ -667,7 +669,7 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                 取消
               </Button>
               <Button disabled={createUser.isPending} type="submit">
-                确认创建
+                保存账号
               </Button>
             </DialogFooter>
           </form>
@@ -681,11 +683,9 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
         }}
         open={Boolean(editUser)}
       >
-        <DialogContent>
+        <DialogContent className="max-w-[650px]">
           <DialogHeader>
-            <DialogTitle>
-              编辑账号「{String(editUser?.username ?? '')}」
-            </DialogTitle>
+            <DialogTitle>编辑 {String(editUser?.username ?? '')}</DialogTitle>
             <DialogDescription>
               调整角色、启停状态或重置本地密码（留空密码不修改）。
             </DialogDescription>
@@ -717,6 +717,7 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
             'ldap' ? (
               <Input
                 aria-label="重置密码"
+                autoComplete="new-password"
                 onChange={(e) => setEditPassword(e.target.value)}
                 placeholder="重置新密码（至少 12 位，留空不改）"
                 type="password"
