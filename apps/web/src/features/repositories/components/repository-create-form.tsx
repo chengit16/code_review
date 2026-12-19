@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { type FormEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { SecretInput } from '@/components/ui/secret-input';
 import { parseProblemDetails } from '@/lib/api';
 import {
   cancelRepositoryDiscovery,
@@ -211,10 +212,9 @@ export function RepositoryCreateForm({
               </label>
               <span className="text-muted">需 read_repository 与 api 权限</span>
             </div>
-            <Input
+            <SecretInput
               id="new-repo-token"
-              type="password"
-              autoComplete="new-password"
+              secretLabel=" GitLab Token"
               required
               value={gitlabToken}
               placeholder="填写项目访问 Token"

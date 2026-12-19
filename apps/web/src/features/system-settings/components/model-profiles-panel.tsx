@@ -22,6 +22,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   useActivateModelProfileMutation,
@@ -74,6 +75,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
     'all' | 'default' | 'standby'
   >('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [isEndpointOpen, setIsEndpointOpen] = useState(false);
   const [testConfirmId, setTestConfirmId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: number;
@@ -95,6 +97,9 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const allProfiles = modelsQuery.data ?? [];
+  const editingProfile = allProfiles.find(
+    (item) => Number(item.id) === editingId,
+  );
   const defaultCount = allProfiles.filter(isActiveProfile).length;
   const standbyCount = allProfiles.length - defaultCount;
 
@@ -132,6 +137,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
     setName('');
     setProvider('openai_compatible');
     setBaseUrl('');
+    setIsEndpointOpen(false);
     setApiKey('');
     setModelName('');
     setReasoningEffort('');
@@ -148,6 +154,7 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
     setName(String(item.name ?? ''));
     setProvider(String(item.provider ?? 'openai_compatible'));
     setBaseUrl(String(item.base_url ?? ''));
+    setIsEndpointOpen(Boolean(item.base_url));
     setApiKey('');
     setModelName(String(item.model ?? ''));
     setReasoningEffort(String(item.reasoning_effort ?? ''));
@@ -480,16 +487,15 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
 
       {/* 新增/编辑模型弹窗 */}
       <Dialog onOpenChange={setModalOpen} open={modalOpen}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="max-w-[650px]">
           <DialogHeader>
             <DialogTitle>
               {editingId === null
-                ? '新增评审模型配置'
-                : `编辑模型 #${editingId}`}
+                ? '新增模型'
+                : `编辑 ${editingProfile?.name ?? `#${editingId}`}`}
             </DialogTitle>
-            <DialogDescription>
-              支持 OpenAI 兼容网关，支持拉取服务端模型目录，编辑时留空 API Key
-              保留原密文。
+            <DialogDescription className="sr-only">
+              配置评审使用的模型。
             </DialogDescription>
           </DialogHeader>
           <form className="space-y-3 text-xs" onSubmit={handleSave}>
@@ -527,26 +533,37 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
                 </select>
               </div>
             </div>
-            <div className="space-y-1">
-              <label className="font-medium" htmlFor="mp-url">
-                Base URL
-              </label>
-              <Input
-                id="mp-url"
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.openai.com/v1"
-                value={baseUrl}
-              />
-            </div>
+            <details
+              className="rounded-lg border border-border px-3 py-2"
+              onToggle={(event) => setIsEndpointOpen(event.currentTarget.open)}
+              open={isEndpointOpen}
+            >
+              <summary className="cursor-pointer font-medium">
+                自定义服务端点
+              </summary>
+              <div className="mt-3">
+                <div className="space-y-1">
+                  <label className="font-medium" htmlFor="mp-url">
+                    Base URL
+                  </label>
+                  <Input
+                    id="mp-url"
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder="https://api.openai.com/v1"
+                    value={baseUrl}
+                  />
+                </div>
+              </div>
+            </details>
             <div className="space-y-1">
               <label className="font-medium" htmlFor="mp-key">
                 API Key{editingId !== null ? '（留空沿用已保存密钥）' : ''}
               </label>
-              <Input
+              <SecretInput
                 id="mp-key"
+                secretLabel=" API Key"
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder="sk-..."
-                type="password"
                 value={apiKey}
               />
             </div>
@@ -604,48 +621,55 @@ export function ModelProfilesPanel({ canEdit }: { canEdit: boolean }) {
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <div className="space-y-1">
-                <label className="font-medium" htmlFor="mp-currency">
-                  币种
-                </label>
-                <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2"
-                  id="mp-currency"
-                  onChange={(e) =>
-                    setCurrency(e.target.value === 'USD' ? 'USD' : 'CNY')
-                  }
-                  value={currency}
-                >
-                  <option value="CNY">CNY</option>
-                  <option value="USD">USD</option>
-                </select>
+            <details className="rounded-lg border border-border px-3 py-2">
+              <summary className="cursor-pointer font-medium">
+                费用估算单价
+              </summary>
+              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                <div className="space-y-1">
+                  <label className="font-medium" htmlFor="mp-currency">
+                    币种
+                  </label>
+                  <select
+                    className="h-9 w-full rounded-lg border border-input bg-surface px-2"
+                    id="mp-currency"
+                    onChange={(e) =>
+                      setCurrency(e.target.value === 'USD' ? 'USD' : 'CNY')
+                    }
+                    value={currency}
+                  >
+                    <option value="CNY">CNY</option>
+                    <option value="USD">USD</option>
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium" htmlFor="mp-in-price">
+                    输入单价 (/1M)
+                  </label>
+                  <Input
+                    id="mp-in-price"
+                    onChange={(e) => setInputPrice(e.target.value)}
+                    min={0}
+                    step="any"
+                    type="number"
+                    value={inputPrice}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium" htmlFor="mp-out-price">
+                    输出单价 (/1M)
+                  </label>
+                  <Input
+                    id="mp-out-price"
+                    onChange={(e) => setOutputPrice(e.target.value)}
+                    min={0}
+                    step="any"
+                    type="number"
+                    value={outputPrice}
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="font-medium" htmlFor="mp-in-price">
-                  输入单价 (/1M)
-                </label>
-                <Input
-                  id="mp-in-price"
-                  onChange={(e) => setInputPrice(e.target.value)}
-                  step="0.01"
-                  type="number"
-                  value={inputPrice}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="font-medium" htmlFor="mp-out-price">
-                  输出单价 (/1M)
-                </label>
-                <Input
-                  id="mp-out-price"
-                  onChange={(e) => setOutputPrice(e.target.value)}
-                  step="0.01"
-                  type="number"
-                  value={outputPrice}
-                />
-              </div>
-            </div>
+            </details>
             <DialogFooter>
               <Button
                 onClick={() => setModalOpen(false)}

@@ -15,6 +15,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   useCreateNotificationTargetMutation,
@@ -175,7 +176,7 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
             aria-label="筛选飞书机器人"
             className="h-8 w-44 text-xs"
             onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索机器人名称…"
+            placeholder="搜索配置名称…"
             value={keyword}
           />
           {canEdit ? (
@@ -328,21 +329,19 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
 
       {/* 新增/编辑弹窗（内置发送测试入口） */}
       <Dialog onOpenChange={setModalOpen} open={modalOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-[650px]">
           <DialogHeader>
             <DialogTitle>
-              {editingId === null
-                ? '新增飞书机器人'
-                : `编辑飞书机器人 #${editingId}`}
+              {editingId === null ? '新增飞书配置' : `编辑 ${name}`}
             </DialogTitle>
-            <DialogDescription>
-              配置自定义机器人 Webhook 地址与可选签名校验密钥。
+            <DialogDescription className="sr-only">
+              配置用于接收评审通知的飞书通道。
             </DialogDescription>
           </DialogHeader>
           <form className="space-y-3 text-xs" onSubmit={handleSave}>
             <div className="space-y-1">
               <label className="font-medium" htmlFor="fs-name">
-                机器人名称
+                配置名称
               </label>
               <Input
                 id="fs-name"
@@ -355,8 +354,9 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
               <label className="font-medium" htmlFor="fs-url">
                 Webhook URL{editingId !== null ? '（留空沿用已保存地址）' : ''}
               </label>
-              <Input
+              <SecretInput
                 id="fs-url"
+                secretLabel=" Webhook URL"
                 onChange={(e) => setWebhookUrl(e.target.value)}
                 placeholder={
                   editingId !== null
@@ -364,7 +364,6 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
                     : 'https://open.feishu.cn/open-apis/bot/v2/hook/...'
                 }
                 required={editingId === null}
-                type="password"
                 value={webhookUrl}
               />
             </div>
@@ -372,14 +371,14 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
               <label className="font-medium" htmlFor="fs-secret">
                 签名密钥（可选）
               </label>
-              <Input
+              <SecretInput
                 disabled={clearSecret}
                 id="fs-secret"
+                secretLabel="签名密钥"
                 onChange={(e) => setSigningSecret(e.target.value)}
                 placeholder={
                   editingId !== null ? '留空保留原密钥' : '可选签名校验密钥'
                 }
-                type="password"
                 value={signingSecret}
               />
             </div>
@@ -425,7 +424,7 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
                   disabled={createTarget.isPending || updateTarget.isPending}
                   type="submit"
                 >
-                  保存
+                  保存通知通道
                 </Button>
               </div>
             </DialogFooter>

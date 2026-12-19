@@ -93,6 +93,7 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
   const [editPassword, setEditPassword] = useState('');
 
   // OpenLDAP 表单
+  const [isLdapOpen, setIsLdapOpen] = useState(false);
   const [ldapEnabled, setLdapEnabled] = useState(false);
   const [serverUrl, setServerUrl] = useState('');
   const [baseDn, setBaseDn] = useState('');
@@ -293,11 +294,11 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
         </div>
       ) : null}
 
-      {/* 1. 访问鉴权模式 */}
+      {/* 认证方式 */}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
           <div>
-            <CardTitle className="text-base">1. 访问鉴权模式</CardTitle>
+            <CardTitle className="text-base">认证方式</CardTitle>
             <p className="mt-0.5 text-xs text-muted">
               当前鉴权模式：{modeValue}
             </p>
@@ -315,134 +316,10 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
         </CardHeader>
       </Card>
 
-      {/* 2. OpenLDAP 目录认证 */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-          <CardTitle className="text-base">2. OpenLDAP 目录认证</CardTitle>
-          <Button
-            disabled={testLdap.isPending}
-            onClick={() => void handleTestLdap()}
-            size="sm"
-            type="button"
-            variant="outline"
-          >
-            <FlaskConical className="mr-1 size-3.5" />
-            {testLdap.isPending ? '测试中…' : '测试草稿连通'}
-          </Button>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-3 text-xs" onSubmit={handleSaveLdap}>
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={ldapEnabled}
-                  disabled={!canEdit}
-                  onChange={(e) => setLdapEnabled(e.target.checked)}
-                  type="checkbox"
-                />
-                启用 OpenLDAP 登录
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={tlsVerify}
-                  disabled={!canEdit}
-                  onChange={(e) => setTlsVerify(e.target.checked)}
-                  type="checkbox"
-                />
-                校验 TLS 证书
-              </label>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Input
-                aria-label="LDAP Server URL"
-                disabled={!canEdit}
-                onChange={(e) => setServerUrl(e.target.value)}
-                placeholder="ldaps://ldap.example.com:636"
-                value={serverUrl}
-              />
-              <Input
-                aria-label="Base DN"
-                disabled={!canEdit}
-                onChange={(e) => setBaseDn(e.target.value)}
-                placeholder="dc=example,dc=com"
-                value={baseDn}
-              />
-              <Input
-                aria-label="Bind DN"
-                disabled={!canEdit}
-                onChange={(e) => setBindDn(e.target.value)}
-                placeholder="cn=readonly,dc=example,dc=com"
-                value={bindDn}
-              />
-              <Input
-                aria-label="Bind Password"
-                disabled={!canEdit}
-                onChange={(e) => setBindPassword(e.target.value)}
-                placeholder="Bind 密码（留空沿用原值）"
-                type="password"
-                value={bindPassword}
-              />
-              <Input
-                aria-label="用户属性名"
-                disabled={!canEdit}
-                onChange={(e) => setUserAttr(e.target.value)}
-                placeholder="uid 或 sAMAccountName"
-                value={userAttr}
-              />
-              <div className="flex gap-2">
-                <select
-                  aria-label="LDAP 默认角色"
-                  className="h-9 flex-1 rounded-lg border border-input bg-surface px-2.5 text-xs"
-                  disabled={!canEdit}
-                  onChange={(e) =>
-                    setDefaultRole(
-                      e.target.value === 'reader' ? 'reader' : 'reviewer',
-                    )
-                  }
-                  value={defaultRole}
-                >
-                  {LDAP_DEFAULT_ROLE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      默认：{opt.label}
-                    </option>
-                  ))}
-                </select>
-                <Input
-                  aria-label="超时秒数"
-                  className="w-24"
-                  disabled={!canEdit}
-                  max={30}
-                  min={1}
-                  onChange={(e) => setTimeoutSec(e.target.value)}
-                  type="number"
-                  value={timeoutSec}
-                />
-              </div>
-              <Input
-                aria-label="CA 证书路径"
-                className="sm:col-span-2"
-                disabled={!canEdit}
-                onChange={(e) => setCaCertPath(e.target.value)}
-                placeholder="可选 CA 证书路径（如 /etc/ssl/certs/ldap-ca.pem）"
-                value={caCertPath}
-              />
-            </div>
-            {canEdit ? (
-              <Button disabled={saveLdap.isPending} size="sm" type="submit">
-                <Save className="mr-1.5 size-3.5" />
-                {saveLdap.isPending ? '保存中…' : '保存 OpenLDAP 配置'}
-              </Button>
-            ) : null}
-          </form>
-        </CardContent>
-      </Card>
-
-      {/* 3. 账号管理（弹窗新增 + 搜索分页 + 创建时间） */}
+      {/* 账号（弹窗新增 + 搜索分页 + 创建时间） */}
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <CardTitle className="text-base">
-            3. 账号管理（{users.length}）
-          </CardTitle>
+          <CardTitle className="text-base">账号（{users.length}）</CardTitle>
           <div className="flex flex-wrap items-center gap-2">
             <Input
               aria-label="搜索账号"
@@ -591,6 +468,139 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
               </div>
             </div>
           ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+          <CardTitle className="text-base">企业 OpenLDAP 登录</CardTitle>
+          <Button
+            aria-controls="ldap-settings"
+            aria-expanded={isLdapOpen}
+            onClick={() => setIsLdapOpen((open) => !open)}
+            size="sm"
+            type="button"
+            variant="outline"
+          >
+            {isLdapOpen ? '收起 OpenLDAP 配置' : '展开 OpenLDAP 配置'}
+          </Button>
+        </CardHeader>
+        <CardContent hidden={!isLdapOpen} id="ldap-settings">
+          <form className="space-y-3 text-xs" onSubmit={handleSaveLdap}>
+            <div className="flex flex-wrap gap-4">
+              <label className="flex items-center gap-1.5">
+                <input
+                  checked={ldapEnabled}
+                  disabled={!canEdit}
+                  onChange={(e) => setLdapEnabled(e.target.checked)}
+                  type="checkbox"
+                />
+                启用 OpenLDAP 登录
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input
+                  checked={tlsVerify}
+                  disabled={!canEdit}
+                  onChange={(e) => setTlsVerify(e.target.checked)}
+                  type="checkbox"
+                />
+                校验 TLS 证书
+              </label>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Input
+                aria-label="LDAP Server URL"
+                disabled={!canEdit}
+                onChange={(e) => setServerUrl(e.target.value)}
+                placeholder="ldaps://ldap.example.com:636"
+                value={serverUrl}
+              />
+              <Input
+                aria-label="Base DN"
+                disabled={!canEdit}
+                onChange={(e) => setBaseDn(e.target.value)}
+                placeholder="dc=example,dc=com"
+                value={baseDn}
+              />
+              <Input
+                aria-label="Bind DN"
+                disabled={!canEdit}
+                onChange={(e) => setBindDn(e.target.value)}
+                placeholder="cn=readonly,dc=example,dc=com"
+                value={bindDn}
+              />
+              <Input
+                aria-label="Bind Password"
+                disabled={!canEdit}
+                onChange={(e) => setBindPassword(e.target.value)}
+                placeholder="Bind 密码（留空沿用原值）"
+                type="password"
+                value={bindPassword}
+              />
+              <Input
+                aria-label="用户属性名"
+                disabled={!canEdit}
+                onChange={(e) => setUserAttr(e.target.value)}
+                placeholder="uid 或 sAMAccountName"
+                value={userAttr}
+              />
+              <div className="flex gap-2">
+                <select
+                  aria-label="LDAP 默认角色"
+                  className="h-9 flex-1 rounded-lg border border-input bg-surface px-2.5 text-xs"
+                  disabled={!canEdit}
+                  onChange={(e) =>
+                    setDefaultRole(
+                      e.target.value === 'reader' ? 'reader' : 'reviewer',
+                    )
+                  }
+                  value={defaultRole}
+                >
+                  {LDAP_DEFAULT_ROLE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      默认：{opt.label}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  aria-label="超时秒数"
+                  className="w-24"
+                  disabled={!canEdit}
+                  max={30}
+                  min={1}
+                  onChange={(e) => setTimeoutSec(e.target.value)}
+                  type="number"
+                  value={timeoutSec}
+                />
+              </div>
+              <Input
+                aria-label="CA 证书路径"
+                className="sm:col-span-2"
+                disabled={!canEdit}
+                onChange={(e) => setCaCertPath(e.target.value)}
+                placeholder="可选 CA 证书路径（如 /etc/ssl/certs/ldap-ca.pem）"
+                value={caCertPath}
+              />
+            </div>
+            {canEdit ? (
+              <div className="flex flex-wrap gap-2">
+                <Button disabled={saveLdap.isPending} size="sm" type="submit">
+                  <Save className="mr-1.5 size-3.5" />
+                  {saveLdap.isPending ? '保存中…' : '保存 OpenLDAP 配置'}
+                </Button>
+                <Button
+                  disabled={testLdap.isPending}
+                  onClick={() => void handleTestLdap()}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  <FlaskConical className="mr-1 size-3.5" />
+                  {testLdap.isPending ? '测试中…' : '测试草稿连通'}
+                </Button>
+              </div>
+            ) : null}
+          </form>
         </CardContent>
       </Card>
 

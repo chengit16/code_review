@@ -5,17 +5,15 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
-  KeyRound,
   Link2,
   Plus,
   RefreshCw,
-  RotateCw,
   Settings2,
   Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { CopyButton } from '@/components/shared/copy-button';
 import { Badge } from '@/components/ui/badge';
@@ -46,14 +44,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { legacyFetchNoStoreJson } from '@/lib/legacy-api';
 import {
   useDeleteRepositoryMutation,
-  useRotateWebhookTokenMutation,
   useUpdateRepositoryMutation,
 } from '../api/mutations';
 import {
   repositoriesListQuery,
+  repositoryFeishuTargetsQuery,
   repositoryReadinessQuery,
   serviceAddressesQuery,
 } from '../api/queries';
@@ -62,9 +59,23 @@ import {
   type RepoConfigSection,
   RepositoryConfigSheet,
 } from './repository-config-sheet';
+import { RepositoryAccessToken } from './repository-access-token';
 import { RepositoryCreateForm } from './repository-create-form';
 
-const PAGE_SIZE = 20;
+const READINESS = {
+  ready: { label: '已就绪', variant: 'success' },
+  needs_check: { label: '待重新测试', variant: 'warning' },
+  paused: { label: '已暂停', variant: 'secondary' },
+  unknown: { label: '待确认 / 未知', variant: 'secondary' },
+} as const;
+
+function readinessStatus(value: unknown): keyof typeof READINESS {
+  if (value === 'ready' || value === 'needs_check' || value === 'paused')
+    return value;
+  return 'unknown';
+}
+
+const PAGE_SIZES = [25, 50, 100];
 
 /** 仓库接入列表：待检提示条、可折叠 Webhook 指引、三态计数筛选、7 列表格、接入信息抽屉与 820px 五标签配置弹窗。 */
 export function RepositoriesTable() {
@@ -73,34 +84,33 @@ export function RepositoriesTable() {
   const searchParams = useSearchParams();
   const session = useWorkspaceSession();
 
-  const [keyword, setKeyword] = useState('');
-  const [statusFilter, setStatusFilter] = useState<
-    'all' | 'enabled' | 'disabled'
-  >('all');
-  const [readinessFilter, setReadinessFilter] = useState<
-    'all' | 'ready' | 'attention' | 'unchecked'
-  >('all');
-  const [feishuFilter, setFeishuFilter] = useState<
-    'all' | 'configured' | 'unconfigured'
-  >('all');
-  const [page, setPage] = useState(1);
+  const keyword = searchParams.get('repo_q') ?? '';
+  const [keywordDraft, setKeywordDraft] = useState(keyword);
+  useEffect(() => setKeywordDraft(keyword), [keyword]);
+  const statusFilter = searchParams.get('repo_status') ?? 'all';
+  const readinessParam = searchParams.get('repo_readiness') ?? 'all';
+  const readinessFilter =
+    readinessParam === 'all' ? 'all' : readinessStatus(readinessParam);
+  const feishuFilter = searchParams.get('repo_target') ?? 'all';
+  const page = Math.max(1, Number(searchParams.get('repo_page')) || 1);
+  const requestedPageSize = Number(searchParams.get('repo_page_size'));
+  const pageSize = PAGE_SIZES.includes(requestedPageSize)
+    ? requestedPageSize
+    : 25;
   const [guideOpen, setGuideOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [isCreateSaving, setIsCreateSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RepositoryItem | null>(null);
   const [accessRepo, setAccessRepo] = useState<RepositoryItem | null>(null);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
-  const [accessTokenLoading, setAccessTokenLoading] = useState(false);
-  const [accessNotice, setAccessNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const listQuery = useQuery(repositoriesListQuery());
   const readinessQuery = useQuery(repositoryReadinessQuery());
   const addressesQuery = useQuery(serviceAddressesQuery());
+  const feishuTargetsQuery = useQuery(repositoryFeishuTargetsQuery());
 
   const updateRepo = useUpdateRepositoryMutation();
   const deleteRepo = useDeleteRepositoryMutation();
-  const rotateToken = useRotateWebhookTokenMutation();
 
   const items = listQuery.data ?? [];
   const readinessMap = useMemo(() => {
@@ -150,46 +160,46 @@ export function RepositoriesTable() {
     [items],
   );
   const disabledCount = items.length - enabledCount;
-  const pendingCheckCount = useMemo(
-    () =>
-      items.filter((r) => {
-        if (r.enabled === false) return false;
-        const st = String(readinessMap.get(r.id)?.status ?? '');
-        return st !== 'ready';
-      }).length,
-    [items, readinessMap],
+  function updateListParam(key: string, value: string) {
+    const next = new URLSearchParams(searchParams.toString());
+    if (key !== 'repo_page') next.delete('repo_page');
+    if (!value || (value === 'all' && key !== 'repo_q')) next.delete(key);
+    else next.set(key, value);
+    const query = next.toString();
+    router.push(query ? `${pathname}?${query}` : pathname, { scroll: false });
+  }
+
+  const pendingChecks = items.filter(
+    (repo) =>
+      repo.enabled !== false &&
+      readinessStatus(readinessMap.get(repo.id)?.status) === 'needs_check',
   );
+  const firstPendingCheck = pendingChecks[0];
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
     return items.filter((repo) => {
       if (statusFilter === 'enabled' && repo.enabled === false) return false;
       if (statusFilter === 'disabled' && repo.enabled !== false) return false;
-      const readyStatus = String(readinessMap.get(repo.id)?.status ?? '');
-      if (readinessFilter === 'ready' && readyStatus !== 'ready') return false;
-      if (
-        readinessFilter === 'attention' &&
-        readyStatus !== 'attention' &&
-        readyStatus !== 'blocked'
-      ) {
+      const readyStatus = readinessStatus(readinessMap.get(repo.id)?.status);
+      if (readinessFilter !== 'all' && readyStatus !== readinessFilter)
         return false;
-      }
-      if (readinessFilter === 'unchecked' && readyStatus !== '') return false;
 
-      const hasFeishu = Boolean(
-        repo.notification_target_id ||
-          repo.notification_target_name ||
-          (repo as Record<string, unknown>).feishu_target_id ||
-          (repo as Record<string, unknown>).feishu_webhook_configured,
-      );
-      if (feishuFilter === 'configured' && !hasFeishu) return false;
-      if (feishuFilter === 'unconfigured' && hasFeishu) return false;
+      const targetId = repo.feishu_target_id ?? repo.notification_target_id;
+      if (feishuFilter === 'none' && targetId != null) return false;
+      if (
+        feishuFilter !== 'all' &&
+        feishuFilter !== 'none' &&
+        String(targetId) !== feishuFilter
+      )
+        return false;
 
       if (!kw) return true;
       const haystack = [
         repo.name ?? '',
         repo.gitlab_project_path ?? '',
         repo.path_with_namespace ?? '',
+        String(repo.project_id ?? ''),
         String(repo.id),
       ]
         .join(' ')
@@ -205,11 +215,11 @@ export function RepositoriesTable() {
     readinessMap,
   ]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const pageItems = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
+    (safePage - 1) * pageSize,
+    safePage * pageSize,
   );
 
   async function handleToggleEnabled(repo: RepositoryItem) {
@@ -235,47 +245,47 @@ export function RepositoriesTable() {
     }
   }
 
-  async function revealAccessToken(repoId: number) {
-    setAccessTokenLoading(true);
-    setAccessNotice(null);
-    try {
-      const payload = await legacyFetchNoStoreJson<{
-        webhook_token?: string;
-        token?: string;
-      }>(`/api/repositories/${repoId}/webhook-token`);
-      setAccessToken(payload.webhook_token ?? payload.token ?? '未配置');
-    } catch (err) {
-      setAccessNotice(err instanceof Error ? err.message : '读取 Secret 失败');
-    } finally {
-      setAccessTokenLoading(false);
-    }
-  }
-
-  async function handleRotateAccessToken(repoId: number) {
-    setAccessNotice(null);
-    try {
-      const res = await rotateToken.mutateAsync(repoId);
-      setAccessToken(String(res.webhook_token ?? res.token ?? '已轮换'));
-      setAccessNotice('Secret Token 已轮换，请立即更新 GitLab Webhook 配置。');
-    } catch (err) {
-      setAccessNotice(err instanceof Error ? err.message : '轮换令牌失败');
-    }
-  }
-
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight">项目配置</h1>
+
+        <div className="flex items-center gap-2">
+          {session.canEdit ? (
+            <Button onClick={() => setCreateOpen(true)} size="sm">
+              <Plus className="mr-1.5 size-4" />
+              新增仓库
+            </Button>
+          ) : null}
+          <Button
+            disabled={listQuery.isFetching}
+            onClick={() => void listQuery.refetch()}
+            size="sm"
+            variant="outline"
+          >
+            <RefreshCw
+              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+            />
+            刷新
+          </Button>
+        </div>
+      </div>
       {/* 待诊断提示横幅 */}
-      {pendingCheckCount > 0 ? (
+      {firstPendingCheck ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-xs text-foreground">
           <div className="flex items-center gap-2">
             <AlertTriangle className="size-4 shrink-0 text-warning" />
             <span>
-              当前有 <strong>{pendingCheckCount}</strong>{' '}
-              个已启用项目尚未通过全部连通性检测，建议前往接入清单完成核查。
+              <strong>{pendingChecks.length}</strong>{' '}
+              个启用中的项目尚未验证当前连接配置。
             </span>
           </div>
-          <Button asChild size="sm" variant="outline">
-            <Link href="/onboarding">打开接入清单</Link>
+          <Button
+            onClick={() => openRepoConfig(firstPendingCheck.id, 'diagnosis')}
+            size="sm"
+            variant="outline"
+          >
+            查看接入诊断
           </Button>
         </div>
       ) : null}
@@ -284,9 +294,7 @@ export function RepositoriesTable() {
       <div className="rounded-xl border border-border bg-surface px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-medium text-foreground">
-              全局 GitLab Webhook 回调地址：
-            </span>
+            <span className="font-medium text-foreground">GitLab 回调地址</span>
             <code className="rounded bg-secondary px-2 py-0.5 font-mono text-[11px] text-foreground">
               {webhookCallbackUrl}
             </code>
@@ -294,6 +302,7 @@ export function RepositoriesTable() {
           </div>
           <div className="flex items-center gap-2">
             <Button
+              aria-expanded={guideOpen}
               onClick={() => setGuideOpen((prev) => !prev)}
               size="sm"
               type="button"
@@ -329,55 +338,6 @@ export function RepositoriesTable() {
         ) : null}
       </div>
 
-      {/* 三态计数筛选与搜索栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ['all', '全部', items.length],
-              ['enabled', '已启用', enabledCount],
-              ['disabled', '已停用', disabledCount],
-            ] as const
-          ).map(([val, label, count]) => (
-            <Button
-              key={val}
-              onClick={() => {
-                setStatusFilter(val);
-                setPage(1);
-              }}
-              size="sm"
-              type="button"
-              variant={statusFilter === val ? 'default' : 'outline'}
-            >
-              {label}
-              <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
-                {count}
-              </span>
-            </Button>
-          ))}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {session.canEdit ? (
-            <Button onClick={() => setCreateOpen(true)} size="sm">
-              <Plus className="mr-1.5 size-4" />
-              新增仓库
-            </Button>
-          ) : null}
-          <Button
-            disabled={listQuery.isFetching}
-            onClick={() => void listQuery.refetch()}
-            size="sm"
-            variant="outline"
-          >
-            <RefreshCw
-              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-            刷新
-          </Button>
-        </div>
-      </div>
-
       {actionError ? (
         <div
           className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
@@ -389,48 +349,87 @@ export function RepositoriesTable() {
 
       <Card>
         <CardContent className="space-y-4 pt-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              aria-label="搜索仓库"
-              className="h-9 w-56 text-xs"
-              onChange={(e) => {
-                setKeyword(e.target.value);
-                setPage(1);
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', '全部', items.length],
+                  ['enabled', '接收已启用', enabledCount],
+                  ['disabled', '接收已暂停', disabledCount],
+                ] as const
+              ).map(([val, label, count]) => (
+                <Button
+                  key={val}
+                  aria-pressed={statusFilter === val}
+                  onClick={() => updateListParam('repo_status', val)}
+                  size="sm"
+                  type="button"
+                  variant={statusFilter === val ? 'default' : 'outline'}
+                >
+                  {label}
+                  <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
+                    {count}
+                  </span>
+                </Button>
+              ))}
+            </div>
+
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                updateListParam('repo_q', keywordDraft.trim());
               }}
-              placeholder="按项目名称或路径搜索…"
-              value={keyword}
-            />
-            <select
-              aria-label="就绪度筛选"
-              className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
-              onChange={(e) => {
-                setReadinessFilter(
-                  e.target.value as 'all' | 'ready' | 'attention' | 'unchecked',
-                );
-                setPage(1);
-              }}
-              value={readinessFilter}
             >
-              <option value="all">全部就绪度</option>
-              <option value="ready">已就绪</option>
-              <option value="attention">需关注/阻断</option>
-              <option value="unchecked">待诊断</option>
-            </select>
-            <select
-              aria-label="飞书配置筛选"
-              className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
-              onChange={(e) => {
-                setFeishuFilter(
-                  e.target.value as 'all' | 'configured' | 'unconfigured',
-                );
-                setPage(1);
-              }}
-              value={feishuFilter}
-            >
-              <option value="all">全部飞书配置</option>
-              <option value="configured">已配置飞书</option>
-              <option value="unconfigured">未配置飞书</option>
-            </select>
+              <Input
+                aria-label="搜索仓库"
+                className="h-9 w-52 text-xs"
+                onChange={(event) => setKeywordDraft(event.target.value)}
+                placeholder="搜索仓库名、路径或 ID"
+                value={keywordDraft}
+              />
+              <Button size="sm" type="submit" variant="outline">
+                搜索
+              </Button>
+              <select
+                aria-label="接入状态筛选"
+                className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+                onChange={(event) =>
+                  updateListParam('repo_readiness', event.target.value)
+                }
+                value={readinessFilter}
+              >
+                <option value="all">全部接入状态</option>
+                {Object.entries(READINESS).map(([status, { label }]) => (
+                  <option key={status} value={status}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="飞书配置筛选"
+                className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+                onChange={(event) =>
+                  updateListParam('repo_target', event.target.value)
+                }
+                value={feishuFilter}
+              >
+                <option value="all">全部飞书通道</option>
+                <option value="none">未配置</option>
+                {feishuFilter !== 'all' &&
+                feishuFilter !== 'none' &&
+                !feishuTargetsQuery.data?.some(
+                  (target) => String(target.id) === feishuFilter,
+                ) ? (
+                  <option value={feishuFilter}>飞书通道 #{feishuFilter}</option>
+                ) : null}
+                {(feishuTargetsQuery.data ?? []).map((target) => (
+                  <option key={String(target.id)} value={String(target.id)}>
+                    {String(target.name ?? '')}
+                  </option>
+                ))}
+              </select>
+            </form>
           </div>
 
           {listQuery.isPending ? (
@@ -463,7 +462,7 @@ export function RepositoriesTable() {
                 <TableBody>
                   {pageItems.map((repo) => {
                     const ready = readinessMap.get(repo.id);
-                    const readyStatus = String(ready?.status ?? '');
+                    const readiness = READINESS[readinessStatus(ready?.status)];
                     const isEnabled = repo.enabled !== false;
                     const pathDisplay =
                       repo.gitlab_project_path ??
@@ -528,23 +527,8 @@ export function RepositoriesTable() {
                             onClick={() => openRepoConfig(repo.id, 'diagnosis')}
                             type="button"
                           >
-                            <Badge
-                              variant={
-                                readyStatus === 'ready'
-                                  ? 'success'
-                                  : readyStatus === 'attention' ||
-                                      readyStatus === 'blocked'
-                                    ? 'warning'
-                                    : 'secondary'
-                              }
-                            >
-                              {readyStatus === 'ready'
-                                ? '已就绪'
-                                : readyStatus === 'attention'
-                                  ? '需关注'
-                                  : readyStatus === 'blocked'
-                                    ? '已阻断'
-                                    : '待诊断'}
+                            <Badge variant={readiness.variant}>
+                              {readiness.label}
                             </Badge>
                           </button>
                         </TableCell>
@@ -575,11 +559,7 @@ export function RepositoriesTable() {
                               编辑
                             </Button>
                             <Button
-                              onClick={() => {
-                                setAccessRepo(repo);
-                                setAccessToken(null);
-                                setAccessNotice(null);
-                              }}
+                              onClick={() => setAccessRepo(repo)}
                               size="sm"
                               variant="ghost"
                             >
@@ -606,7 +586,7 @@ export function RepositoriesTable() {
             </div>
           )}
 
-          {filtered.length > PAGE_SIZE ? (
+          {filtered.length > 0 ? (
             <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
               <span>
                 共{' '}
@@ -616,7 +596,9 @@ export function RepositoriesTable() {
               <div className="flex gap-2">
                 <Button
                   disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() =>
+                    updateListParam('repo_page', String(safePage - 1))
+                  }
                   size="sm"
                   variant="outline"
                 >
@@ -624,12 +606,28 @@ export function RepositoriesTable() {
                 </Button>
                 <Button
                   disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() =>
+                    updateListParam('repo_page', String(safePage + 1))
+                  }
                   size="sm"
                   variant="outline"
                 >
                   下一页
                 </Button>
+                <select
+                  aria-label="每页项目数"
+                  className="h-8 rounded-lg border border-input bg-surface px-2 text-xs"
+                  onChange={(event) =>
+                    updateListParam('repo_page_size', event.target.value)
+                  }
+                  value={pageSize}
+                >
+                  {PAGE_SIZES.map((size) => (
+                    <option key={size} value={size}>
+                      {size} 条/页
+                    </option>
+                  ))}
+                </select>
               </div>
             </div>
           ) : null}
@@ -659,94 +657,37 @@ export function RepositoriesTable() {
       >
         <SheetContent className="max-w-[378px] overflow-y-auto">
           <SheetHeader>
-            <SheetTitle>接入信息 · {accessRepo?.name ?? ''}</SheetTitle>
-            <SheetDescription>
-              复制 Webhook URL 与 Secret Token 到 GitLab 项目 Webhooks 设置。
+            <SheetTitle>{accessRepo?.name} · 接入信息</SheetTitle>
+            <SheetDescription className="sr-only">
+              查看或复制此 GitLab 项目的 Webhook Token。
             </SheetDescription>
           </SheetHeader>
-
           {accessRepo ? (
-            <div className="space-y-4 pt-3 text-xs">
-              <div className="space-y-1.5 rounded-lg border border-border bg-secondary/20 p-3">
-                <div className="font-medium text-foreground">Webhook URL</div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <code className="break-all font-mono text-[11px]">
-                    {accessRepo.webhook_url ?? webhookCallbackUrl}
+            <div className="space-y-3 border-t border-border pt-4 text-sm">
+              <RepositoryAccessToken
+                key={accessRepo.id}
+                repositoryId={accessRepo.id}
+              />
+              <p>
+                最近 Token 验证：
+                {String(
+                  accessRepo.last_webhook_at ??
+                    readinessMap.get(accessRepo.id)?.last_webhook_at ??
+                    '—',
+                )}
+              </p>
+              {accessRepo.webhook_url &&
+              accessRepo.webhook_url !== webhookCallbackUrl ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 break-all text-xs">
+                    {accessRepo.webhook_url}
                   </code>
                   <CopyButton
-                    label="复制 URL"
-                    value={accessRepo.webhook_url ?? webhookCallbackUrl}
+                    label="复制回调地址"
+                    value={accessRepo.webhook_url}
                   />
                 </div>
-              </div>
-
-              <div className="space-y-2 rounded-lg border border-border p-3">
-                <div className="font-medium text-foreground">Secret Token</div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    disabled={accessTokenLoading}
-                    onClick={() => void revealAccessToken(accessRepo.id)}
-                    size="sm"
-                    variant="outline"
-                  >
-                    <KeyRound className="mr-1 size-3.5" />
-                    {accessTokenLoading ? '读取中…' : '显示 Secret Token'}
-                  </Button>
-                  {session.canEdit ? (
-                    <Button
-                      disabled={rotateToken.isPending}
-                      onClick={() =>
-                        void handleRotateAccessToken(accessRepo.id)
-                      }
-                      size="sm"
-                      variant="outline"
-                    >
-                      <RotateCw className="mr-1 size-3.5" />
-                      轮换令牌
-                    </Button>
-                  ) : null}
-                </div>
-                {accessToken ? (
-                  <div className="flex items-center gap-2 pt-1">
-                    <code className="break-all rounded bg-secondary px-2 py-1 font-mono text-[11px]">
-                      {accessToken}
-                    </code>
-                    <CopyButton label="复制令牌" value={accessToken} />
-                  </div>
-                ) : null}
-                {accessNotice ? (
-                  <p className="text-[11px] text-accent">{accessNotice}</p>
-                ) : null}
-              </div>
-
-              <div className="space-y-1 rounded-lg border border-border p-3">
-                <div className="text-muted">最近一次 Webhook 到达时间</div>
-                <div className="font-medium text-foreground">
-                  {String(
-                    (accessRepo as Record<string, unknown>).last_webhook_at ??
-                      readinessMap.get(accessRepo.id)?.last_webhook_at ??
-                      '尚未收到 Webhook 事件',
-                  )}
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <Button asChild size="sm" variant="outline">
-                  <Link href={`/onboarding?repository=${accessRepo.id}`}>
-                    前往接入清单核查
-                  </Link>
-                </Button>
-                <Button
-                  onClick={() => {
-                    const id = accessRepo.id;
-                    setAccessRepo(null);
-                    openRepoConfig(id, 'diagnosis');
-                  }}
-                  size="sm"
-                >
-                  打开连接诊断
-                </Button>
-              </div>
+              ) : null}
             </div>
           ) : null}
         </SheetContent>

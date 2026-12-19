@@ -83,13 +83,20 @@ interface UploadedDraft {
 }
 
 function parseFilter(params: URLSearchParams): FeedbackFilterKey {
+  const target = params.get('target');
+  const repository = target?.match(/^repo:([1-9]\d*)$/)?.[1];
   return {
     status: params.get('status') ?? '',
     priority: params.get('priority') ?? '',
     kind: params.get('kind') ?? '',
     module: params.get('module') ?? '',
-    targetScope: params.get('target_scope') ?? '',
-    repositoryId: params.get('repository_id') ?? '',
+    targetScope: repository
+      ? 'repository'
+      : target === 'platform' || target === 'repository'
+        ? target
+        : (params.get('target_scope') ?? ''),
+    repositoryId:
+      repository ?? (target ? '' : (params.get('repository_id') ?? '')),
     q: params.get('q') ?? '',
     mine: params.get('mine') === '1' || params.get('mine') === 'true',
     page: Math.max(1, Number(params.get('page')) || 1),
@@ -184,6 +191,7 @@ export function FeedbackWorkbench() {
   }, [searchParams]);
 
   const [keywordDraft, setKeywordDraft] = useState(filter.q);
+  useEffect(() => setKeywordDraft(filter.q), [filter.q]);
   const [createOpen, setCreateOpen] = useState(false);
 
   // 提交表单状态
@@ -241,7 +249,7 @@ export function FeedbackWorkbench() {
     const next = new URLSearchParams(searchParams.toString());
     mutator(next);
     const qs = next.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   }
 
   function selectIssue(id: number | null) {
@@ -361,35 +369,7 @@ export function FeedbackWorkbench() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {STATUS_TABS.map((tab) => {
-            const count = tab.value
-              ? counts[tab.value]
-              : (counts.total ?? total);
-            return (
-              <Button
-                aria-pressed={filter.status === tab.value}
-                key={tab.value || 'all'}
-                onClick={() =>
-                  updateUrl((next) => {
-                    next.delete('page');
-                    if (tab.value) next.set('status', tab.value);
-                    else next.delete('status');
-                  })
-                }
-                size="sm"
-                variant={filter.status === tab.value ? 'default' : 'outline'}
-              >
-                {tab.label}
-                {count !== undefined ? (
-                  <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
-                    {count}
-                  </span>
-                ) : null}
-              </Button>
-            );
-          })}
-        </div>
+        <h1 className="text-2xl font-bold tracking-tight">优化反馈</h1>
 
         <div className="flex items-center gap-2">
           <Button
@@ -424,6 +404,35 @@ export function FeedbackWorkbench() {
 
       <Card>
         <CardContent className="space-y-4 pt-5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {STATUS_TABS.map((tab) => {
+              const count = tab.value
+                ? counts[tab.value]
+                : (counts.total ?? total);
+              return (
+                <Button
+                  aria-pressed={filter.status === tab.value}
+                  key={tab.value || 'all'}
+                  onClick={() =>
+                    updateUrl((next) => {
+                      next.delete('page');
+                      if (tab.value) next.set('status', tab.value);
+                      else next.delete('status');
+                    })
+                  }
+                  size="sm"
+                  variant={filter.status === tab.value ? 'default' : 'outline'}
+                >
+                  {tab.label}
+                  {count !== undefined ? (
+                    <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
+                      {count}
+                    </span>
+                  ) : null}
+                </Button>
+              );
+            })}
+          </div>
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
@@ -442,19 +451,10 @@ export function FeedbackWorkbench() {
                 const v = e.target.value;
                 updateUrl((next) => {
                   next.delete('page');
-                  if (!v) {
-                    next.delete('target_scope');
-                    next.delete('repository_id');
-                  } else if (v === 'platform') {
-                    next.set('target_scope', 'platform');
-                    next.delete('repository_id');
-                  } else if (v === 'repository') {
-                    next.set('target_scope', 'repository');
-                    next.delete('repository_id');
-                  } else if (v.startsWith('repo:')) {
-                    next.set('target_scope', 'repository');
-                    next.set('repository_id', v.slice(5));
-                  }
+                  next.delete('target_scope');
+                  next.delete('repository_id');
+                  if (v) next.set('target', v);
+                  else next.delete('target');
                 });
               }}
               value={currentTargetFilter}
@@ -462,6 +462,14 @@ export function FeedbackWorkbench() {
               <option value="">全部范围</option>
               <option value="platform">平台本身</option>
               <option value="repository">全部业务项目</option>
+              {filter.repositoryId &&
+              !repositories.some(
+                ({ id }) => String(id) === filter.repositoryId,
+              ) ? (
+                <option value={`repo:${filter.repositoryId}`}>
+                  项目 #{filter.repositoryId}
+                </option>
+              ) : null}
               {repositories.map((repo) => (
                 <option key={repo.id} value={`repo:${repo.id}`}>
                   业务项目 · {repo.name}
@@ -780,12 +788,14 @@ export function FeedbackWorkbench() {
 
       {/* 提交优化反馈弹窗（560px，支持拖拽/选择/Ctrl+V 粘贴截图与缩略图预览） */}
       <Dialog onOpenChange={setCreateOpen} open={createOpen}>
-        <DialogContent className="max-w-[560px]" onPaste={handlePaste}>
+        <DialogContent
+          className="top-[min(100px,10dvh)] max-h-[85dvh] max-w-[560px] translate-y-0"
+          onPaste={handlePaste}
+        >
           <DialogHeader>
             <DialogTitle>提交优化反馈</DialogTitle>
-            <DialogDescription>
-              支持直接按 Ctrl/Cmd + V 粘贴或拖拽页面截图（最多 {MAX_ATTACHMENTS}{' '}
-              张，单张不超过 5 MB）。
+            <DialogDescription className="sr-only">
+              填写反馈内容，可附上截图。
             </DialogDescription>
           </DialogHeader>
 

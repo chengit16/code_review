@@ -108,8 +108,6 @@ describe('SystemSettingsTabs', () => {
     expect(
       screen.getByRole('tab', { name: '优化反馈联动' }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('tab', { name: '访问权限与 OpenLDAP' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '访问权限' })).toBeInTheDocument();
   });
 });

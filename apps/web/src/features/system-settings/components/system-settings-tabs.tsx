@@ -28,12 +28,13 @@ export function SystemSettingsTabs() {
   const rawTab = searchParams.get('tab') ?? 'model';
 
   useEffect(() => {
-    if (rawTab === 'rules') {
-      router.replace('/review-rules');
-    } else if (rawTab === 'agent') {
-      router.replace('/agent');
-    }
-  }, [rawTab, router]);
+    if (rawTab !== 'rules' && rawTab !== 'agent') return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.delete('tab');
+    const path = rawTab === 'rules' ? '/review-rules' : '/agent';
+    const query = params.toString();
+    router.replace(query ? `${path}?${query}` : path);
+  }, [rawTab, router, searchParams]);
 
   const activeTab: SettingsTab = VALID_TABS.has(rawTab as SettingsTab)
     ? (rawTab as SettingsTab)
@@ -42,16 +43,16 @@ export function SystemSettingsTabs() {
   function handleTabChange(next: string) {
     const params = new URLSearchParams(searchParams.toString());
     params.set('tab', next);
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    router.push(`${pathname}?${params.toString()}`, { scroll: false });
   }
 
   return (
     <Tabs onValueChange={handleTabChange} value={activeTab}>
-      <TabsList className="flex-wrap">
+      <TabsList aria-label="系统设置分类" className="flex-wrap">
         <TabsTrigger value="model">评审模型</TabsTrigger>
         <TabsTrigger value="feishu">飞书通知</TabsTrigger>
         <TabsTrigger value="feedback">优化反馈联动</TabsTrigger>
-        <TabsTrigger value="users">访问权限与 OpenLDAP</TabsTrigger>
+        <TabsTrigger value="users">访问权限</TabsTrigger>
       </TabsList>
 
       <TabsContent className="pt-3" value="model">

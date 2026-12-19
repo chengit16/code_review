@@ -24,15 +24,21 @@ export function AgentCenterTabs() {
   const searchParams = useSearchParams();
   const session = useWorkspaceSession();
 
-  const rawTab = searchParams.get('tab') ?? 'schemes';
-  const activeTab: AgentTab = VALID_TABS.has(rawTab as AgentTab)
-    ? (rawTab as AgentTab)
-    : 'schemes';
+  const section = searchParams.get('tab') ?? searchParams.get('agent_section');
+  const rawTab =
+    section === 'skills' || section === 'mcp' ? 'capabilities' : section;
+  const activeTab: AgentTab =
+    rawTab && VALID_TABS.has(rawTab as AgentTab)
+      ? (rawTab as AgentTab)
+      : 'schemes';
 
   function handleTabChange(next: string) {
     const params = new URLSearchParams(searchParams.toString());
-    params.set('tab', next);
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    params.delete('agent_section');
+    if (next === 'schemes') params.delete('tab');
+    else params.set('tab', next);
+    const query = params.toString();
+    router.push(query ? `${pathname}?${query}` : pathname, { scroll: false });
   }
 
   return (
