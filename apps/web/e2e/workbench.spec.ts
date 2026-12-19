@@ -805,6 +805,142 @@ async function installWorkbenchMocks(page: Page) {
 }
 
 test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
+  test('配置历史按本地日期查询并支持跳页、调整每页条数和返回', async ({
+    page,
+  }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/config-history-search?*', (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      const current = Number(query.get('page'));
+      return route.fulfill(
+        jsonResponse({
+          items: [
+            {
+              id: current,
+              object_id: 1,
+              action: 'updated',
+              actor: 'admin',
+              changes: [],
+            },
+          ],
+          total: 120,
+        }),
+      );
+    });
+    await page.goto('/config-history');
+    const start = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname.endsWith('/api/config-history-search') &&
+        url.searchParams.has('since')
+      );
+    });
+    await page.getByLabel('起始日期').fill('2026-12-01');
+    const since = await page.evaluate(() =>
+      new Date(2026, 11, 1).toISOString(),
+    );
+    expect(new URL((await start).url()).searchParams.get('since')).toBe(since);
+
+    const end = page.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return (
+        url.pathname.endsWith('/api/config-history-search') &&
+        url.searchParams.has('until')
+      );
+    });
+    await page.getByLabel('结束日期').fill('2026-12-03');
+    const until = await page.evaluate(() =>
+      new Date(2026, 11, 3, 23, 59).toISOString(),
+    );
+    const range = new URL((await end).url()).searchParams;
+    expect(range.get('since')).toBe(since);
+    expect(range.get('until')).toBe(until);
+
+    const pagination = page.getByRole('navigation', { name: '配置历史分页' });
+    await pagination.getByLabel('跳转页码').fill('3');
+    await pagination.getByRole('button', { name: '跳转' }).click();
+    await expect(pagination).toContainText('第 3 / 5 页');
+    await pagination.getByLabel('每页条数').selectOption('50');
+    await expect(pagination).toContainText('第 1 / 3 页');
+    await page.goBack();
+    await expect(pagination).toContainText('第 3 / 5 页');
+    await expect(page.getByLabel('结束日期')).toHaveValue('2026-12-03');
+  });
+
+  test('反馈联动读取失败时禁止保存，恢复后按对象展示设置和检测结果', async ({
+    page,
+  }) => {
+    await installWorkbenchMocks(page);
+    let reads = 0;
+    const revisions: number[] = [];
+    let savedConfig = {
+      version: 3,
+      platform_enabled: true,
+      repository_enabled: false,
+      local_base_branch: 'master',
+      has_gitlab_token: true,
+    };
+    await page.route('**/legacy-api/api/feedback/config', (route) => {
+      if (route.request().method() === 'PUT') {
+        const payload = route.request().postDataJSON();
+        revisions.push(payload.expected_version);
+        expect(payload).not.toHaveProperty('gitlab_token');
+        savedConfig = {
+          ...savedConfig,
+          repository_enabled: payload.repository_enabled,
+          version: savedConfig.version + 1,
+        };
+        return route.fulfill(jsonResponse(savedConfig));
+      }
+      reads += 1;
+      return route.fulfill(
+        reads === 1
+          ? jsonResponse({ detail: '无法加载保存的设置' }, {}, 503)
+          : jsonResponse(savedConfig),
+      );
+    });
+    await page.route('**/legacy-api/api/feedback/config/test-local', (route) =>
+      route.fulfill(
+        jsonResponse({
+          repo_path: '/demo/repository',
+          base_branch: 'master',
+          head_sha: 'a1b2c3d4',
+        }),
+      ),
+    );
+    await page.goto('/settings?tab=feedback');
+    const panel = page.getByRole('tabpanel', { name: '优化反馈联动' });
+    await expect(panel.getByRole('alert')).toContainText('无法加载保存的设置');
+    await expect(
+      page.getByRole('button', { name: '保存反馈联动配置' }),
+    ).toBeHidden();
+    await page.getByRole('button', { name: '重试' }).click();
+    await expect(
+      page.getByRole('heading', { name: '本平台 · 本地 Git' }),
+    ).toBeVisible();
+    const repository = page.getByRole('region', { name: '业务项目 · GitLab' });
+    await expect(
+      repository.getByRole('checkbox', { name: '自动创建 GitLab Draft MR' }),
+    ).toBeHidden();
+    await repository
+      .getByRole('checkbox', { name: '允许提交业务项目反馈' })
+      .check();
+    await expect(
+      repository.getByRole('checkbox', { name: '自动创建 GitLab Draft MR' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: '检测本地仓库' }).click();
+    await expect(page.getByRole('status')).toContainText('/demo/repository');
+    await expect(page.getByRole('status')).toContainText('master @ a1b2c3d4');
+    const save = page.getByRole('button', { name: '保存反馈联动配置' });
+    await save.click();
+    await expect(page.getByRole('status')).toContainText('配置已保存');
+    await repository
+      .getByRole('checkbox', { name: '允许提交业务项目反馈' })
+      .uncheck();
+    await save.click();
+    await expect.poll(() => revisions).toEqual([3, 4]);
+  });
+
   test('存量反馈与设置链接保留筛选，设置标签可用浏览器返回', async ({
     page,
   }) => {

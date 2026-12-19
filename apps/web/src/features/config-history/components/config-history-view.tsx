@@ -2,8 +2,8 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Eye, RotateCcw, X } from 'lucide-react';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useState } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useEffect, useId, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -58,6 +58,28 @@ const ACTION_LABELS: Record<string, string> = {
   deleted: '删除',
 };
 
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+function dateInputValue(value: string) {
+  if (DATE_ONLY.test(value)) return value;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
+function dateQueryValue(value: string, field: 'since' | 'until') {
+  if (!DATE_ONLY.test(value)) return value;
+  // 服务端已将结束分钟计入区间，传入当天的最后一分钟即可。
+  const time = field === 'since' ? '00:00:00' : '23:59:00';
+  const date = new Date(`${value}T${time}`);
+  return Number.isNaN(date.getTime()) ||
+    dateInputValue(date.toISOString()) !== value
+    ? ''
+    : date.toISOString();
+}
+
 interface ConfigChangeEntry {
   field: string;
   before?: unknown;
@@ -80,11 +102,11 @@ function formatFieldValue(value: unknown): string {
 
 /** 配置历史与安全恢复视图：URL 同步筛选、命名对象下拉、逐字段脱敏 Diff 抽屉与已删对象恢复守卫。 */
 export function ConfigHistoryView() {
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const queryClient = useQueryClient();
   const session = useWorkspaceSession();
+  const dateId = useId();
 
   const rawKind = searchParams.get('kind');
   const kind: ConfigKind =
@@ -95,7 +117,8 @@ export function ConfigHistoryView() {
   const actionParam = (searchParams.get('action') ?? '') as ConfigAction;
   const sinceParam = searchParams.get('since') ?? '';
   const untilParam = searchParams.get('until') ?? '';
-  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const rawPage = Number(searchParams.get('page'));
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
   const rawSize = Number(searchParams.get('page_size'));
   const pageSize = [25, 50, 100].includes(rawSize) ? rawSize : 25;
 
@@ -156,18 +179,21 @@ export function ConfigHistoryView() {
       page,
       pageSize,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
+      const since = dateQueryValue(sinceParam, 'since');
+      const until = dateQueryValue(untilParam, 'until');
       const { data, error } =
         await configHistorySearchApiConfigHistorySearchGet({
           client: legacyApiClient,
+          signal,
           query: {
             kind,
             ...(actionParam ? { action: actionParam } : {}),
             ...(objectIdParam !== 'all' && /^\d+$/.test(objectIdParam)
               ? { object_id: Number(objectIdParam) }
               : {}),
-            ...(sinceParam ? { since: sinceParam } : {}),
-            ...(untilParam ? { until: untilParam } : {}),
+            ...(since ? { since } : {}),
+            ...(until ? { until } : {}),
             page,
             page_size: pageSize,
           },
@@ -213,7 +239,7 @@ export function ConfigHistoryView() {
   });
 
   function updateParam(key: string, value: string) {
-    const next = new URLSearchParams(searchParams.toString());
+    const next = new URLSearchParams(window.location.search);
     if (value && value !== 'all') next.set(key, value);
     else next.delete(key);
     if (key !== 'page') next.delete('page');
@@ -221,25 +247,28 @@ export function ConfigHistoryView() {
     setDetailRow(null);
     setNotice(null);
     const qs = next.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    window.history.pushState(null, '', qs ? `${pathname}?${qs}` : pathname);
   }
 
   function handleDateChange(field: 'since' | 'until', value: string) {
-    const nextSince = field === 'since' ? value : sinceParam;
-    const nextUntil = field === 'until' ? value : untilParam;
+    const params = new URLSearchParams(window.location.search);
+    const nextSince =
+      field === 'since' ? value : dateInputValue(params.get('since') ?? '');
+    const nextUntil =
+      field === 'until' ? value : dateInputValue(params.get('until') ?? '');
     if (nextSince && nextUntil && nextSince > nextUntil) {
       setDateError('创建日期起始不能晚于结束');
       return;
     }
     setDateError(null);
-    updateParam(field, value);
+    updateParam(field, dateQueryValue(value, field));
   }
 
   function handleReset() {
     setDetailRow(null);
     setNotice(null);
     setDateError(null);
-    router.replace(`${pathname}?kind=${kind}`, { scroll: false });
+    window.history.pushState(null, '', `${pathname}?kind=${kind}`);
   }
 
   async function confirmRestore() {
@@ -260,6 +289,17 @@ export function ConfigHistoryView() {
   const items = historyQuery.data?.items ?? [];
   const total = historyQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const paginationDisabled =
+    !historyQuery.isSuccess ||
+    historyQuery.isFetching ||
+    restoreMutation.isPending;
+  useEffect(() => {
+    if (!historyQuery.isSuccess || page <= totalPages) return;
+    const next = new URLSearchParams(window.location.search);
+    if (next.toString() !== searchParams.toString()) return;
+    next.set('page', String(totalPages));
+    window.history.replaceState(null, '', `${pathname}?${next.toString()}`);
+  }, [historyQuery.isSuccess, page, pathname, searchParams, totalPages]);
   const kindLabel =
     KIND_OPTIONS.find((item) => item.value === kind)?.label ?? '项目配置';
 
@@ -277,8 +317,12 @@ export function ConfigHistoryView() {
           },
         ]
       : []),
-    ...(sinceParam ? [{ key: 'since', label: '起始', value: sinceParam }] : []),
-    ...(untilParam ? [{ key: 'until', label: '结束', value: untilParam }] : []),
+    ...(sinceParam
+      ? [{ key: 'since', label: '起始', value: dateInputValue(sinceParam) }]
+      : []),
+    ...(untilParam
+      ? [{ key: 'until', label: '结束', value: dateInputValue(untilParam) }]
+      : []),
   ];
 
   return (
@@ -309,7 +353,7 @@ export function ConfigHistoryView() {
       ) : null}
 
       <Card>
-        <CardContent className="space-y-4 pt-5">
+        <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="配置类型"
@@ -359,23 +403,35 @@ export function ConfigHistoryView() {
               ))}
             </select>
 
-            <Input
-              aria-label="起始日期"
-              className="h-9 w-36 text-xs"
-              disabled={restoreMutation.isPending}
-              onChange={(e) => handleDateChange('since', e.target.value)}
-              type="date"
-              value={sinceParam}
-            />
+            <label
+              className="flex items-center gap-1.5 text-xs"
+              htmlFor={`${dateId}-since`}
+            >
+              起始日期
+              <Input
+                className="h-9 w-36 text-xs"
+                disabled={restoreMutation.isPending}
+                id={`${dateId}-since`}
+                onChange={(e) => handleDateChange('since', e.target.value)}
+                type="date"
+                value={dateInputValue(sinceParam)}
+              />
+            </label>
 
-            <Input
-              aria-label="结束日期"
-              className="h-9 w-36 text-xs"
-              disabled={restoreMutation.isPending}
-              onChange={(e) => handleDateChange('until', e.target.value)}
-              type="date"
-              value={untilParam}
-            />
+            <label
+              className="flex items-center gap-1.5 text-xs"
+              htmlFor={`${dateId}-until`}
+            >
+              结束日期
+              <Input
+                className="h-9 w-36 text-xs"
+                disabled={restoreMutation.isPending}
+                id={`${dateId}-until`}
+                onChange={(e) => handleDateChange('until', e.target.value)}
+                type="date"
+                value={dateInputValue(untilParam)}
+              />
+            </label>
 
             <Button
               disabled={restoreMutation.isPending}
@@ -541,26 +597,36 @@ export function ConfigHistoryView() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
-            <span>
-              共 <strong className="text-foreground">{total}</strong> 条修订 ·
-              第 {page} / {totalPages} 页
+          <nav
+            aria-label="配置历史分页"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted"
+          >
+            <span aria-live="polite">
+              {historyQuery.isSuccess
+                ? `共 ${total} 条 · 第 ${Math.min(page, totalPages)} / ${totalPages} 页`
+                : '总量待确认'}
             </span>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="每页条数"
-                className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                onChange={(e) => updateParam('page_size', e.target.value)}
-                value={String(pageSize)}
-              >
-                {[25, 50, 100].map((size) => (
-                  <option key={size} value={String(size)}>
-                    {size} 条/页
-                  </option>
-                ))}
-              </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1.5">
+                每页
+                <select
+                  aria-label="每页条数"
+                  className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                  disabled={paginationDisabled}
+                  onChange={(event) =>
+                    updateParam('page_size', event.target.value)
+                  }
+                  value={String(pageSize)}
+                >
+                  {[25, 50, 100].map((size) => (
+                    <option key={size} value={String(size)}>
+                      {size} 条
+                    </option>
+                  ))}
+                </select>
+              </label>
               <Button
-                disabled={page <= 1}
+                disabled={paginationDisabled || page <= 1}
                 onClick={() => updateParam('page', String(page - 1))}
                 size="sm"
                 variant="outline"
@@ -568,7 +634,7 @@ export function ConfigHistoryView() {
                 上一页
               </Button>
               <Button
-                disabled={page >= totalPages}
+                disabled={paginationDisabled || page >= totalPages}
                 onClick={() => updateParam('page', String(page + 1))}
                 size="sm"
                 variant="outline"
@@ -576,7 +642,14 @@ export function ConfigHistoryView() {
                 下一页
               </Button>
             </div>
-          </div>
+            <ConfigHistoryPageJump
+              disabled={paginationDisabled || totalPages <= 1}
+              key={`${page}-${totalPages}`}
+              onPage={(value) => updateParam('page', String(value))}
+              page={page}
+              totalPages={totalPages}
+            />
+          </nav>
         </CardContent>
       </Card>
 
@@ -684,5 +757,56 @@ export function ConfigHistoryView() {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function ConfigHistoryPageJump({
+  disabled,
+  page,
+  totalPages,
+  onPage,
+}: {
+  disabled: boolean;
+  page: number;
+  totalPages: number;
+  onPage: (page: number) => void;
+}) {
+  const id = useId();
+  const [target, setTarget] = useState(String(Math.min(page, totalPages)));
+  return (
+    <form
+      className="flex items-center gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const next = Number(target);
+        if (
+          !disabled &&
+          Number.isInteger(next) &&
+          next >= 1 &&
+          next <= totalPages
+        )
+          onPage(next);
+      }}
+    >
+      <label className="flex items-center gap-1.5" htmlFor={id}>
+        跳至
+        <Input
+          aria-label="跳转页码"
+          className="h-8 w-16 text-xs"
+          disabled={disabled}
+          id={id}
+          max={totalPages}
+          min={1}
+          onChange={(event) => setTarget(event.target.value)}
+          required
+          type="number"
+          value={target}
+        />
+        页
+      </label>
+      <Button disabled={disabled} size="sm" type="submit" variant="outline">
+        跳转
+      </Button>
+    </form>
   );
 }

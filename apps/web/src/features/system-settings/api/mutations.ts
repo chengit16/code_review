@@ -235,8 +235,13 @@ export function useSaveFeedbackConfigMutation() {
       if (error !== undefined) throw error;
       return data;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({
+    onSuccess: (data) => {
+      void queryClient.invalidateQueries({ queryKey: ['feedback', 'targets'] });
+      if (data !== undefined) {
+        queryClient.setQueryData(systemSettingsKeys.feedbackConfig(), data);
+        return;
+      }
+      return queryClient.invalidateQueries({
         queryKey: systemSettingsKeys.feedbackConfig(),
       });
     },

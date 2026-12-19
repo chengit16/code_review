@@ -75,9 +75,13 @@ export const feedbackConfigQuery = (client: LegacyClient = legacyApiClient) =>
     queryKey: systemSettingsKeys.feedbackConfig(),
     queryFn: async () => {
       const { data, error } = await readConfigApiFeedbackConfigGet({ client });
-      if (error !== undefined || data === undefined) return null;
+      if (error !== undefined || data === undefined) {
+        throw error ?? new Error('无法读取反馈联动配置');
+      }
       return data as Record<string, unknown>;
     },
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
 
