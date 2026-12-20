@@ -5,6 +5,7 @@ import {
   listConnectionChecksApiConnectionChecksGet,
   listModelProfilesApiModelProfilesGet,
   listNotificationTargetsApiNotificationTargetsGet,
+  listRepositoriesApiRepositoriesGet,
   listUsersApiAuthUsersGet,
   modeApiAuthModeGet,
   modelUsageApiModelProfileUsageGet,
@@ -48,8 +49,32 @@ export const notificationTargetsQuery = (
     queryFn: async () => {
       const { data, error } =
         await listNotificationTargetsApiNotificationTargetsGet({ client });
-      if (error !== undefined || !Array.isArray(data)) return [];
+      if (error !== undefined || !Array.isArray(data)) {
+        throw error ?? new Error('无法读取飞书配置');
+      }
       return data as Array<Record<string, unknown>>;
+    },
+    retry: false,
+  });
+
+export const notificationTargetProjectsQuery = (
+  client: LegacyClient = legacyApiClient,
+) =>
+  queryOptions({
+    queryKey: [...systemSettingsKeys.feishu(), 'projects'],
+    queryFn: async () => {
+      const { data, error } = await listRepositoriesApiRepositoriesGet({
+        client,
+      });
+      if (error !== undefined || !Array.isArray(data)) {
+        throw error ?? new Error('无法读取关联项目');
+      }
+      return (data as Record<string, unknown>[]).flatMap((repo) =>
+        typeof repo.name === 'string' &&
+        typeof repo.feishu_target_id === 'number'
+          ? [{ id: repo.id, name: repo.name, targetId: repo.feishu_target_id }]
+          : [],
+      );
     },
     retry: false,
   });

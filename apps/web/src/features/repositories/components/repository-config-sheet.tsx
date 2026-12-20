@@ -1,8 +1,8 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
-import { Activity, KeyRound, RotateCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { Activity, RotateCw } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import { CopyButton } from '@/components/shared/copy-button';
 import { useUnsavedChangesGuard } from '@/components/shared/unsaved-changes-guard';
 import { Badge } from '@/components/ui/badge';
@@ -16,8 +16,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { SecretInput } from '@/components/ui/secret-input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { legacyFetchNoStoreJson } from '@/lib/legacy-api';
+import { parseProblemDetails } from '@/lib/api';
+import {
+  cancelRepositoryDiscovery,
+  createRepositoryDiscovery,
+  waitForRepositoryDiscovery,
+} from '../api/discovery';
 import {
   useEnqueueConnectionCheckMutation,
   useRotateWebhookTokenMutation,
@@ -30,6 +36,7 @@ import {
   useUpdateRepositoryMutation,
 } from '../api/mutations';
 import {
+  discoveredRepositoryBranchesQuery,
   repositoryAgentSchemesQuery,
   repositoryAgentSettingsQuery,
   repositoryConnectionChecksQuery,
@@ -42,7 +49,8 @@ import {
   repositoryPremergeQuery,
   repositoryRecentEventsQuery,
 } from '../api/queries';
-import type { RepositoryItem } from '../schema';
+import { discoveredRepositorySchema, type RepositoryItem } from '../schema';
+import { RepositoryAccessToken } from './repository-access-token';
 
 export type RepoConfigSection =
   | 'connection'
@@ -88,6 +96,7 @@ export function RepositoryConfigSheet({
   onOpenChange,
   webhookCallbackUrl,
   canEdit,
+  connectionVerified,
 }: {
   repository: RepositoryItem | null;
   section: RepoConfigSection;
@@ -95,6 +104,7 @@ export function RepositoryConfigSheet({
   onOpenChange: (open: boolean) => void;
   webhookCallbackUrl: string;
   canEdit: boolean;
+  connectionVerified: boolean;
 }) {
   const repoId = repository?.id ?? 0;
   const open = repository !== null;
@@ -116,11 +126,17 @@ export function RepositoryConfigSheet({
   const [targetBranchesText, setTargetBranchesText] = useState('main');
   const [feishuTargetId, setFeishuTargetId] = useState('');
   const [gitlabToken, setGitlabToken] = useState('');
-  const [enabled, setEnabled] = useState(true);
   const [enableMrs, setEnableMrs] = useState(true);
   const [enablePushes, setEnablePushes] = useState(false);
-  const [webhookToken, setWebhookToken] = useState<string | null>(null);
-  const [tokenLoading, setTokenLoading] = useState(false);
+  const [tokenVersion, setTokenVersion] = useState(0);
+  const [discoveryRevision, setDiscoveryRevision] = useState(0);
+  const [discoverySession, setDiscoverySession] = useState('');
+  const [discoveryName, setDiscoveryName] = useState('');
+  const [discovering, setDiscovering] = useState(false);
+  const [discoveryError, setDiscoveryError] = useState('');
+  const [branchSearch, setBranchSearch] = useState('');
+  const [branchQuery, setBranchQuery] = useState('');
+  const [verifiedBranches, setVerifiedBranches] = useState<string[]>([]);
 
   // Tab 2: 评审参数 & Premerge
   const [limitModelProfileId, setLimitModelProfileId] = useState('');
@@ -156,6 +172,114 @@ export function RepositoryConfigSheet({
   >('medium');
 
   useUnsavedChangesGuard(open && dirty);
+
+  const savedRemoteUrl = String(
+    repository?.remote_url ?? repository?.repo_url ?? '',
+  );
+  const remoteChanged = remoteUrl.trim() !== savedRemoteUrl;
+  const credentialsChanged = remoteChanged || Boolean(gitlabToken.trim());
+  const selectedBranches = [
+    ...new Set(
+      targetBranchesText
+        .split(/[,，\n]/)
+        .map((branch) => branch.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const savedBranches = repository?.target_branches?.length
+    ? repository.target_branches
+    : [repository?.target_branch ?? repository?.default_branch ?? 'main'];
+  const branchesChanged =
+    selectedBranches.length !== savedBranches.length ||
+    selectedBranches.some((branch, index) => branch !== savedBranches[index]);
+  const discoveredBranches = useInfiniteQuery(
+    discoveredRepositoryBranchesQuery(discoverySession, branchQuery),
+  );
+  const canSaveConnection =
+    !discovering &&
+    selectedBranches.length > 0 &&
+    (discoverySession
+      ? selectedBranches.every((branch) => verifiedBranches.includes(branch))
+      : !credentialsChanged && !branchesChanged);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setBranchQuery(branchSearch.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [branchSearch]);
+
+  useEffect(() => {
+    if (!discoveredBranches.data) return;
+    const names = discoveredBranches.data.pages.flatMap((page) =>
+      page.items.map((branch) => branch.name),
+    );
+    setVerifiedBranches((previous) => [...new Set([...previous, ...names])]);
+  }, [discoveredBranches.data]);
+
+  useEffect(() => {
+    if (
+      !open ||
+      !canEdit ||
+      !remoteUrl.trim() ||
+      (!credentialsChanged && discoveryRevision === 0)
+    )
+      return;
+    const controller = new AbortController();
+    let pendingSession = '';
+    const timer = setTimeout(async () => {
+      setDiscovering(true);
+      setDiscoveryError('');
+      try {
+        const queued = await createRepositoryDiscovery({
+          repository_id: repoId,
+          remote_url: remoteUrl.trim(),
+          ...(gitlabToken.trim() ? { gitlab_token: gitlabToken.trim() } : {}),
+        });
+        if (controller.signal.aborted) {
+          void cancelRepositoryDiscovery(queued.session_id).catch(
+            () => undefined,
+          );
+          return;
+        }
+        pendingSession = queued.session_id;
+        const result = discoveredRepositorySchema.parse(
+          await waitForRepositoryDiscovery(queued.id, controller.signal),
+        );
+        if (!controller.signal.aborted) {
+          setDiscoveryName(result.name);
+          setDiscoverySession(queued.session_id);
+        }
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setDiscoveryError(parseProblemDetails(error).message);
+      } finally {
+        if (!controller.signal.aborted) setDiscovering(false);
+      }
+    }, 500);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      if (pendingSession)
+        void cancelRepositoryDiscovery(pendingSession).catch(() => undefined);
+    };
+  }, [
+    open,
+    canEdit,
+    repoId,
+    remoteUrl,
+    gitlabToken,
+    credentialsChanged,
+    discoveryRevision,
+  ]);
+
+  const resetDiscovery = useCallback(() => {
+    setDiscoverySession('');
+    setDiscoveryName('');
+    setDiscovering(false);
+    setDiscoveryError('');
+    setBranchSearch('');
+    setBranchQuery('');
+    setVerifiedBranches([]);
+  }, []);
 
   const modelsQuery = useQuery({
     ...repositoryModelProfilesQuery(),
@@ -227,14 +351,14 @@ export function RepositoryConfigSheet({
       repository.feishu_target_id ?? repository.notification_target_id ?? null;
     setFeishuTargetId(currentFeishuId != null ? String(currentFeishuId) : '');
     setGitlabToken('');
-    setEnabled(repository.enabled !== false);
     setEnableMrs(repository.enable_merge_requests !== false);
     setEnablePushes(Boolean(repository.enable_default_branch_pushes));
-    setWebhookToken(null);
+    setDiscoveryRevision(0);
+    resetDiscovery();
     setDirty(false);
     setNotice(null);
     setErrorMsg(null);
-  }, [repository]);
+  }, [repository, resetDiscovery]);
 
   useEffect(() => {
     if (!limitsQuery.data) return;
@@ -317,29 +441,12 @@ export function RepositoryConfigSheet({
     setAgentVersion(Number(agentQuery.data.version ?? 0));
   }, [agentQuery.data]);
 
-  async function revealWebhookToken() {
-    if (!repoId) return;
-    setTokenLoading(true);
-    setErrorMsg(null);
-    try {
-      const payload = await legacyFetchNoStoreJson<{
-        webhook_token?: string;
-        token?: string;
-      }>(`/api/repositories/${repoId}/webhook-token`);
-      setWebhookToken(payload.webhook_token ?? payload.token ?? '未配置');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '获取 Webhook 令牌失败');
-    } finally {
-      setTokenLoading(false);
-    }
-  }
-
   async function confirmRotateToken() {
     if (!repoId) return;
     setErrorMsg(null);
     try {
-      const res = await rotateToken.mutateAsync(repoId);
-      setWebhookToken(String(res.webhook_token ?? res.token ?? '已轮换'));
+      await rotateToken.mutateAsync(repoId);
+      setTokenVersion((version) => version + 1);
       setRotateConfirmOpen(false);
       setNotice('Webhook 令牌已轮换，请立即更新 GitLab Webhook Secret');
     } catch (err) {
@@ -351,11 +458,7 @@ export function RepositoryConfigSheet({
     e.preventDefault();
     setNotice(null);
     setErrorMsg(null);
-    const parsedBranches = targetBranchesText
-      .split(/[,，\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const finalBranches = parsedBranches.length > 0 ? parsedBranches : ['main'];
+    if (!canSaveConnection || !dirty) return;
     try {
       await updateRepo.mutateAsync({
         repositoryId: repoId,
@@ -363,11 +466,12 @@ export function RepositoryConfigSheet({
           name: name.trim() || null,
           gitlab_url: gitlabUrl.trim() || null,
           remote_url: remoteUrl.trim() || null,
-          target_branch: finalBranches[0] ?? 'main',
-          target_branches: finalBranches,
+          target_branch: selectedBranches[0],
+          target_branches: selectedBranches,
+          ...(discoverySession ? { query_session_id: discoverySession } : {}),
+          ...(premergeQuery.data ? { premerge_enabled: premergeEnabled } : {}),
           feishu_target_id: feishuTargetId ? Number(feishuTargetId) : null,
           ...(gitlabToken.trim() ? { gitlab_token: gitlabToken.trim() } : {}),
-          enabled,
           enable_merge_requests: enableMrs,
           enable_default_branch_pushes: enablePushes,
         },
@@ -539,15 +643,21 @@ export function RepositoryConfigSheet({
         }}
         open={open}
       >
-        <DialogContent className="max-h-[88vh] max-w-[820px] overflow-y-auto">
+        <DialogContent className="max-h-[calc(100dvh-20px)] max-w-[820px] overflow-y-auto rounded-lg sm:max-h-[86dvh]">
           <DialogHeader>
             <DialogTitle className="flex flex-wrap items-center gap-2">
-              <span>项目配置 · {repository?.name ?? `#${repoId}`}</span>
+              <span>编辑 {repository?.name ?? `#${repoId}`}</span>
+              <Badge
+                variant={
+                  repository?.enabled !== false ? 'success' : 'secondary'
+                }
+              >
+                {repository?.enabled !== false ? '接收已启用' : '接收已暂停'}
+              </Badge>
               {dirty ? <Badge variant="warning">有未保存修改</Badge> : null}
             </DialogTitle>
-            <DialogDescription>
-              支持基础接入、评审参数、自建
-              Agent、结果发布与接入诊断五标签独立保存。
+            <DialogDescription className="sr-only">
+              编辑项目接入与评审设置。
             </DialogDescription>
           </DialogHeader>
 
@@ -569,12 +679,22 @@ export function RepositoryConfigSheet({
             onValueChange={(val) => onSectionChange(val as RepoConfigSection)}
             value={activeTab}
           >
-            <TabsList className="w-full flex-wrap justify-start">
-              <TabsTrigger value="connection">基础接入</TabsTrigger>
-              <TabsTrigger value="review">评审参数</TabsTrigger>
-              <TabsTrigger value="agent">自建 Agent</TabsTrigger>
-              <TabsTrigger value="publication">结果发布</TabsTrigger>
-              <TabsTrigger value="diagnosis">接入诊断</TabsTrigger>
+            <TabsList aria-label="项目配置" variant="underline">
+              <TabsTrigger variant="underline" value="connection">
+                基础接入
+              </TabsTrigger>
+              <TabsTrigger variant="underline" value="review">
+                评审参数
+              </TabsTrigger>
+              <TabsTrigger variant="underline" value="agent">
+                自建 Agent
+              </TabsTrigger>
+              <TabsTrigger variant="underline" value="publication">
+                结果发布
+              </TabsTrigger>
+              <TabsTrigger variant="underline" value="diagnosis">
+                接入诊断
+              </TabsTrigger>
             </TabsList>
 
             {/* Tab 1: 基础接入 */}
@@ -583,203 +703,394 @@ export function RepositoryConfigSheet({
               forceMount
               value="connection"
             >
-              <div className="space-y-2 rounded-lg border border-border bg-secondary/20 p-3 text-xs">
-                <div className="font-medium text-foreground">
-                  GitLab Webhook 接入信息
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <code className="break-all font-mono text-[11px]">
-                    {repository?.webhook_url ?? webhookCallbackUrl}
-                  </code>
-                  <CopyButton
-                    label="复制地址"
-                    value={repository?.webhook_url ?? webhookCallbackUrl}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <Button
-                    disabled={tokenLoading}
-                    onClick={() => void revealWebhookToken()}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    <KeyRound className="mr-1 size-3.5" />
-                    {tokenLoading ? '读取中…' : '查看 Secret 令牌'}
-                  </Button>
-                  {canEdit ? (
-                    <Button
-                      disabled={rotateToken.isPending}
-                      onClick={() => setRotateConfirmOpen(true)}
-                      size="sm"
-                      type="button"
-                      variant="outline"
+              <form className="space-y-3.5 text-sm" onSubmit={saveBasic}>
+                <section className="space-y-3 rounded-lg border border-border p-4">
+                  <header className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <h3 className="font-semibold">仓库凭据与连接</h3>
+                    <span className="text-muted">
+                      修改地址或 Token 后自动重连识别
+                    </span>
+                  </header>
+                  <div className="grid gap-1.5">
+                    <label
+                      className="text-xs font-medium"
+                      htmlFor="repo-edit-remote"
                     >
-                      <RotateCw className="mr-1 size-3.5" />
-                      轮换令牌
-                    </Button>
-                  ) : null}
-                  {webhookToken ? (
-                    <div className="flex items-center gap-1.5">
-                      <code className="rounded bg-surface px-2 py-0.5 font-mono text-[11px]">
-                        {webhookToken}
-                      </code>
-                      <CopyButton label="复制令牌" value={webhookToken} />
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              <form className="space-y-3 text-xs" onSubmit={saveBasic}>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label className="font-medium" htmlFor="repo-edit-name">
-                      项目显示名称
+                      仓库地址
                     </label>
                     <Input
-                      disabled={!canEdit}
-                      id="repo-edit-name"
-                      onChange={(e) => {
-                        setName(e.target.value);
-                        setDirty(true);
-                      }}
-                      value={name}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-medium" htmlFor="repo-edit-branches">
-                      目标评审分支（逗号分隔）
-                    </label>
-                    <Input
-                      disabled={!canEdit}
-                      id="repo-edit-branches"
-                      onChange={(e) => {
-                        setTargetBranchesText(e.target.value);
-                        setDirty(true);
-                      }}
-                      placeholder="main, release"
-                      value={targetBranchesText}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-medium" htmlFor="repo-edit-url">
-                      GitLab 实例地址
-                    </label>
-                    <Input
-                      disabled={!canEdit}
-                      id="repo-edit-url"
-                      onChange={(e) => {
-                        setGitlabUrl(e.target.value);
-                        setDirty(true);
-                      }}
-                      value={gitlabUrl}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-medium" htmlFor="repo-edit-remote">
-                      Git 远端地址
-                    </label>
-                    <Input
+                      className="h-10 rounded-md border-input bg-surface"
                       disabled={!canEdit}
                       id="repo-edit-remote"
-                      onChange={(e) => {
-                        setRemoteUrl(e.target.value);
+                      onChange={(event) => {
+                        resetDiscovery();
+                        setRemoteUrl(event.target.value);
                         setDirty(true);
                       }}
                       value={remoteUrl}
                     />
                   </div>
-                  <div className="space-y-1">
-                    <label className="font-medium" htmlFor="repo-edit-feishu">
-                      关联飞书通知群
-                    </label>
-                    <select
-                      className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
-                      disabled={!canEdit}
-                      id="repo-edit-feishu"
-                      onChange={(e) => {
-                        setFeishuTargetId(e.target.value);
-                        setDirty(true);
-                      }}
-                      value={feishuTargetId}
+                  <div className="grid gap-1.5">
+                    <label
+                      className="text-xs font-medium"
+                      htmlFor="repo-edit-token"
                     >
-                      <option value="">不发送飞书群通知</option>
-                      {feishuTargets.map((target) => (
-                        <option
-                          key={String(target.id)}
-                          value={String(target.id ?? '')}
-                        >
-                          {String(
-                            target.name ?? `飞书目标 #${String(target.id)}`,
-                          )}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="space-y-1">
-                    <label className="font-medium" htmlFor="repo-edit-token">
-                      GitLab Access Token（留空保持原值）
+                      GitLab Token
                     </label>
-                    <Input
+                    <SecretInput
+                      className="h-10 rounded-md border-input bg-surface"
                       disabled={!canEdit}
                       id="repo-edit-token"
-                      onChange={(e) => {
-                        setGitlabToken(e.target.value);
+                      onChange={(event) => {
+                        resetDiscovery();
+                        setGitlabToken(event.target.value);
                         setDirty(true);
                       }}
-                      placeholder="留空不修改已有令牌"
-                      type="password"
+                      placeholder="留空保留已有 Token"
+                      secretLabel=" GitLab Token"
                       value={gitlabToken}
                     />
                   </div>
-                </div>
-                <div className="flex flex-wrap gap-4 pt-1">
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      checked={enabled}
-                      disabled={!canEdit}
-                      onChange={(e) => {
-                        setEnabled(e.target.checked);
-                        setDirty(true);
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-secondary px-3 py-2 text-xs">
+                    <span role="status">
+                      {discovering
+                        ? '正在识别仓库…'
+                        : discoveryName || '填写地址与 Token 后自动识别'}
+                    </span>
+                    <Button
+                      disabled={!canEdit || !remoteUrl.trim() || discovering}
+                      onClick={() => {
+                        resetDiscovery();
+                        setDiscoveryRevision((revision) => revision + 1);
                       }}
-                      type="checkbox"
-                    />
-                    启用项目评审
-                  </label>
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      checked={enableMrs}
-                      disabled={!canEdit}
-                      onChange={(e) => {
-                        setEnableMrs(e.target.checked);
-                        setDirty(true);
-                      }}
-                      type="checkbox"
-                    />
-                    启用合并后 MR 评审
-                  </label>
-                  <label className="flex items-center gap-1.5">
-                    <input
-                      checked={enablePushes}
-                      disabled={!canEdit}
-                      onChange={(e) => {
-                        setEnablePushes(e.target.checked);
-                        setDirty(true);
-                      }}
-                      type="checkbox"
-                    />
-                    启用目标分支 Push 评审
-                  </label>
+                      size="sm"
+                      type="button"
+                      variant="outline"
+                    >
+                      重新获取
+                    </Button>
+                  </div>
+                  {discoveryError ? (
+                    <p className="text-xs text-danger" role="alert">
+                      {discoveryError}
+                    </p>
+                  ) : null}
+                </section>
+                <section className="space-y-3 rounded-lg border border-border p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-medium" id="repo-edit-branches">
+                          目标分支
+                        </span>
+                        {!discoverySession && canEdit ? (
+                          <span className="text-accent">识别仓库后可修改</span>
+                        ) : null}
+                      </div>
+                      <details className="rounded-md border border-input px-2 py-2">
+                        <summary
+                          aria-labelledby="repo-edit-branches"
+                          className="flex cursor-pointer list-none flex-wrap gap-1"
+                        >
+                          {selectedBranches.map((branch) => (
+                            <Badge key={branch} variant="secondary">
+                              {branch}
+                            </Badge>
+                          ))}
+                          {selectedBranches.length === 0
+                            ? '选择目标分支'
+                            : null}
+                        </summary>
+                        {discoverySession ? (
+                          <div className="space-y-2 pt-2">
+                            <Input
+                              aria-label="搜索目标分支"
+                              onChange={(event) =>
+                                setBranchSearch(event.target.value)
+                              }
+                              value={branchSearch}
+                            />
+                            <div className="max-h-32 space-y-1 overflow-y-auto">
+                              {(
+                                discoveredBranches.data?.pages.flatMap(
+                                  (page) => page.items,
+                                ) ?? []
+                              )
+                                .filter(
+                                  (branch, index, all) =>
+                                    all.findIndex(
+                                      (item) => item.name === branch.name,
+                                    ) === index,
+                                )
+                                .map(({ name: branch }) => (
+                                  <label
+                                    className="flex items-center gap-2 text-xs"
+                                    key={branch}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedBranches.includes(
+                                        branch,
+                                      )}
+                                      disabled={
+                                        !canEdit ||
+                                        (selectedBranches.length >= 20 &&
+                                          !selectedBranches.includes(branch))
+                                      }
+                                      onChange={(event) => {
+                                        setTargetBranchesText(
+                                          (event.target.checked
+                                            ? [...selectedBranches, branch]
+                                            : selectedBranches.filter(
+                                                (name) => name !== branch,
+                                              )
+                                          ).join(', '),
+                                        );
+                                        setDirty(true);
+                                      }}
+                                    />
+                                    {branch}
+                                  </label>
+                                ))}
+                            </div>
+                            {discoveredBranches.isError ? (
+                              <Button
+                                onClick={() =>
+                                  void discoveredBranches.refetch()
+                                }
+                                size="sm"
+                                type="button"
+                                variant="outline"
+                              >
+                                重试分支查询
+                              </Button>
+                            ) : null}
+                            {discoveredBranches.hasNextPage ? (
+                              <Button
+                                disabled={discoveredBranches.isFetching}
+                                onClick={() =>
+                                  void discoveredBranches.fetchNextPage()
+                                }
+                                size="sm"
+                                type="button"
+                                variant="outline"
+                              >
+                                加载更多分支
+                              </Button>
+                            ) : null}
+                            {discoveredBranches.isFetching ? (
+                              <p className="text-xs text-muted" role="status">
+                                正在读取分支…
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <p className="pt-2 text-xs text-muted">
+                            请先识别仓库。
+                          </p>
+                        )}
+                      </details>
+                    </div>
+                    <div className="grid content-start gap-1.5">
+                      <label
+                        className="text-xs font-medium"
+                        htmlFor="repo-edit-feishu"
+                      >
+                        飞书配置
+                      </label>
+                      <select
+                        className="h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
+                        disabled={!canEdit}
+                        id="repo-edit-feishu"
+                        onChange={(event) => {
+                          setFeishuTargetId(event.target.value);
+                          setDirty(true);
+                        }}
+                        value={feishuTargetId}
+                      >
+                        <option value="">暂不关联</option>
+                        {feishuTargets.map((target) => (
+                          <option
+                            key={String(target.id)}
+                            value={String(target.id ?? '')}
+                          >
+                            {String(
+                              target.name ?? `飞书目标 #${String(target.id)}`,
+                            )}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold" id="repo-edit-trigger">
+                      评审触发方式
+                    </span>
+                    <span className="text-muted">
+                      合并前与目标分支合入同版本自动复用任务
+                    </span>
+                  </div>
+                  <fieldset
+                    aria-labelledby="repo-edit-trigger"
+                    className="flex flex-wrap gap-5"
+                  >
+                    <label className="flex items-center gap-2">
+                      <input
+                        checked={premergeEnabled}
+                        className="size-5 accent-primary"
+                        disabled={!canEdit || !premergeQuery.data}
+                        onChange={(event) => {
+                          setPremergeEnabled(event.target.checked);
+                          setDirty(true);
+                        }}
+                        type="checkbox"
+                      />
+                      合并前 MR 评审
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        checked={enablePushes}
+                        className="size-5 accent-primary"
+                        disabled={!canEdit}
+                        onChange={(event) => {
+                          setEnablePushes(event.target.checked);
+                          setDirty(true);
+                        }}
+                        type="checkbox"
+                      />
+                      目标分支 Push 评审
+                    </label>
+                  </fieldset>
+                </section>
+                <section className="space-y-3 rounded-lg border border-border bg-secondary/60 p-4 text-xs">
+                  <header className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="font-semibold">GitLab Webhook 接入凭证</h3>
+                    {canEdit ? (
+                      <Button
+                        disabled={rotateToken.isPending}
+                        onClick={() => setRotateConfirmOpen(true)}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                      >
+                        <RotateCw className="size-3.5" />
+                        重新生成 Secret
+                      </Button>
+                    ) : null}
+                  </header>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <span className="text-muted">回调地址</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="break-all rounded bg-surface px-2 py-1 font-mono">
+                          {repository?.webhook_url ?? webhookCallbackUrl}
+                        </code>
+                        <CopyButton
+                          label="复制"
+                          value={repository?.webhook_url ?? webhookCallbackUrl}
+                        />
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <span className="text-muted">Webhook Secret</span>
+                      <RepositoryAccessToken
+                        key={`${repoId}-${tokenVersion}`}
+                        repositoryId={repoId}
+                      />
+                    </div>
+                  </div>
+                </section>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/60 px-4 py-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <strong>连接验证状态</strong>
+                    <Badge
+                      variant={connectionVerified ? 'success' : 'secondary'}
+                    >
+                      {connectionVerified ? '已验证' : '待验证'}
+                    </Badge>
+                  </div>
+                  <Button
+                    onClick={() => onSectionChange('diagnosis')}
+                    size="sm"
+                    type="button"
+                    variant="link"
+                  >
+                    前往接入诊断测试连接 →
+                  </Button>
                 </div>
                 {canEdit ? (
-                  <Button
-                    disabled={updateRepo.isPending}
-                    size="sm"
-                    type="submit"
-                  >
-                    {updateRepo.isPending ? '保存中…' : '保存基础接入'}
-                  </Button>
+                  <details className="text-xs text-muted">
+                    <summary className="cursor-pointer">高级接入选项</summary>
+                    <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label className="font-medium" htmlFor="repo-edit-name">
+                          项目显示名称
+                        </label>
+                        <Input
+                          disabled={!canEdit}
+                          id="repo-edit-name"
+                          onChange={(e) => {
+                            setName(e.target.value);
+                            setDirty(true);
+                          }}
+                          value={name}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="font-medium" htmlFor="repo-edit-url">
+                          GitLab 实例地址
+                        </label>
+                        <Input
+                          disabled={!canEdit}
+                          id="repo-edit-url"
+                          onChange={(e) => {
+                            setGitlabUrl(e.target.value);
+                            setDirty(true);
+                          }}
+                          value={gitlabUrl}
+                        />
+                      </div>
+
+                      <label className="flex items-center gap-2">
+                        <input
+                          checked={enableMrs}
+                          type="checkbox"
+                          onChange={(event) => {
+                            setEnableMrs(event.target.checked);
+                            setDirty(true);
+                          }}
+                        />
+                        启用合并后 MR 评审
+                      </label>
+                    </div>
+                  </details>
                 ) : null}
+                <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                  <span className="text-xs text-muted">
+                    {dirty ? '有未保存修改' : '当前配置已保存'}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={() =>
+                        dirty ? setDiscardDialogOpen(true) : onOpenChange(false)
+                      }
+                      type="button"
+                      variant="outline"
+                    >
+                      取消
+                    </Button>
+                    {canEdit ? (
+                      <Button
+                        disabled={
+                          !dirty || !canSaveConnection || updateRepo.isPending
+                        }
+                        type="submit"
+                      >
+                        {updateRepo.isPending ? '保存中…' : '保存基础接入'}
+                      </Button>
+                    ) : null}
+                  </div>
+                </footer>
               </form>
             </TabsContent>
 

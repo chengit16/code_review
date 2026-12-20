@@ -21,7 +21,7 @@ import {
   agentMastraSchemesQuery,
 } from '../api/queries';
 
-/** Tab 4: Mastra v2 引擎统一融合视角（直连 NestJS v2 指标、异步队列与加密方案管理）。 */
+/** Mastra v2 引擎独立视图（直连 NestJS v2 指标、异步队列与加密方案管理）。 */
 export function AgentMastraTab() {
   const metricsQuery = useQuery(agentMastraMetricsQuery());
   const reviewsQuery = useQuery(agentMastraReviewsQuery());

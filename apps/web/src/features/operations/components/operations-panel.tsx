@@ -38,7 +38,7 @@ const TAB_QUERY_KEYS: Record<OperationsTab, string[]> = {
   ],
 };
 
-/** 运行监控 4 标签面板：1:1 对齐 8781 运行与并发、性能分析、告警与通知、维护与审计。 */
+/** 运行监控的四个标签及当前视图刷新。 */
 export function OperationsPanel() {
   const router = useRouter();
   const pathname = usePathname();
@@ -91,32 +91,52 @@ export function OperationsPanel() {
 
   return (
     <Tabs onValueChange={(next) => updateParam('tab', next)} value={activeTab}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <TabsList className="flex-wrap">
-          <TabsTrigger value="runtime">运行与并发</TabsTrigger>
-          <TabsTrigger value="performance">性能分析</TabsTrigger>
-          <TabsTrigger value="alerts">告警与通知</TabsTrigger>
-          <TabsTrigger value="maintenance">维护与审计</TabsTrigger>
-        </TabsList>
+      <div className="flex min-h-[70px] flex-wrap items-start justify-between gap-2 border-b border-border pb-5">
+        <h1 className="text-2xl font-bold tracking-tight">运行监控</h1>
+
         <div className="flex items-center gap-2">
-          <Button asChild size="sm" variant="outline">
+          <Button
+            asChild
+            className="h-10 rounded-md bg-surface"
+            size="default"
+            variant="outline"
+          >
             <Link href="/config-history">配置历史</Link>
           </Button>
           <Button
+            aria-label="刷新当前视图"
+            className="size-10 rounded-md bg-surface"
             disabled={isTabFetching}
             onClick={handleRefreshCurrentTab}
-            size="sm"
+            size="icon"
             variant="outline"
           >
             <RefreshCw
-              className={`mr-1.5 size-3.5 ${isTabFetching ? 'animate-spin' : ''}`}
+              className={`size-4 ${isTabFetching ? 'animate-spin' : ''}`}
             />
-            刷新
           </Button>
         </div>
       </div>
 
-      <TabsContent className="pt-3" value="runtime">
+      <TabsList
+        className="gap-x-3 [&>button]:h-9 [&>button]:px-0 [&>button]:py-0 [&>button]:text-xs"
+        variant="underline"
+      >
+        <TabsTrigger variant="underline" value="runtime">
+          运行与并发
+        </TabsTrigger>
+        <TabsTrigger variant="underline" value="performance">
+          性能分析
+        </TabsTrigger>
+        <TabsTrigger variant="underline" value="alerts">
+          告警与通知
+        </TabsTrigger>
+        <TabsTrigger variant="underline" value="maintenance">
+          维护与审计
+        </TabsTrigger>
+      </TabsList>
+
+      <TabsContent className="mt-4" value="runtime">
         <OperationsRuntimeTab
           active={activeTab === 'runtime'}
           canEdit={session.canEdit}
@@ -125,7 +145,7 @@ export function OperationsPanel() {
         />
       </TabsContent>
 
-      <TabsContent className="pt-3" value="performance">
+      <TabsContent className="mt-4" value="performance">
         <OperationsPerformanceTab
           active={activeTab === 'performance'}
           onWindowChange={(next) => updateParam('perf_window', next)}
@@ -133,7 +153,7 @@ export function OperationsPanel() {
         />
       </TabsContent>
 
-      <TabsContent className="pt-3" value="alerts">
+      <TabsContent className="mt-4" value="alerts">
         <OperationsAlertsTab
           active={activeTab === 'alerts'}
           canEdit={session.canEdit}
@@ -142,7 +162,7 @@ export function OperationsPanel() {
         />
       </TabsContent>
 
-      <TabsContent className="pt-3" value="maintenance">
+      <TabsContent className="mt-4" value="maintenance">
         <OperationsMaintenanceTab
           active={activeTab === 'maintenance'}
           canEdit={session.canEdit}

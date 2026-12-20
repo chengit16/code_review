@@ -82,18 +82,6 @@ vi.mock('@/lib/legacy-api-client', () => ({
   putEvolutionSampleStatusApiAgentEvolutionSamplesSampleIdStatusPut: vi.fn(),
 }));
 
-vi.mock('@/lib/api-client', () => ({
-  getAgentReviewMetrics: vi
-    .fn()
-    .mockResolvedValue({ data: null, error: undefined }),
-  listAgentReviews: vi
-    .fn()
-    .mockResolvedValue({ data: { items: [] }, error: undefined }),
-  listAgentSchemes: vi
-    .fn()
-    .mockResolvedValue({ data: { items: [] }, error: undefined }),
-}));
-
 afterEach(() => {
   cleanup();
 });
@@ -108,19 +96,15 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('AgentCenterTabs', () => {
-  it('渲染四标签自建 Agent 融合中心与版本化评审方案', async () => {
+  it('渲染 8781 的三个工作台标签和版本化评审方案', async () => {
     renderWithQuery(<AgentCenterTabs />);
 
     expect(await screen.findByText('安全审查基线 v1')).toBeInTheDocument();
     expect(screen.getByText('平台默认')).toBeInTheDocument();
-    expect(
-      screen.getByRole('tab', { name: '能力库 (Skill / MCP)' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '能力库' })).toBeInTheDocument();
     expect(
       screen.getByRole('tab', { name: '追平度与进化' }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('tab', { name: 'Mastra v2 引擎' }),
-    ).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(3);
   });
 });

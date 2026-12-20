@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ReviewRulesEditor } from '../components/review-rules-editor';
@@ -109,6 +109,7 @@ describe('ReviewRulesEditor', () => {
 
     expect(screen.getByDisplayValue('src/auth.ts')).toBeInTheDocument();
     expect(screen.getByDisplayValue('禁止明文记录令牌')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /版本历史/ }));
     expect(await screen.findByText('版本 #12')).toBeInTheDocument();
   });
 });

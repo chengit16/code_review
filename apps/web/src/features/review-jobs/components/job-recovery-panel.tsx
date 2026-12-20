@@ -15,6 +15,14 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
 import { createCommandId } from '@/lib/legacy-api';
 import {
   useCancelJobRecovery,
@@ -27,6 +35,18 @@ import {
   reviewJobRecoveryDeliveriesQuery,
   reviewJobRecoveryEligibilityQuery,
 } from '../api/queries';
+
+const ELIGIBILITY_REASONS: Record<string, string> = {
+  active_recovery: '已有补审排队或执行中',
+  nothing_remaining: '选中范围已无剩余失败文件',
+  configuration_changed: '模型或规则快照已变化',
+  configuration_unavailable: '无法读取当前模型配置',
+  source_not_partial: '当前初审不满足补审条件',
+  source_evidence_missing: '缺少可信初审结果或工件',
+  source_evidence_invalid: '初审覆盖或快照证据校验未通过',
+  source_expired: '源批次已超过领取期限',
+  recovery_limit: '补审批次或累计预算已达上限',
+};
 
 export interface JobRecoveryPanelProps {
   jobId: number;
@@ -85,9 +105,13 @@ export function JobRecoveryPanel({
   const currentMaxTotalTokens = Number(
     budgetObj?.max_total_tokens ?? eligibility?.max_total_tokens ?? 300000,
   );
-  const ineligibleReason = String(
-    eligibility?.reason ?? eligibility?.reason_code ?? '当前无需补审',
-  );
+  const reasonCode =
+    typeof eligibility?.reason_code === 'string' ? eligibility.reason_code : '';
+  const ineligibleReason =
+    ELIGIBILITY_REASONS[reasonCode] ??
+    (typeof eligibility?.reason === 'string'
+      ? eligibility.reason
+      : '当前不满足补审条件，请核对初审状态和诊断');
 
   async function handleCreateRecovery(event: React.FormEvent) {
     event.preventDefault();
@@ -150,17 +174,15 @@ export function JobRecoveryPanel({
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
           <div className="flex items-center gap-2">
-            <CardTitle className="text-sm">失败文件补审</CardTitle>
-            {eligibility ? (
-              <Badge variant={eligible ? 'warning' : 'secondary'}>
-                {eligible
-                  ? `可补审 ${failedFiles.length} 个文件`
-                  : ineligibleReason}
+            <CardTitle>补审资格</CardTitle>
+            {eligible ? (
+              <Badge variant="warning">
+                可补审 {failedFiles.length} 个文件
               </Badge>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canEdit && eligibility ? (
+            {canEdit && budgetObj ? (
               <Button
                 onClick={() => {
                   setActionError(null);
@@ -200,23 +222,47 @@ export function JobRecoveryPanel({
             <p className="text-success">{actionSuccess}</p>
           ) : null}
 
-          {failedFiles.length > 0 ? (
-            <div className="rounded-lg border border-border bg-secondary/20 p-2.5">
-              <div className="mb-1 font-medium text-foreground">
-                待补审文件（{failedFiles.length}）
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {failedFiles.slice(0, 12).map((path) => (
-                  <code
-                    className="rounded bg-surface px-1.5 py-0.5 font-mono text-[11px]"
-                    key={path}
-                  >
-                    {path}
-                  </code>
-                ))}
-              </div>
+          {eligibility && !eligible ? (
+            <div className="space-y-2.5 text-muted" role="status">
+              <p className="font-semibold">当前无法补审：{ineligibleReason}</p>
+              {[
+                'source_evidence_missing',
+                'source_evidence_invalid',
+                'source_expired',
+              ].includes(reasonCode) ? (
+                <p>请先核对原始结果、工件保留情况和来源完整性。</p>
+              ) : null}
+              {reasonCode ? (
+                <p>
+                  资格原因码：<code>{reasonCode}</code>
+                  。解除这一限制后仍会继续检查快照、范围、来源和预算。
+                </p>
+              ) : null}
             </div>
           ) : null}
+          <div className="space-y-1.5">
+            <h4 className="text-sm font-semibold">失败文件</h4>
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-secondary/60">
+                  <TableHead>文件或项</TableHead>
+                  <TableHead>分类</TableHead>
+                  <TableHead>原因</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {(failedFiles.length ? failedFiles : [null]).map((path) => (
+                  <TableRow key={path ?? 'empty'}>
+                    <TableCell className="break-all">
+                      {path ?? '未提供'}
+                    </TableCell>
+                    <TableCell>未提供</TableCell>
+                    <TableCell>未提供</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
 
           {recoveries.length > 0 ? (
             <div className="space-y-1.5">

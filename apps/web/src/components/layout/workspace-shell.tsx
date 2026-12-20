@@ -1,7 +1,15 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, RefreshCw, ShieldCheck } from 'lucide-react';
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  LockKeyhole,
+  RefreshCw,
+  ShieldCheck,
+  UserRound,
+} from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   createContext,
@@ -111,8 +119,14 @@ function AccessGateScreen({
 }) {
   const [username, setUsername] = useState('');
   const [secret, setSecret] = useState('');
+  const [showSecret, setShowSecret] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const initialField = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    initialField.current?.focus();
+  }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -154,14 +168,15 @@ function AccessGateScreen({
 
   return (
     <div className="flex min-h-dvh items-center justify-center bg-bg p-6">
-      <Card className="w-full max-w-sm space-y-5 p-6 shadow-sm">
-        <div className="space-y-2 text-center">
-          <div className="mx-auto grid size-12 place-items-center rounded-xl border border-accent/35 bg-accent/10 text-accent">
-            <ShieldCheck className="size-6" />
+      <Card className="w-full max-w-[390px] rounded-lg border-border/60 p-[34px] shadow-[0_16px_50px_rgb(0_0_0/0.08)]">
+        <div>
+          <div className="flex items-center gap-3">
+            <div className="grid size-[49px] shrink-0 place-items-center rounded-md border border-accent/50 text-accent">
+              <ShieldCheck aria-hidden="true" className="size-6" />
+            </div>
+            <h1 className="text-[21px] font-bold">登录 CR 管理台</h1>
           </div>
-          <p className="text-xs font-medium text-muted">运行控制台</p>
-          <h1 className="text-xl font-bold tracking-tight">CR 管理台</h1>
-          <p className="text-xs text-muted">
+          <p className="mt-2.5 text-[13px] leading-5 text-muted">
             {mode === 'users'
               ? ldapEnabled
                 ? '使用企业 LDAP 账号或本地账号登录。'
@@ -170,52 +185,86 @@ function AccessGateScreen({
           </p>
         </div>
 
-        <form className="space-y-4" onSubmit={handleSubmit}>
+        <form className="mt-6" onSubmit={handleSubmit}>
           {mode === 'users' ? (
-            <div className="space-y-1.5">
+            <div className="mb-3">
               <label
-                className="block text-xs font-medium text-foreground"
+                className="mb-1.5 block text-[13px] leading-5 font-semibold text-muted"
                 htmlFor="gate-username"
               >
                 用户名
               </label>
-              <Input
-                autoComplete="username"
-                id="gate-username"
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                value={username}
-              />
+              <div className="relative">
+                <UserRound
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2"
+                />
+                <Input
+                  autoComplete="username"
+                  className="h-10 rounded-md bg-surface pl-9 text-base focus:ring-2 focus:ring-accent/15"
+                  id="gate-username"
+                  onChange={(e) => setUsername(e.target.value)}
+                  ref={initialField}
+                  required
+                  value={username}
+                />
+              </div>
             </div>
           ) : null}
 
-          <div className="space-y-1.5">
+          <div>
             <label
-              className="block text-xs font-medium text-foreground"
+              className="mb-1.5 block text-[13px] leading-5 font-semibold text-muted"
               htmlFor="gate-secret"
             >
               {mode === 'users' ? '密码' : '管理口令'}
             </label>
-            <Input
-              autoComplete={mode === 'users' ? 'current-password' : 'off'}
-              id="gate-secret"
-              onChange={(e) => setSecret(e.target.value)}
-              required
-              type="password"
-              value={secret}
-            />
+            <div className="relative">
+              <LockKeyhole
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2"
+              />
+              <Input
+                autoComplete={mode === 'users' ? 'current-password' : 'off'}
+                className="h-10 rounded-md bg-surface pr-10 pl-9 text-base focus:ring-2 focus:ring-accent/15"
+                id="gate-secret"
+                onChange={(e) => setSecret(e.target.value)}
+                ref={mode === 'admin' ? initialField : undefined}
+                required
+                type={showSecret ? 'text' : 'password'}
+                value={secret}
+              />
+              <Button
+                aria-controls="gate-secret"
+                aria-label={showSecret ? '隐藏密码' : '显示密码'}
+                className="absolute inset-y-px right-px h-auto w-9 rounded-md p-0 text-muted"
+                onClick={() => setShowSecret((visible) => !visible)}
+                size="icon"
+                variant="ghost"
+              >
+                {showSecret ? (
+                  <Eye className="size-3.5" />
+                ) : (
+                  <EyeOff className="size-3.5" />
+                )}
+              </Button>
+            </div>
           </div>
 
           {error ? (
             <p
-              className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger"
+              className="mt-3 rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger"
               role="alert"
             >
               {error}
             </p>
           ) : null}
 
-          <Button className="w-full" disabled={busy} type="submit">
+          <Button
+            className="mt-5 h-10 w-full rounded-md text-sm"
+            disabled={busy}
+            type="submit"
+          >
             <span>{busy ? '正在验证…' : '进入管理台'}</span>
             <ArrowRight className="size-4" />
           </Button>
@@ -406,7 +455,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       <div className="min-h-dvh bg-bg text-foreground lg:flex">
         <DashboardNav />
         <div
-          className="min-w-0 flex-1 px-4 py-6 outline-none sm:px-6 lg:px-8"
+          className="min-w-0 flex-1 px-4 py-6 outline-none sm:px-6 lg:px-[38px] lg:py-[34px]"
           id="main-content"
           ref={mainRef}
           tabIndex={-1}

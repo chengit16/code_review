@@ -1,6 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { Inbox } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -136,32 +137,39 @@ export function OperationsAlertsTab({
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-          <CardTitle className="text-sm">主动告警设置</CardTitle>
+      <Card className="rounded-lg p-0">
+        <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border px-6 py-4">
+          <CardTitle>主动告警设置</CardTitle>
           <Badge variant={serverDraft.enabled ? 'success' : 'secondary'}>
             {serverDraft.enabled ? '已开启' : '未开启'}
           </Badge>
         </CardHeader>
-        <CardContent className="space-y-3 text-xs">
+        <CardContent className="space-y-3 p-6 text-xs">
           <form
-            className="grid grid-cols-1 gap-3 sm:grid-cols-4 sm:items-end"
+            className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-[auto_240px_156px_auto] xl:justify-start"
             onSubmit={handleSave}
           >
             <div className="space-y-1.5">
               <span className="block font-medium text-foreground">
                 启用状态
               </span>
-              <label className="flex h-9 items-center gap-2">
+              <label className="flex h-10 items-center gap-2 text-sm">
                 <input
+                  aria-checked={current.enabled}
                   aria-label="主动飞书告警"
                   checked={current.enabled}
+                  className="peer sr-only"
                   disabled={!canEdit || saveAlertCfg.isPending}
                   onChange={(e) => {
                     setDraft({ ...current, enabled: e.target.checked });
                     setSavedMsg(null);
                   }}
+                  role="switch"
                   type="checkbox"
+                />
+                <span
+                  aria-hidden="true"
+                  className="relative h-[22px] w-11 shrink-0 rounded-full bg-muted/45 after:absolute after:top-0.5 after:left-0.5 after:size-[18px] after:rounded-full after:bg-white after:shadow-sm after:transition peer-checked:bg-accent peer-checked:after:translate-x-[22px] peer-focus-visible:ring-2 peer-focus-visible:ring-accent peer-disabled:opacity-60"
                 />
                 <span>主动飞书告警</span>
               </label>
@@ -175,7 +183,7 @@ export function OperationsAlertsTab({
                 告警通道
               </label>
               <select
-                className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                className="h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
                 disabled={
                   !canEdit || saveAlertCfg.isPending || targetsUnavailable
                 }
@@ -213,10 +221,10 @@ export function OperationsAlertsTab({
                 className="block font-medium text-foreground"
                 htmlFor="alert-threshold"
               >
-                队列等待阈值（1～1440 分钟）
+                队列等待阈值（分钟）
               </label>
               <Input
-                className="h-9 text-xs"
+                className="h-10 rounded-md bg-surface text-sm"
                 disabled={!canEdit || saveAlertCfg.isPending}
                 id="alert-threshold"
                 max={1440}
@@ -232,8 +240,9 @@ export function OperationsAlertsTab({
             </div>
 
             {canEdit ? (
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2 sm:mt-[22px]">
                 <Button
+                  className="h-10 rounded-md text-sm disabled:border-input disabled:bg-secondary disabled:text-muted"
                   disabled={!canSubmit || saveAlertCfg.isPending}
                   size="sm"
                   type="submit"
@@ -271,87 +280,98 @@ export function OperationsAlertsTab({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-          <CardTitle className="text-sm">告警与恢复通知</CardTitle>
+      <Card className="rounded-lg p-0">
+        <CardHeader className="flex flex-row items-center justify-between gap-2 border-b border-border px-6 py-4">
+          <CardTitle>告警与恢复通知</CardTitle>
           <span className="text-xs text-muted">
             {deliveries.length > 0
               ? `共 ${deliveries.length} 条 · 最近 100 条`
               : '最近 100 条'}
           </span>
         </CardHeader>
-        <CardContent className="space-y-3">
-          {deliveries.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">暂无告警通知</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
+        <CardContent className="space-y-3 p-6">
+          <div className="overflow-x-auto rounded-t-lg">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-secondary/60">
+                  <TableHead className="w-[27%]">消息</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead>尝试</TableHead>
+                  <TableHead>时间</TableHead>
+                  <TableHead>诊断</TableHead>
+                  <TableHead className="text-right">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {pageItems.length === 0 ? (
                   <TableRow>
-                    <TableHead>消息</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>尝试</TableHead>
-                    <TableHead>时间</TableHead>
-                    <TableHead>诊断</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
+                    <TableCell
+                      colSpan={6}
+                      className="h-44 text-center text-sm text-muted"
+                    >
+                      <Inbox
+                        aria-hidden="true"
+                        className="mx-auto mb-3 size-10 text-border"
+                        strokeWidth={1}
+                      />
+                      暂无告警通知
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {pageItems.map((item) => {
-                    const id = Number(item.id ?? 0);
-                    const st = String(item.status ?? 'unknown');
-                    const msg = String(
-                      item.message ?? item.summary ?? item.kind ?? '—',
-                    );
-                    const errText =
-                      typeof item.error === 'string' ? item.error : '';
-                    return (
-                      <TableRow key={id}>
-                        <TableCell className="max-w-sm truncate text-xs text-foreground">
-                          <span title={msg}>{msg}</span>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              st === 'sent'
-                                ? 'success'
-                                : st === 'failed'
-                                  ? 'destructive'
-                                  : 'secondary'
-                            }
+                ) : null}
+                {pageItems.map((item) => {
+                  const id = Number(item.id ?? 0);
+                  const st = String(item.status ?? 'unknown');
+                  const msg = String(
+                    item.message ?? item.summary ?? item.kind ?? '—',
+                  );
+                  const errText =
+                    typeof item.error === 'string' ? item.error : '';
+                  return (
+                    <TableRow key={id}>
+                      <TableCell className="max-w-sm truncate text-xs text-foreground">
+                        <span title={msg}>{msg}</span>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={
+                            st === 'sent'
+                              ? 'success'
+                              : st === 'failed'
+                                ? 'destructive'
+                                : 'secondary'
+                          }
+                        >
+                          {STATUS_LABELS[st] ?? st}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted">
+                        {Number(item.attempts ?? 1)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs text-muted">
+                        {formatTime(item.created_at)}
+                      </TableCell>
+                      <TableCell className="max-w-xs truncate text-xs text-danger">
+                        {errText || <span className="text-muted">—</span>}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {canEdit && st === 'failed' ? (
+                          <Button
+                            aria-label={`重发告警 ${id}`}
+                            disabled={retryAlert.isPending}
+                            onClick={() => retryAlert.mutate(id)}
+                            size="sm"
+                            variant="outline"
                           >
-                            {STATUS_LABELS[st] ?? st}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted">
-                          {Number(item.attempts ?? 1)}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted">
-                          {formatTime(item.created_at)}
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate text-xs text-danger">
-                          {errText || <span className="text-muted">—</span>}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {canEdit && st === 'failed' ? (
-                            <Button
-                              aria-label={`重发告警 ${id}`}
-                              disabled={retryAlert.isPending}
-                              onClick={() => retryAlert.mutate(id)}
-                              size="sm"
-                              variant="outline"
-                            >
-                              重发
-                            </Button>
-                          ) : null}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-          )}
+                            重发
+                          </Button>
+                        ) : null}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
 
           {deliveries.length > pageSize ? (
             <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted">

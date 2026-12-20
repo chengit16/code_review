@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { CommitAuthorSelect } from '@/components/shared/commit-author-select';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -101,7 +102,7 @@ function parseFilter(params: URLSearchParams): FindingsFilterKey {
     page: Math.max(1, Number(params.get('page')) || 1),
     pageSize: Math.min(
       100,
-      Math.max(10, Number(params.get('page_size')) || 20),
+      Math.max(10, Number(params.get('page_size')) || 25),
     ),
   };
 }
@@ -137,7 +138,6 @@ export function ReviewFindingsTable() {
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / filter.pageSize));
   const repositories = repositoriesQuery.data ?? [];
 
   function updateUrl(mutator: (next: URLSearchParams) => void) {
@@ -275,9 +275,6 @@ export function ReviewFindingsTable() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button asChild size="sm" variant="outline">
-            <Link href="/issues">历史问题与修复记录</Link>
-          </Button>
           <Button
             disabled={listQuery.isFetching}
             onClick={() => void listQuery.refetch()}
@@ -463,16 +460,12 @@ export function ReviewFindingsTable() {
             <div className="py-8 text-center text-sm text-danger" role="alert">
               读取评审发现失败，请重试。
             </div>
-          ) : items.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted">
-              当前条件下暂无评审发现。
-            </div>
           ) : (
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
-                  <TableRow>
-                    {session.canFeedback ? (
+                  <TableRow className="bg-secondary">
+                    {session.canFeedback && items.length > 0 ? (
                       <TableHead className="w-10">
                         <input
                           aria-label="全选当前页发现"
@@ -487,16 +480,25 @@ export function ReviewFindingsTable() {
                         />
                       </TableHead>
                     ) : null}
-                    <TableHead>级别</TableHead>
-                    <TableHead>项目 / 文件位置</TableHead>
-                    <TableHead>问题描述</TableHead>
+                    <TableHead>发现 / 文件</TableHead>
+                    <TableHead>任务 / 项目</TableHead>
                     <TableHead>提交人</TableHead>
-                    <TableHead>状态</TableHead>
+                    <TableHead>严重级别</TableHead>
+                    <TableHead>反馈状态</TableHead>
                     <TableHead>发现时间</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {items.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={6}
+                        className="py-12 text-center text-sm text-muted"
+                      >
+                        当前条件下暂无评审发现。
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
                   {items.map((item) => {
                     const sev = (item.severity ?? 'unclassified').toLowerCase();
                     const sevMeta = SEVERITY_LABELS[sev] ?? {
@@ -520,32 +522,44 @@ export function ReviewFindingsTable() {
                             />
                           </TableCell>
                         ) : null}
-                        <TableCell>
-                          <Badge variant={sevMeta.variant}>
-                            {sevMeta.label}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-xs font-medium text-foreground">
-                            {item.repository_name ?? '—'}{' '}
-                            <Link
-                              className="font-mono text-accent hover:underline"
-                              href={`/jobs/${item.job_id}`}
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              #{item.job_id}
-                            </Link>
-                          </div>
+                        <TableCell className="max-w-md">
+                          <button
+                            className="block max-w-full truncate text-left text-sm font-medium hover:text-accent"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openFindingDetail(item.finding_id);
+                            }}
+                            type="button"
+                          >
+                            {item.excerpt ??
+                              item.summary ??
+                              item.content ??
+                              `查看发现 ${item.finding_id}`}
+                          </button>
                           <code className="font-mono text-[11px] text-muted">
                             {item.path}
                             {item.start_line ? `:${item.start_line}` : ''}
                           </code>
                         </TableCell>
-                        <TableCell className="max-w-md truncate text-xs text-foreground">
-                          {item.excerpt ?? item.summary ?? item.content ?? '—'}
+                        <TableCell>
+                          <Link
+                            className="font-mono text-xs text-accent hover:underline"
+                            href={`/jobs/${item.job_id}`}
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            任务 #{item.job_id}
+                          </Link>
+                          <div className="text-xs text-muted">
+                            {item.repository_name ?? '—'}
+                          </div>
                         </TableCell>
                         <TableCell className="text-xs text-muted">
                           {item.commit_author ?? '—'}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={sevMeta.variant}>
+                            {sevMeta.label}
+                          </Badge>
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -565,18 +579,6 @@ export function ReviewFindingsTable() {
                         <TableCell className="whitespace-nowrap text-xs text-muted">
                           {formatShortTime(rec.created_at ?? rec.discovered_at)}
                         </TableCell>
-                        <TableCell
-                          className="text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <Button
-                            onClick={() => openFindingDetail(item.finding_id)}
-                            size="sm"
-                            variant="ghost"
-                          >
-                            查看
-                          </Button>
-                        </TableCell>
                       </TableRow>
                     );
                   })}
@@ -585,51 +587,24 @@ export function ReviewFindingsTable() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
-            <span>
-              共 <strong className="text-foreground">{total}</strong> 条发现 ·
-              第 {filter.page} / {totalPages} 页
-            </span>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="每页条数"
-                className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                onChange={(e) =>
-                  updateUrl((next) => {
-                    next.set('page_size', e.target.value);
-                    next.delete('page');
-                  })
-                }
-                value={String(filter.pageSize)}
-              >
-                {[20, 50, 100].map((s) => (
-                  <option key={s} value={String(s)}>
-                    {s} 条/页
-                  </option>
-                ))}
-              </select>
-              <Button
-                disabled={filter.page <= 1}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(filter.page - 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                上一页
-              </Button>
-              <Button
-                disabled={filter.page >= totalPages}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(filter.page + 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+          {total > 0 ? (
+            <ListPagination
+              disabled={listQuery.isPending || listQuery.isError}
+              label="发现分页"
+              onPage={(page) =>
+                updateUrl((next) => next.set('page', String(page)))
+              }
+              onPageSize={(size) =>
+                updateUrl((next) => {
+                  next.set('page_size', String(size));
+                  next.delete('page');
+                })
+              }
+              page={filter.page}
+              pageSize={filter.pageSize}
+              total={listQuery.data ? total : undefined}
+            />
+          ) : null}
         </CardContent>
       </Card>
 

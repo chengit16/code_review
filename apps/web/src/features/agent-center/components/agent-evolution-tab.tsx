@@ -413,10 +413,6 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
         <CardContent>
           {runsQuery.isPending && recentRuns.length === 0 ? (
             <Skeleton className="h-24 w-full" />
-          ) : recentRuns.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">
-              尚未执行自动进化批次。
-            </p>
           ) : (
             <div className="overflow-x-auto">
               <Table>
@@ -432,6 +428,16 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {recentRuns.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        className="h-32 text-center text-sm text-muted"
+                        colSpan={7}
+                      >
+                        尚未执行自动进化批次。
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
                   {recentRuns.map((run) => {
                     const id = Number(run.id);
                     const status = String(run.status ?? 'unknown');

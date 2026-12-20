@@ -1,8 +1,14 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { Eye, Info, Play, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { FindingDescription } from '@/components/shared/finding-description';
 import { Badge } from '@/components/ui/badge';
@@ -24,6 +30,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { parseProblemDetails } from '@/lib/api';
 import { createCommandId, legacyApiClient } from '@/lib/legacy-api';
 import {
   createApiJobsJobIdAgentComparisonsPost,
@@ -43,19 +50,22 @@ const STATUS_LABELS: Record<string, string> = {
 /** /jobs/:id Tab 2 双评审对比工作区：历史版本切换、SHA 范围、按文件对照、未匹配筛选、证据/能力抽屉与二次确认弹窗。 */
 export function JobAgentComparisonPanel({
   jobId,
-  sourceAttempt,
   canOperate,
   canManagePilot,
   onViewResult,
 }: {
   jobId: number;
-  sourceAttempt: number;
   canOperate: boolean;
   canManagePilot: boolean;
   onViewResult: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const params = useSearchParams();
+  const selectedIdParam = params.get('agent_comparison');
+  const selectedId =
+    selectedIdParam && /^\d+$/.test(selectedIdParam)
+      ? Number(selectedIdParam)
+      : null;
   const [configMode, setConfigMode] = useState<'current' | 'original'>(
     'current',
   );
@@ -70,28 +80,48 @@ export function JobAgentComparisonPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const historyQuery = useQuery({
+  function selectComparison(id: number | null) {
+    const url = new URL(window.location.href);
+    if (id === null) url.searchParams.delete('agent_comparison');
+    else url.searchParams.set('agent_comparison', String(id));
+    window.history.pushState(null, '', url);
+  }
+
+  const historyQuery = useInfiniteQuery({
     queryKey: ['review-jobs', 'agent-comparison-history', String(jobId)],
-    queryFn: async () => {
+    initialPageParam: null as number | null,
+    queryFn: async ({ pageParam }) => {
       const { data, error } = await historyApiJobsJobIdAgentComparisonsGet({
         client: legacyApiClient,
         path: { job_id: jobId },
+        ...(pageParam === null ? {} : { query: { before_id: pageParam } }),
       });
-      if (error !== undefined || data === undefined) return null;
-      return data as unknown as Record<string, unknown>;
+      if (error !== undefined || data === undefined) {
+        throw error ?? new Error('没有收到对比记录');
+      }
+      return data;
     },
+    getNextPageParam: (page) => page.next_before_id,
     retry: false,
   });
 
-  const historyItems = Array.isArray(historyQuery.data?.items)
-    ? (historyQuery.data.items as Array<Record<string, unknown>>)
-    : Array.isArray(historyQuery.data?.comparisons)
-      ? (historyQuery.data.comparisons as Array<Record<string, unknown>>)
-      : [];
+  const history = historyQuery.data?.pages[0];
+  const historyItems = Array.from(
+    new Map(
+      historyQuery.data?.pages.flatMap((page) =>
+        (page.items ?? []).map((entry) => [entry.id, entry] as const),
+      ),
+    ).values(),
+  );
 
-  const activeComparisonId =
-    selectedId ??
-    (historyItems[0]?.id != null ? Number(historyItems[0].id) : null);
+  const activeComparisonId = selectedId ?? historyItems[0]?.id ?? null;
+  const pilotEnabled = history?.pilot?.enabled ?? false;
+  const pilotManageable = canManagePilot && history?.pilot?.manageable;
+  const canRun =
+    canOperate &&
+    pilotEnabled &&
+    history?.current_source_attempt != null &&
+    !history.unavailable_reason;
 
   const detailQuery = useQuery({
     queryKey: [
@@ -110,7 +140,9 @@ export function JobAgentComparisonPanel({
             comparison_id: activeComparisonId ?? 0,
           },
         });
-      if (error !== undefined || data === undefined) return null;
+      if (error !== undefined || data === undefined) {
+        throw error ?? new Error('没有收到对比详情');
+      }
       return data as unknown as Record<string, unknown>;
     },
     refetchInterval: (state) => {
@@ -124,14 +156,21 @@ export function JobAgentComparisonPanel({
 
   const createComparison = useMutation({
     mutationFn: async () => {
+      if (!canRun || history?.current_source_attempt == null) {
+        throw new Error('当前初审无法运行 Agent');
+      }
       const { data, error } = await createApiJobsJobIdAgentComparisonsPost({
         client: legacyApiClient,
         path: { job_id: jobId },
         body: {
           config_mode: configMode,
-          previous_id: activeComparisonId,
+          expected_scheme_id: history.current_scheme_id,
+          previous_id: history.previous_id,
           request_key: createCommandId(),
-          source_attempt: sourceAttempt,
+          source_attempt: history.current_source_attempt,
+          ...(configMode === 'original'
+            ? { original_run_id: activeComparisonId }
+            : {}),
         },
       });
       if (error !== undefined) throw error;
@@ -142,12 +181,12 @@ export function JobAgentComparisonPanel({
         queryKey: ['review-jobs', 'agent-comparison-history', String(jobId)],
       });
       if (created?.id != null) {
-        setSelectedId(Number(created.id));
+        selectComparison(Number(created.id));
       }
       setNotice('已触发自建 Agent 双评审对比任务');
     },
     onError: (err) => {
-      setErrorMsg(err instanceof Error ? err.message : '发起双评审对比失败');
+      setErrorMsg(parseProblemDetails(err).message);
     },
   });
 
@@ -169,21 +208,9 @@ export function JobAgentComparisonPanel({
       setNotice('已更新该项目 Agent 试点开关');
     },
     onError: (err) => {
-      setErrorMsg(err instanceof Error ? err.message : '更新试点状态失败');
+      setErrorMsg(parseProblemDetails(err).message);
     },
   });
-
-  const pilotObj =
-    historyQuery.data?.pilot && typeof historyQuery.data.pilot === 'object'
-      ? (historyQuery.data.pilot as Record<string, unknown>)
-      : null;
-  const pilotEnabled = Boolean(
-    pilotObj?.enabled ?? historyQuery.data?.pilot_enabled,
-  );
-  const pilotManageable =
-    pilotObj?.manageable !== undefined
-      ? Boolean(pilotObj.manageable)
-      : canManagePilot;
 
   const detail = detailQuery.data;
   const ocrSide = (detail?.ocr ?? null) as Record<string, unknown> | null;
@@ -242,19 +269,29 @@ export function JobAgentComparisonPanel({
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
           <div className="flex flex-wrap items-center gap-2">
-            <CardTitle className="text-sm">自建 Agent 双评审对比</CardTitle>
-            {historyItems.length > 0 ? (
+            <CardTitle className="text-xl">双评审对比</CardTitle>
+            {activeComparisonId !== null ? (
               <select
-                aria-label="对比版本历史"
+                aria-label="比较版本"
                 className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                onChange={(e) => setSelectedId(Number(e.target.value))}
+                onChange={(e) => {
+                  setConfigMode('current');
+                  selectComparison(Number(e.target.value));
+                }}
                 value={String(activeComparisonId ?? '')}
               >
+                {historyItems.some(
+                  ({ id }) => id === activeComparisonId,
+                ) ? null : (
+                  <option value={String(activeComparisonId)}>
+                    Agent #{activeComparisonId}
+                  </option>
+                )}
                 {historyItems.map((item) => {
                   const st = String(item.status ?? '');
                   return (
                     <option key={String(item.id)} value={String(item.id)}>
-                      对比 #{String(item.id)} · {STATUS_LABELS[st] ?? st}
+                      Agent #{item.id} · {STATUS_LABELS[st] ?? st}
                     </option>
                   );
                 })}
@@ -263,47 +300,76 @@ export function JobAgentComparisonPanel({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {historyQuery.hasNextPage ? (
+              <Button
+                disabled={historyQuery.isFetchingNextPage}
+                onClick={() => void historyQuery.fetchNextPage()}
+                size="sm"
+                variant="outline"
+              >
+                加载更早版本
+              </Button>
+            ) : null}
+            {selectedId !== null &&
+            historyItems[0] &&
+            selectedId !== historyItems[0].id ? (
+              <Button
+                onClick={() => {
+                  setConfigMode('current');
+                  selectComparison(null);
+                }}
+                size="sm"
+                variant="outline"
+              >
+                回到最新比较
+              </Button>
+            ) : null}
             {pilotManageable ? (
               <Button
                 disabled={togglePilot.isPending}
                 onClick={() => setConfirmPilotOpen(true)}
-                size="sm"
-                variant="outline"
+                size="lg"
+                variant={pilotEnabled ? 'outline' : 'primary'}
               >
-                {pilotEnabled ? '关闭项目试点' : '开启项目试点'}
+                {pilotEnabled ? '关闭仓库试点' : '启用仓库试点'}
               </Button>
             ) : null}
-            {canOperate ? (
+            {canOperate && pilotEnabled ? (
               <>
-                <select
-                  aria-label="运行配置模式"
-                  className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                  onChange={(e) =>
-                    setConfigMode(
-                      e.target.value === 'original' ? 'original' : 'current',
-                    )
-                  }
-                  value={configMode}
-                >
-                  <option value="current">使用当前最新方案</option>
-                  <option value="original">复现原对比配置</option>
-                </select>
+                {activeComparisonId !== null ? (
+                  <select
+                    aria-label="运行配置模式"
+                    className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                    onChange={(e) =>
+                      setConfigMode(
+                        e.target.value === 'original' ? 'original' : 'current',
+                      )
+                    }
+                    value={configMode}
+                  >
+                    <option value="current">使用当前最新方案</option>
+                    <option value="original">复现原对比配置</option>
+                  </select>
+                ) : null}
                 <Button
-                  disabled={createComparison.isPending}
+                  disabled={!canRun || createComparison.isPending}
                   onClick={() => setConfirmRunOpen(true)}
                   size="sm"
                 >
                   <Play className="mr-1 size-3.5" />
-                  {createComparison.isPending ? '提交中…' : '运行双评审对比'}
+                  {createComparison.isPending
+                    ? '提交中…'
+                    : history?.previous_id == null
+                      ? '运行 Agent'
+                      : '重跑 Agent'}
                 </Button>
               </>
             ) : null}
-            <Button asChild size="sm" variant="ghost">
-              <Link href="/agent">自建 Agent 中心</Link>
-            </Button>
-            <Button onClick={onViewResult} size="sm" variant="ghost">
-              主结论
-            </Button>
+            {activeComparisonId !== null ? (
+              <Button asChild size="sm" variant="ghost">
+                <Link href="/agent">自建 Agent 中心</Link>
+              </Button>
+            ) : null}
           </div>
         </CardHeader>
 
@@ -322,13 +388,45 @@ export function JobAgentComparisonPanel({
             </div>
           ) : null}
 
-          {historyQuery.isPending || detailQuery.isPending ? (
+          {historyQuery.isPending ||
+          (activeComparisonId !== null && detailQuery.isPending) ? (
             <Skeleton className="h-32 w-full" />
-          ) : !detail ? (
-            <p className="py-6 text-center text-muted">
-              当前任务尚无双评审对比记录，点击右上角「运行双评审对比」发起。
-            </p>
-          ) : (
+          ) : historyQuery.isError || detailQuery.isError ? (
+            <div
+              className="flex flex-wrap items-center gap-3 text-danger"
+              role="alert"
+            >
+              {
+                parseProblemDetails(historyQuery.error ?? detailQuery.error)
+                  .message
+              }
+              <Button
+                onClick={() =>
+                  void (historyQuery.isError
+                    ? historyQuery.refetch()
+                    : detailQuery.refetch())
+                }
+                size="sm"
+                variant="outline"
+              >
+                重试读取
+              </Button>
+            </div>
+          ) : activeComparisonId === null ? (
+            <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
+              <Badge variant="secondary">仅 OCR</Badge>
+              <span>
+                {history?.unavailable_reason ?? '当前初审尚未运行 Agent'}
+              </span>
+              <Button
+                className="p-0 text-sm"
+                onClick={onViewResult}
+                variant="link"
+              >
+                查看 OCR 初审发现
+              </Button>
+            </div>
+          ) : detail ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/20 px-3 py-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -505,7 +603,7 @@ export function JobAgentComparisonPanel({
                 </div>
               )}
             </div>
-          )}
+          ) : null}
         </CardContent>
       </Card>
 

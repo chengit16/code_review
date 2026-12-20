@@ -5,11 +5,9 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
-  Copy,
   ExternalLink,
   Play,
   Plus,
-  Save,
   Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -17,7 +15,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardTitle } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -120,6 +118,7 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
   const [maxOutputTokens, setMaxOutputTokens] = useState('4096');
   const [timeoutSeconds, setTimeoutSeconds] = useState('180');
   const [shadowVersion, setShadowVersion] = useState(0);
+  const [shadowDirty, setShadowDirty] = useState(false);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -159,6 +158,7 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
     setMaxOutputTokens(String(cfg.max_output_tokens ?? 4096));
     setTimeoutSeconds(String(cfg.timeout_seconds ?? 180));
     setShadowVersion(Number(cfg.version ?? 0));
+    setShadowDirty(false);
   }, [shadowQuery.data]);
 
   const schemes = Array.isArray(catalogQuery.data?.schemes)
@@ -373,7 +373,8 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
         timeout_seconds: Math.max(30, Number(timeoutSeconds) || 180),
         version: shadowVersion,
       });
-      setNotice('全局影子对比与自动进化设置已保存');
+      setShadowDirty(false);
+      setNotice('全局影子与自动进化配置已保存');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '保存影子设置失败');
     }
@@ -389,6 +390,16 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
       shadowQuery.data?.evolution_tokens_used_today ??
       0,
   );
+  const activeSchemeId = activeScheme ? Number(activeScheme.id) : 0;
+  const isDefaultScheme =
+    activeSchemeId === defaultSchemeId || Boolean(activeScheme?.is_default);
+  const schemeState =
+    typeof activeScheme?.state === 'string' && activeScheme.state
+      ? activeScheme.state
+      : (activeScheme?.published ?? activeScheme?.enabled)
+        ? 'published'
+        : 'draft';
+  const schemePublished = schemeState === 'published';
   const previewHits = Array.isArray(previewResult?.files)
     ? (previewResult.files as Array<Record<string, unknown>>)
     : Array.isArray(previewResult?.matches)
@@ -411,240 +422,122 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
         </div>
       ) : null}
 
-      {/* 顶部 3 张状态与预算 KPI 卡片 */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <Card>
-          <CardContent className="pt-4">
-            <div className="text-xs text-muted">当前平台默认方案</div>
-            <div className="mt-1 text-base font-semibold text-foreground">
-              {defaultScheme
-                ? `#${String(defaultScheme.id)} ${String(defaultScheme.name ?? '')}`
-                : '未设置默认方案'}
-            </div>
-            <div className="mt-0.5 text-[11px] text-muted">
-              共 {schemes.length} 个不可变版本 · {skills.length} 个 Skill
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-4">
-            <div className="text-xs text-muted">自动影子对比状态 / 日预算</div>
-            <div className="mt-1 flex items-center gap-2">
-              <Badge variant={autoShadow ? 'success' : 'secondary'}>
-                {autoShadow ? '已开启' : '未开启'}
-              </Badge>
-              <span className="text-sm font-semibold text-foreground">
-                {Number(dailyShadowTokens) === 0
-                  ? '不限额'
-                  : `${shadowUsedToday.toLocaleString()} / ${Number(dailyShadowTokens).toLocaleString()} tok`}
-              </span>
-            </div>
-            <div className="mt-0.5 text-[11px] text-muted">
-              并发上限：{shadowConcurrency}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-4">
-            <div className="text-xs text-muted">自动进化调度 / 日预算</div>
-            <div className="mt-1 flex items-center gap-2">
-              <Badge variant={autoPublish ? 'success' : 'secondary'}>
-                {autoPublish ? '自动发布' : '人工审批'}
-              </Badge>
-              <span className="text-sm font-semibold text-foreground">
-                {Number(dailyEvoTokens) === 0
-                  ? '不限额'
-                  : `${evoUsedToday.toLocaleString()} / ${Number(dailyEvoTokens).toLocaleString()} tok`}
-              </span>
-            </div>
-            <div className="mt-0.5 text-[11px] text-muted">
-              每日调度时间：{scheduleTime || '03:00'}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* 版本化评审方案列表与结构预览 */}
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-          <CardTitle className="text-base">
-            版本化评审方案（{schemes.length}）
-          </CardTitle>
-          {canEdit ? (
-            <Button onClick={() => openNewSchemeModal()} size="sm">
-              <Plus className="mr-1 size-3.5" />
-              新建方案版本
-            </Button>
-          ) : null}
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {catalogQuery.isPending ? (
-            <Skeleton className="h-24 w-full" />
-          ) : schemes.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">
-              暂无存量自建 Agent 评审方案。
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>版本 ID</TableHead>
-                  <TableHead>方案名称</TableHead>
-                  <TableHead>步骤链路</TableHead>
-                  <TableHead>发布状态</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {schemes.map((s) => {
-                  const id = Number(s.id);
-                  const isDefault =
-                    id === defaultSchemeId || Boolean(s.is_default);
-                  const state =
-                    typeof s.state === 'string' && s.state
-                      ? s.state
-                      : (s.published ?? s.enabled)
-                        ? 'published'
-                        : 'draft';
-                  const published = state === 'published';
-                  const isProtected = id === 1 || isDefault;
-                  const stateLabel =
-                    state === 'published'
-                      ? '已发布'
-                      : state === 'disabled'
-                        ? '已停用'
-                        : '草稿';
-                  const doc = (s.document ?? {}) as Record<string, unknown>;
-                  const docSteps = Array.isArray(doc.steps)
-                    ? (doc.steps as string[])
-                    : [];
-                  const isSelected =
-                    activeScheme && Number(activeScheme.id) === id;
-
-                  return (
-                    <TableRow
-                      className={`cursor-pointer ${isSelected ? 'bg-accent/5' : ''}`}
-                      key={id}
-                      onClick={() => setSelectedSchemeId(id)}
-                    >
-                      <TableCell className="font-mono text-xs">#{id}</TableCell>
-                      <TableCell>
-                        <span className="font-medium text-foreground">
-                          {String(s.name ?? `方案 #${id}`)}
-                        </span>
-                        {isDefault ? (
-                          <Badge className="ml-2" variant="success">
-                            平台默认
-                          </Badge>
-                        ) : null}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1">
-                          {docSteps.length > 0 ? (
-                            docSteps.map((st) => (
-                              <Badge key={st} variant="outline">
-                                {st}
-                              </Badge>
-                            ))
-                          ) : (
-                            <span className="text-xs text-muted">—</span>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            state === 'published'
-                              ? 'success'
-                              : state === 'disabled'
-                                ? 'outline'
-                                : 'secondary'
-                          }
-                        >
-                          {stateLabel}
-                        </Badge>
-                      </TableCell>
-                      <TableCell
-                        className="text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="flex justify-end gap-1.5">
-                          <Button
-                            onClick={() => {
-                              setTrialSchemeId(id);
-                              setPreviewResult(null);
-                            }}
-                            size="sm"
-                            variant="outline"
-                          >
-                            <Play className="mr-1 size-3" />
-                            试跑
-                          </Button>
-                          {canEdit ? (
-                            <>
-                              <Button
-                                onClick={() => openNewSchemeModal(s)}
-                                size="sm"
-                                variant="ghost"
-                              >
-                                <Copy className="mr-1 size-3" />
-                                克隆草稿
-                              </Button>
-                              {!(published && isProtected) ? (
-                                <Button
-                                  disabled={togglePub.isPending}
-                                  onClick={() =>
-                                    togglePub.mutate({
-                                      schemeId: id,
-                                      enabled: !published,
-                                    })
-                                  }
-                                  size="sm"
-                                  variant="outline"
-                                >
-                                  {published ? '停用' : '发布'}
-                                </Button>
-                              ) : null}
-                              {!isDefault && published ? (
-                                <Button
-                                  disabled={setDefault.isPending}
-                                  onClick={() =>
-                                    setDefault.mutate({
-                                      schemeId: id,
-                                      expectedId: defaultSchemeId,
-                                    })
-                                  }
-                                  size="sm"
-                                  variant="outline"
-                                >
-                                  <CheckCircle2 className="mr-1 size-3" />
-                                  设为默认
-                                </Button>
-                              ) : null}
-                            </>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,1.85fr)]">
+        <section className="min-w-0 space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-sm text-muted" htmlFor="scheme-version">
+              方案版本
+            </label>
+            <select
+              className="h-10 min-w-36 flex-1 rounded-md border border-input bg-surface px-3 text-sm"
+              disabled={catalogQuery.isPending || schemes.length === 0}
+              id="scheme-version"
+              onChange={(event) =>
+                setSelectedSchemeId(Number(event.target.value))
+              }
+              value={activeScheme ? String(activeSchemeId) : ''}
+            >
+              {schemes.length === 0 ? <option value=""> </option> : null}
+              {schemes.map((scheme) => (
+                <option key={String(scheme.id)} value={String(scheme.id)}>
+                  #{String(scheme.id)} {String(scheme.name ?? '')}
+                </option>
+              ))}
+            </select>
+            {canEdit ? (
+              <>
+                <Button
+                  className="h-10"
+                  onClick={() => openNewSchemeModal()}
+                  size="sm"
+                >
+                  新建方案
+                </Button>
+                <Button
+                  className="h-10"
+                  disabled={!activeScheme}
+                  onClick={() => {
+                    if (activeScheme) openNewSchemeModal(activeScheme);
+                  }}
+                  size="sm"
+                  variant="outline"
+                >
+                  复制为草稿
+                </Button>
+              </>
+            ) : null}
+          </div>
+          {catalogQuery.isPending ? <Skeleton className="h-24 w-full" /> : null}
           {/* 选中方案的配置详情摘要 */}
           {activeScheme ? (
             <div className="space-y-2 rounded-lg border border-border bg-secondary/15 p-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-semibold text-foreground">
-                  方案 #{String(activeScheme.id)} 编排明细：
-                  {String(activeScheme.name ?? '')}
-                </span>
-                <span className="text-[11px] text-muted">
-                  创建人：{String(activeScheme.actor ?? '系统')} ·{' '}
-                  {String(activeScheme.created_at ?? '')}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold">
+                    {String(activeScheme.name ?? `方案 #${activeSchemeId}`)}
+                  </h3>
+                  {isDefaultScheme ? (
+                    <Badge variant="success">平台默认</Badge>
+                  ) : null}
+                  <Badge variant={schemePublished ? 'success' : 'secondary'}>
+                    {schemePublished
+                      ? '已发布'
+                      : schemeState === 'disabled'
+                        ? '已停用'
+                        : '草稿'}
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <Button
+                    onClick={() => {
+                      setTrialSchemeId(activeSchemeId);
+                      setPreviewResult(null);
+                    }}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <Play className="size-3" /> 试跑
+                  </Button>
+                  {canEdit &&
+                  !(
+                    schemePublished &&
+                    (activeSchemeId === 1 || isDefaultScheme)
+                  ) ? (
+                    <Button
+                      disabled={togglePub.isPending}
+                      onClick={() =>
+                        togglePub.mutate({
+                          schemeId: activeSchemeId,
+                          enabled: !schemePublished,
+                        })
+                      }
+                      size="sm"
+                      variant="outline"
+                    >
+                      {schemePublished ? '停用' : '发布'}
+                    </Button>
+                  ) : null}
+                  {canEdit && schemePublished && !isDefaultScheme ? (
+                    <Button
+                      disabled={setDefault.isPending}
+                      onClick={() =>
+                        setDefault.mutate({
+                          schemeId: activeSchemeId,
+                          expectedId: defaultSchemeId,
+                        })
+                      }
+                      size="sm"
+                      variant="outline"
+                    >
+                      <CheckCircle2 className="size-3" /> 设为默认
+                    </Button>
+                  ) : null}
+                </div>
               </div>
+              <p className="text-xs text-muted">
+                创建人 {String(activeScheme.actor ?? '系统')}{' '}
+                {String(activeScheme.created_at ?? '')}
+              </p>
               {(() => {
                 const doc = (activeScheme.document ?? {}) as Record<
                   string,
@@ -715,226 +608,290 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
               })()}
             </div>
           ) : null}
-        </CardContent>
-      </Card>
+        </section>
+        <aside
+          aria-labelledby="agent-shadow-heading"
+          className="min-w-0 space-y-3"
+        >
+          <h2 className="py-2 font-semibold" id="agent-shadow-heading">
+            全局影子与自动进化
+          </h2>
+          <Card className="rounded-lg p-4">
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <dt className="text-xs text-muted">生效范围</dt>
+                <dd>
+                  {autoShadow
+                    ? `全量仓库 · 独立并发 ${shadowConcurrency}`
+                    : '仅单次试跑'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">今日 Token</dt>
+                <dd>
+                  {shadowUsedToday.toLocaleString('zh-CN')} ·{' '}
+                  {Number(dailyShadowTokens)
+                    ? `上限 ${Number(dailyShadowTokens).toLocaleString('zh-CN')}`
+                    : '不限额'}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted">定时进化</dt>
+                <dd>
+                  {scheduleTime || '03:00'} ·{' '}
+                  {autoPublish ? '自动发布' : '仅生成草稿'}
+                </dd>
+              </div>
+              {autoShadow ? (
+                <div>
+                  <dt className="text-xs text-muted">今日进化 Token</dt>
+                  <dd>
+                    {evoUsedToday.toLocaleString('zh-CN')} ·{' '}
+                    {Number(dailyEvoTokens)
+                      ? `上限 ${Number(dailyEvoTokens).toLocaleString('zh-CN')}`
+                      : '不限额'}
+                  </dd>
+                </div>
+              ) : null}
+            </dl>
+          </Card>
+          <form
+            className="space-y-3 text-xs"
+            onChange={() => setShadowDirty(true)}
+            onSubmit={handleSaveShadow}
+          >
+            <Card className="space-y-2 rounded-lg p-3.5">
+              <CardTitle className="text-sm">全量仓库自动影子双跑</CardTitle>
+              {!autoShadow ? (
+                <p className="text-muted">
+                  开启后可配置独立并发、模型分工、日预算和每日定时进化。
+                </p>
+              ) : null}
+              <button
+                aria-checked={autoShadow}
+                aria-label="全量仓库自动影子双跑"
+                className={`flex h-[22px] w-11 items-center rounded-full px-0.5 ${autoShadow ? 'justify-end bg-primary' : 'bg-muted/50'}`}
+                disabled={!canEdit || !shadowQuery.data}
+                onClick={() => {
+                  setAutoShadow((enabled) => !enabled);
+                  setShadowDirty(true);
+                }}
+                role="switch"
+                type="button"
+              >
+                <span className="size-[18px] rounded-full bg-white shadow-sm" />
+              </button>
+            </Card>
+            {autoShadow ? (
+              <Card className="space-y-4 rounded-lg p-4">
+                <div className="flex flex-wrap gap-4">
+                  <label className="flex items-center gap-1.5">
+                    <input
+                      checked={autoPublish}
+                      disabled={!canEdit}
+                      onChange={(e) => setAutoPublish(e.target.checked)}
+                      type="checkbox"
+                    />
+                    进化回归达标后自动发布新方案
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <input
+                      checked={autoRollback}
+                      disabled={!canEdit}
+                      onChange={(e) => setAutoRollback(e.target.checked)}
+                      type="checkbox"
+                    />
+                    指标回退时自动回滚
+                  </label>
+                </div>
 
-      {/* 完整全局影子对比与自动进化设置 */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">
-            全局影子对比与自动进化设置
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <form className="space-y-4 text-xs" onSubmit={handleSaveShadow}>
-            <div className="flex flex-wrap gap-4">
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={autoShadow}
-                  disabled={!canEdit}
-                  onChange={(e) => setAutoShadow(e.target.checked)}
-                  type="checkbox"
-                />
-                开启自动影子对比抽样
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={autoPublish}
-                  disabled={!canEdit}
-                  onChange={(e) => setAutoPublish(e.target.checked)}
-                  type="checkbox"
-                />
-                进化回归达标后自动发布新方案
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input
-                  checked={autoRollback}
-                  disabled={!canEdit}
-                  onChange={(e) => setAutoRollback(e.target.checked)}
-                  type="checkbox"
-                />
-                指标回退时自动回滚
-              </label>
-            </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="shadow-token-limit">
+                      每日影子 Token 上限（0 为不限）
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="shadow-token-limit"
+                      min={0}
+                      onChange={(e) => setDailyShadowTokens(e.target.value)}
+                      type="number"
+                      value={dailyShadowTokens}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="evo-token-limit">
+                      每日进化 Token 上限（0 为不限）
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="evo-token-limit"
+                      min={0}
+                      onChange={(e) => setDailyEvoTokens(e.target.value)}
+                      type="number"
+                      value={dailyEvoTokens}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="evo-schedule">
+                      每日自动进化时间 (HH:mm)
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="evo-schedule"
+                      onChange={(e) => setScheduleTime(e.target.value)}
+                      placeholder="03:00"
+                      value={scheduleTime}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="shadow-concurrency">
+                      影子对比并发数
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="shadow-concurrency"
+                      min={1}
+                      onChange={(e) => setShadowConcurrency(e.target.value)}
+                      type="number"
+                      value={shadowConcurrency}
+                    />
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="shadow-token-limit">
-                  每日影子 Token 上限（0 为不限）
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="shadow-token-limit"
-                  min={0}
-                  onChange={(e) => setDailyShadowTokens(e.target.value)}
-                  type="number"
-                  value={dailyShadowTokens}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="evo-token-limit">
-                  每日进化 Token 上限（0 为不限）
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="evo-token-limit"
-                  min={0}
-                  onChange={(e) => setDailyEvoTokens(e.target.value)}
-                  type="number"
-                  value={dailyEvoTokens}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="evo-schedule">
-                  每日自动进化时间 (HH:mm)
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="evo-schedule"
-                  onChange={(e) => setScheduleTime(e.target.value)}
-                  placeholder="03:00"
-                  value={scheduleTime}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="shadow-concurrency">
-                  影子对比并发数
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="shadow-concurrency"
-                  min={1}
-                  onChange={(e) => setShadowConcurrency(e.target.value)}
-                  type="number"
-                  value={shadowConcurrency}
-                />
-              </div>
-            </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="shadow-model-select">
+                      默认影子评审模型
+                    </label>
+                    <select
+                      className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                      disabled={!canEdit}
+                      id="shadow-model-select"
+                      onChange={(e) => setShadowModelId(e.target.value)}
+                      value={shadowModelId}
+                    >
+                      <option value="">跟随平台默认模型</option>
+                      {modelProfiles.map((m) => (
+                        <option key={String(m.id)} value={String(m.id)}>
+                          {String(m.name ?? m.model ?? `#${String(m.id)}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="judge-model-select">
+                      语义仲裁模型 (Judge)
+                    </label>
+                    <select
+                      className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                      disabled={!canEdit}
+                      id="judge-model-select"
+                      onChange={(e) => setJudgeModelId(e.target.value)}
+                      value={judgeModelId}
+                    >
+                      <option value="">跟随平台默认模型</option>
+                      {modelProfiles.map((m) => (
+                        <option key={String(m.id)} value={String(m.id)}>
+                          {String(m.name ?? m.model ?? `#${String(m.id)}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="evo-model-select">
+                      自动进化生成模型
+                    </label>
+                    <select
+                      className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                      disabled={!canEdit}
+                      id="evo-model-select"
+                      onChange={(e) => setEvoModelId(e.target.value)}
+                      value={evoModelId}
+                    >
+                      <option value="">跟随平台默认模型</option>
+                      {modelProfiles.map((m) => (
+                        <option key={String(m.id)} value={String(m.id)}>
+                          {String(m.name ?? m.model ?? `#${String(m.id)}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="shadow-model-select">
-                  默认影子评审模型
-                </label>
-                <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
-                  disabled={!canEdit}
-                  id="shadow-model-select"
-                  onChange={(e) => setShadowModelId(e.target.value)}
-                  value={shadowModelId}
-                >
-                  <option value="">跟随平台默认模型</option>
-                  {modelProfiles.map((m) => (
-                    <option key={String(m.id)} value={String(m.id)}>
-                      {String(m.name ?? m.model ?? `#${String(m.id)}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="judge-model-select">
-                  语义仲裁模型 (Judge)
-                </label>
-                <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
-                  disabled={!canEdit}
-                  id="judge-model-select"
-                  onChange={(e) => setJudgeModelId(e.target.value)}
-                  value={judgeModelId}
-                >
-                  <option value="">跟随平台默认模型</option>
-                  {modelProfiles.map((m) => (
-                    <option key={String(m.id)} value={String(m.id)}>
-                      {String(m.name ?? m.model ?? `#${String(m.id)}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="evo-model-select">
-                  自动进化生成模型
-                </label>
-                <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
-                  disabled={!canEdit}
-                  id="evo-model-select"
-                  onChange={(e) => setEvoModelId(e.target.value)}
-                  value={evoModelId}
-                >
-                  <option value="">跟随平台默认模型</option>
-                  {modelProfiles.map((m) => (
-                    <option key={String(m.id)} value={String(m.id)}>
-                      {String(m.name ?? m.model ?? `#${String(m.id)}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="agent-page-lines">
-                  单次读文件行数 (page_lines)
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="agent-page-lines"
-                  min={20}
-                  onChange={(e) => setPageLines(e.target.value)}
-                  type="number"
-                  value={pageLines}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="agent-max-reads">
-                  最大读取次数 (max_reads)
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="agent-max-reads"
-                  min={1}
-                  onChange={(e) => setMaxReads(e.target.value)}
-                  type="number"
-                  value={maxReads}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="agent-max-output">
-                  最大输出 Token
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="agent-max-output"
-                  min={512}
-                  onChange={(e) => setMaxOutputTokens(e.target.value)}
-                  type="number"
-                  value={maxOutputTokens}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-muted" htmlFor="agent-timeout">
-                  单次超时（秒）
-                </label>
-                <Input
-                  disabled={!canEdit}
-                  id="agent-timeout"
-                  min={30}
-                  onChange={(e) => setTimeoutSeconds(e.target.value)}
-                  type="number"
-                  value={timeoutSeconds}
-                />
-              </div>
-            </div>
-
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="agent-page-lines">
+                      单次读文件行数 (page_lines)
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="agent-page-lines"
+                      min={20}
+                      onChange={(e) => setPageLines(e.target.value)}
+                      type="number"
+                      value={pageLines}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="agent-max-reads">
+                      最大读取次数 (max_reads)
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="agent-max-reads"
+                      min={1}
+                      onChange={(e) => setMaxReads(e.target.value)}
+                      type="number"
+                      value={maxReads}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="agent-max-output">
+                      最大输出 Token
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="agent-max-output"
+                      min={512}
+                      onChange={(e) => setMaxOutputTokens(e.target.value)}
+                      type="number"
+                      value={maxOutputTokens}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-muted" htmlFor="agent-timeout">
+                      单次超时（秒）
+                    </label>
+                    <Input
+                      disabled={!canEdit}
+                      id="agent-timeout"
+                      min={30}
+                      onChange={(e) => setTimeoutSeconds(e.target.value)}
+                      type="number"
+                      value={timeoutSeconds}
+                    />
+                  </div>
+                </div>
+              </Card>
+            ) : null}
             {canEdit ? (
-              <Button disabled={saveShadow.isPending} size="sm" type="submit">
-                <Save className="mr-1.5 size-3.5" />
-                保存影子与执行设置
-              </Button>
+              <Card className="flex flex-wrap items-center justify-between gap-2 rounded-lg p-4">
+                <span>{shadowDirty ? '有未保存修改' : '当前配置已保存'}</span>
+                <Button
+                  disabled={
+                    saveShadow.isPending || !shadowDirty || !shadowQuery.data
+                  }
+                  size="sm"
+                  type="submit"
+                >
+                  保存全局影子配置
+                </Button>
+              </Card>
             ) : null}
           </form>
-        </CardContent>
-      </Card>
+        </aside>
+      </div>
 
       {/* 新建/克隆方案版本弹窗（完整步骤顺序 + Skill + files 规则 + MCP 检索） */}
       <Dialog onOpenChange={setCreateOpen} open={createOpen}>

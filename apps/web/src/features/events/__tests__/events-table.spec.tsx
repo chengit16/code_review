@@ -70,8 +70,10 @@ describe('EventsTable', () => {
     expect(
       (await screen.findAllByText('seakoi/open-code-review')).length,
     ).toBeGreaterThan(0);
-    expect(screen.getByText('合并请求 MR')).toBeInTheDocument();
-    expect(screen.getByText('#99')).toBeInTheDocument();
-    expect(screen.getAllByText('已完成').length).toBeGreaterThan(0);
+    expect(screen.getByText(/MR !\d+ · 事件 #\d+/)).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: '最新任务 #99' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('已处理').length).toBeGreaterThan(0);
   });
 });

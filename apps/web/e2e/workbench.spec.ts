@@ -333,6 +333,7 @@ async function installWorkbenchMocks(page: Page) {
       await route.fulfill(
         jsonResponse({
           id: 99,
+          status: 'complete',
           effective_status: 'succeeded',
           gate_decision: 'pass',
           effective_document: {
@@ -471,6 +472,8 @@ async function installWorkbenchMocks(page: Page) {
             name: 'open-code-review',
             gitlab_url: 'https://gitlab.example.com',
             path_with_namespace: 'seakoi/open-code-review',
+            remote_url:
+              'https://gitlab.example.com/seakoi/open-code-review.git',
             target_branch: 'main',
             enabled: true,
           },
@@ -805,6 +808,563 @@ async function installWorkbenchMocks(page: Page) {
 }
 
 test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
+  test('历史问题的快捷状态、搜索和重置使用相同筛选语义', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/review-issues?*', (route) =>
+      route.fulfill(
+        jsonResponse({
+          items: [],
+          total: 0,
+          status_counts: { all: 7, open: 2, merged: 1 },
+        }),
+      ),
+    );
+    await page.goto('/issues?severity=critical&q=worker&page=2&page_size=50');
+    const statuses = page.getByRole('group', { name: '问题处置状态' });
+    await expect(
+      statuses.getByRole('button', { name: /全部（不含已合并）.*7/ }),
+    ).toBeVisible();
+    await statuses.getByRole('button', { name: /已合并.*1/ }).click();
+    await expect(page).toHaveURL(/status=merged/);
+    const keyword = page.getByRole('textbox', { name: '搜索问题关键字' });
+    await expect(keyword).toHaveValue('worker');
+    await keyword.fill('lease');
+    await page.getByRole('button', { name: '搜索', exact: true }).click();
+    await expect(page).toHaveURL(/q=lease/);
+    await page.getByRole('button', { name: '重置', exact: true }).click();
+    await expect(page).toHaveURL(/\/issues\?page_size=50$/);
+    await expect(keyword).toHaveValue('');
+    await expect(
+      statuses.getByRole('button', { name: /待处理/ }),
+    ).toHaveAttribute('aria-pressed', 'true');
+  });
+  test('登录页切换口令显隐并保留 LDAP 登录模式', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    for (const mode of ['admin', 'users'] as const) {
+      await page.route('**/legacy-api/api/health', (route) =>
+        route.fulfill(
+          jsonResponse({
+            status: 'ok',
+            auth_mode: mode,
+            ldap_enabled: mode === 'users',
+            worker: 'running',
+          }),
+        ),
+      );
+      await page.route('**/legacy-api/api/auth/me', (route) =>
+        route.fulfill(jsonResponse({ detail: '需要登录' }, {}, 401)),
+      );
+      await page.goto('/');
+      await expect(
+        page.getByRole('heading', { name: '登录 CR 管理台' }),
+      ).toBeVisible();
+      const secret = page.getByLabel(mode === 'admin' ? '管理口令' : '密码', {
+        exact: true,
+      });
+      await expect(
+        mode === 'admin' ? secret : page.getByLabel('用户名'),
+      ).toBeFocused();
+      if (mode === 'users') {
+        await expect(
+          page.getByText('使用企业 LDAP 账号或本地账号登录。'),
+        ).toBeVisible();
+      }
+      await expect(secret).toHaveAttribute('type', 'password');
+      await secret.fill('example-input');
+      await page.getByRole('button', { name: '显示密码' }).click();
+      await expect(secret).toHaveAttribute('type', 'text');
+      await page.getByRole('button', { name: '隐藏密码' }).click();
+      await expect(secret).toHaveAttribute('type', 'password');
+      await expect(secret).toHaveValue('example-input');
+    }
+  });
+  test('窄屏显示任务摘要、仓库字段和模型卡片', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route('**/legacy-api/api/model-profiles', (route) =>
+      route.fulfill(
+        jsonResponse([
+          {
+            id: 1,
+            name: '对照模型',
+            provider: 'openai',
+            model: 'demo',
+            enabled: true,
+            has_api_key: true,
+          },
+        ]),
+      ),
+    );
+    await page.goto('/jobs');
+    await expect(
+      page.getByRole('columnheader', { name: '任务与评审摘要' }),
+    ).toBeVisible();
+    await expect(page.getByText('状态待核实').first()).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+      )
+      .toBe(0);
+    await expect(
+      page.getByRole('columnheader', { name: '耗时 / 尝试' }),
+    ).toBeHidden();
+    await page
+      .locator('summary')
+      .filter({ hasText: /^提交、耗时与通知$/ })
+      .click();
+    await expect(
+      page.getByText('创建时间', { exact: true }).last(),
+    ).toBeVisible();
+    await page.goto('/repositories');
+    await expect(
+      page.getByRole('switch', { name: 'open-code-review 接收 webhook' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('columnheader', { name: '仓库 / 目标分支' }),
+    ).toBeHidden();
+    await page.goto('/settings');
+    await expect(
+      page.getByRole('region', { name: '评审模型卡片' }),
+    ).toContainText('对照模型');
+    await expect(
+      page.getByRole('columnheader', { name: '模型 / 标识' }),
+    ).toBeHidden();
+    await expect(page.getByRole('button', { name: '打开导航' })).toBeVisible();
+  });
+  test('任务列表按有效覆盖和当前发现反馈展示结论', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/task-search?*', (route) =>
+      route.fulfill(
+        jsonResponse({
+          items: [
+            {
+              id: 1,
+              status: 'complete',
+              issue_summary: {
+                available: true,
+                finding_count: 0,
+                coverage_complete: true,
+                no_findings: true,
+              },
+            },
+            {
+              id: 2,
+              status: 'complete',
+              effective_status: 'partial',
+              issue_summary: {
+                available: true,
+                finding_count: 0,
+                coverage_limited: true,
+              },
+            },
+            {
+              id: 3,
+              status: 'complete',
+              issue_summary: {
+                available: true,
+                finding_count: 3,
+                highest_severity: 'high',
+              },
+              feedback_summary: {
+                available: true,
+                total: 3,
+                helpful: 1,
+                false_positive: 0,
+                ignored: 0,
+                unmarked: 2,
+              },
+            },
+            {
+              id: 4,
+              status: 'complete',
+              issue_summary: { available: true, finding_count: 3 },
+              feedback_summary: {
+                available: true,
+                total: 3,
+                helpful: 3,
+                false_positive: 0,
+                ignored: 0,
+                unmarked: 2,
+              },
+            },
+          ],
+          total: 4,
+        }),
+      ),
+    );
+    await page.goto('/jobs');
+    const visible = page.getByRole('cell');
+    await expect(visible.filter({ hasText: '本次未发现问题' })).toBeVisible();
+    await expect(
+      visible.filter({ hasText: '暂无发现 · 覆盖不完整' }),
+    ).toBeVisible();
+    await expect(
+      visible.filter({ hasText: '3 条发现 · 最高高危' }),
+    ).toContainText('反馈中 1/3 · 剩 2 条');
+    await expect(visible.filter({ hasText: /^3 条发现$/ })).toBeVisible();
+  });
+  test('反馈趋势提供共用纵轴、日期提示和可展开的数据表', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.goto('/');
+    const trend = page.getByRole('region', { name: '反馈趋势图，可横向滚动' });
+    const day = trend.getByRole('button', { name: '查看 2026-12-16 反馈数据' });
+    await day.hover();
+    await expect(page.getByRole('tooltip')).toContainText('2026-12-16');
+    await expect(page.getByRole('tooltip')).toContainText('已采纳');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('tooltip')).toBeHidden();
+    await page.getByRole('button', { name: '查看反馈数据' }).click();
+    await expect(
+      page.getByRole('table', { name: '反馈价值数据（UTC）' }),
+    ).toContainText('2026-12-16');
+  });
+  test('接入清单按当前项目和当前配置划分待办与已具备', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/repositories', (route) =>
+      route.fulfill(
+        jsonResponse([
+          {
+            id: 1,
+            name: '已接入仓库',
+            target_branches: ['main'],
+            enabled: true,
+          },
+          {
+            id: 2,
+            name: '待验收仓库',
+            target_branches: ['release'],
+            enabled: false,
+          },
+        ]),
+      ),
+    );
+    await page.route(
+      '**/legacy-api/api/repositories/*/effective-configuration',
+      (route) =>
+        route.fulfill(
+          jsonResponse({
+            model: {
+              id: 3,
+              complete: true,
+              name: '评审模型',
+              source: 'global',
+            },
+            latest_job: { id: 99, status: 'complete' },
+          }),
+        ),
+    );
+    await page.route('**/legacy-api/api/model-profiles', (route) =>
+      route.fulfill(jsonResponse([{ id: 3 }])),
+    );
+    await page.route('**/legacy-api/api/connection-checks', (route) =>
+      route.fulfill(
+        jsonResponse([
+          {
+            id: 1,
+            kind: 'model',
+            model_profile_id: 3,
+            config_current: true,
+            status: 'passed',
+          },
+          {
+            id: 2,
+            kind: 'model',
+            model_profile_id: 3,
+            config_current: false,
+            status: 'passed',
+          },
+          {
+            id: 3,
+            kind: 'git',
+            repository_id: 1,
+            config_current: true,
+            status: 'passed',
+          },
+          {
+            id: 4,
+            kind: 'gitlab',
+            repository_id: 1,
+            config_current: true,
+            status: 'passed',
+          },
+        ]),
+      ),
+    );
+    await page.goto('/onboarding?repository=1');
+    await expect(page.getByRole('region', { name: '待完成' })).toContainText(
+      '验证当前评审模型',
+    );
+    await expect(page.getByRole('region', { name: '已具备' })).toContainText(
+      '验证 Git 与 GitLab API',
+    );
+    await expect(
+      page.getByRole('progressbar', { name: '项目连接准备' }),
+    ).toHaveAttribute('aria-valuenow', '3');
+    await page.getByLabel('当前项目').selectOption('2');
+    await expect(page).toHaveURL(/repository=2$/);
+    await expect(page.getByRole('region', { name: '待完成' })).toContainText(
+      '验证 Git 与 GitLab API',
+    );
+    await expect(page.getByRole('link', { name: /查看 #99/ })).toHaveAttribute(
+      'href',
+      '/jobs/99',
+    );
+  });
+
+  test('反馈空态可直接提交第一条，筛选无结果时保留筛选语义', async ({
+    page,
+  }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/feedback?*', (route) =>
+      route.fulfill(
+        jsonResponse({ items: [], total: 0, page: 1, page_size: 25 }),
+      ),
+    );
+    await page.goto('/feedback');
+    await page.getByRole('button', { name: '提交第一条反馈' }).click();
+    await expect(
+      page.getByRole('dialog', { name: '提交优化反馈' }),
+    ).toBeVisible();
+    await page.goto('/feedback?q=missing');
+    await expect(page.getByText('暂无符合条件的优化反馈')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '提交第一条反馈' }),
+    ).toHaveCount(0);
+  });
+  test('8781 兼容入口使用相同的任务筛选和配置历史空态', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.goto('/premerge');
+    await expect(page).toHaveURL(/\/jobs\?source=premerge$/);
+    await expect(page.getByRole('heading', { name: '评审任务' })).toBeVisible();
+    await expect(page.getByLabel('创建起始日期')).toBeHidden();
+    const moreFilters = page
+      .locator('summary')
+      .getByText('更多筛选', { exact: true });
+    await moreFilters.click();
+    await expect(page.getByLabel('创建起始日期')).toBeVisible();
+    await moreFilters.click();
+    await page.getByRole('button', { name: '任务 99 更多操作' }).click();
+    await expect(
+      page.getByRole('button', { name: '重新评审' }),
+    ).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '重新评审' })).toBeHidden();
+    await page.goto('/config-history');
+    await expect(
+      page.getByRole('columnheader', { name: '版本 / 对象' }),
+    ).toBeVisible();
+    await expect(page.getByText('暂无配置版本。')).toBeVisible();
+  });
+
+  test('操作日志保留 8781 的筛选链接及单页表格', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/audit-logs?*', (route) =>
+      route.fulfill(jsonResponse({ items: [], total: 0, actors: ['alice'] })),
+    );
+    const request = page.waitForRequest((event) =>
+      new URL(event.url()).pathname.endsWith('/api/audit-logs'),
+    );
+    await page.goto('/audit-logs?audit_category=gate&audit_actor=alice');
+    await expect(page.getByRole('heading', { name: '操作日志' })).toBeVisible();
+    await expect(page.getByRole('tab')).toHaveCount(0);
+    await expect(page.getByLabel('操作类型')).toHaveValue('gate');
+    await expect(page.getByLabel('操作人', { exact: true })).toHaveValue(
+      'alice',
+    );
+    const params = new URL((await request).url()).searchParams;
+    expect(params.get('category')).toBe('gate');
+    expect(params.get('actor')).toBe('alice');
+    await expect(
+      page.getByRole('columnheader', { name: '对象' }),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole('navigation', { name: '操作日志分页' })
+        .getByLabel('跳转页码'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: '重置' }).click();
+    await expect(page).toHaveURL(/\/audit-logs$/);
+    await page.goBack();
+    await expect(page.getByLabel('操作类型')).toHaveValue('gate');
+  });
+
+  test('自建 Agent 按 8781 只展示三个工作台标签', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/agent/shadow-settings', (route) =>
+      route.fulfill(jsonResponse({ auto_shadow_enabled: false, version: 1 })),
+    );
+    await page.goto('/agent');
+    await expect(page.getByRole('tab')).toHaveText([
+      '评审方案',
+      '能力库',
+      '追平度与进化',
+    ]);
+    const shadowSwitch = page.getByRole('switch', {
+      name: '全量仓库自动影子双跑',
+    });
+    const saveShadow = page.getByRole('button', { name: '保存全局影子配置' });
+    await expect(shadowSwitch).toBeEnabled();
+    await expect(saveShadow).toBeDisabled();
+    await expect(
+      page.getByLabel('每日影子 Token 上限', { exact: false }),
+    ).toBeHidden();
+    await shadowSwitch.click();
+    await expect(
+      page.getByLabel('每日影子 Token 上限', { exact: false }),
+    ).toBeVisible();
+    await expect(saveShadow).toBeEnabled();
+    await page.getByRole('tab', { name: '追平度与进化' }).click();
+    await expect(
+      page.getByRole('columnheader', { name: '门禁摘要' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: '尚未执行自动进化批次。' }),
+    ).toBeVisible();
+  });
+
+  test('任务详情按 8781 在结论旁展示执行摘要和飞书投递入口', async ({
+    page,
+  }) => {
+    await installWorkbenchMocks(page);
+    await page.route(
+      '**/legacy-api/api/jobs/99/recovery-eligibility',
+      (route) =>
+        route.fulfill(
+          jsonResponse({
+            eligible: false,
+            reason_code: 'source_evidence_missing',
+            remaining_paths: [],
+            budget: null,
+          }),
+        ),
+    );
+    await page.route('**/legacy-api/api/jobs/99', (route) =>
+      route.fulfill(
+        jsonResponse({
+          id: 99,
+          repository_id: 1,
+          status: 'complete',
+          attempts: 1,
+          delivery: { status: 'pending' },
+          initial_cumulative_usage: {
+            known_tokens: {
+              input_tokens: 500000,
+              output_tokens: 250000,
+              total_tokens: 750000,
+            },
+            known_costs: [{ currency: 'CNY', total: '3' }],
+            cost_complete: true,
+          },
+        }),
+      ),
+    );
+    await page.goto('/jobs/99');
+    await expect(page.getByRole('heading', { name: '执行摘要' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: /GitLab 行内评论发布/ }),
+    ).toBeHidden();
+    await expect(page.getByRole('button', { name: '重发通知' })).toBeDisabled();
+    await page.getByRole('button', { name: '查看投递' }).click();
+    await expect(page.getByRole('tab', { name: '执行与费用' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(
+      page.getByRole('heading', { name: '飞书通知投递' }),
+    ).toBeVisible();
+    await expect(page.getByText('¥3.0000', { exact: true })).toBeVisible();
+    await expect(page.getByText('待发送', { exact: true })).toBeVisible();
+    await expect(
+      page.getByText('当前无法补审：缺少可信初审结果或工件'),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '调整补审额度' }),
+    ).toHaveCount(0);
+    const timing = page.getByRole('heading', { name: '执行事实与阶段耗时' });
+    await expect(timing).toBeHidden();
+    await page.getByText('耗时、范围与逐次执行', { exact: true }).click();
+    await expect(timing).toBeVisible();
+  });
+
+  test('Agent 未试点的任务可回到 OCR 结论并显示读取失败', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    let fail = true;
+    await page.route('**/legacy-api/api/jobs/99/agent-comparisons', (route) => {
+      return route.fulfill(
+        fail
+          ? jsonResponse({ detail: '连接暂不可用' }, {}, 503)
+          : jsonResponse({
+              items: [],
+              current_source_attempt: 1,
+              previous_id: null,
+              unavailable_reason: 'Agent 试点尚未启用',
+              pilot: { enabled: false, manageable: true },
+            }),
+      );
+    });
+    await page.goto('/jobs/99#job-agent-comparison');
+    await expect(
+      page.getByRole('alert').filter({ hasText: '连接暂不可用' }),
+    ).toBeVisible();
+    fail = false;
+    await page.getByRole('button', { name: '重试读取' }).click();
+    await expect(page.getByText('Agent 试点尚未启用')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '启用仓库试点' }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: '运行 Agent' })).toHaveCount(
+      0,
+    );
+    await page.getByRole('button', { name: '查看 OCR 初审发现' }).click();
+    await expect(page.getByRole('tab', { name: /结论与发现/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  test('系统设置的模型和飞书使用 8781 的表格及签名筛选', async ({ page }) => {
+    await installWorkbenchMocks(page);
+    await page.route('**/legacy-api/api/model-profiles', (route) =>
+      route.fulfill(
+        jsonResponse([
+          {
+            id: 1,
+            name: '对照模型',
+            model: 'demo',
+            enabled: true,
+            has_api_key: true,
+            provider: 'openai',
+          },
+        ]),
+      ),
+    );
+    await page.route('**/legacy-api/api/notification-targets', (route) =>
+      route.fulfill(
+        jsonResponse([
+          { id: 1, name: '有签名通道', has_signing_secret: true },
+          { id: 2, name: '无签名通道', has_signing_secret: false },
+        ]),
+      ),
+    );
+    await page.goto('/settings');
+    await expect(
+      page.getByRole('columnheader', { name: '模型 / 标识' }),
+    ).toBeVisible();
+    const model = page.getByRole('row', { name: /对照模型/ });
+    await expect(model.getByText('全局默认', { exact: true })).toBeVisible();
+    await model.getByRole('button', { name: '展开模型详情' }).click();
+    await expect(
+      page.getByRole('table').getByText('Provider 内置端点'),
+    ).toBeVisible();
+    await page.getByRole('tab', { name: '飞书通知' }).click();
+    await expect(
+      page.getByRole('columnheader', { name: '飞书通道' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: /已配签名/ }).click();
+    await expect(page.getByRole('row', { name: /有签名通道/ })).toBeVisible();
+    await expect(page.getByRole('row', { name: /无签名通道/ })).toBeHidden();
+  });
+
   test('配置历史按本地日期查询并支持跳页、调整每页条数和返回', async ({
     page,
   }) => {
@@ -968,9 +1528,10 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await page.goto('/settings?tab=rules&repository=1');
     await expect(page).toHaveURL(/\/review-rules\?repository=1$/);
     await page.goto('/settings?tab=agent&agent_section=mcp');
-    await expect(
-      page.getByRole('tab', { name: '能力库 (Skill / MCP)' }),
-    ).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: '能力库' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
     await page.goto('/settings');
     await page.getByRole('tab', { name: '飞书通知' }).click();
     await expect(page).toHaveURL(/tab=feishu/);
@@ -1069,6 +1630,15 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByRole('link', { name: '自建 Agent' })).toBeVisible();
     await expect(page.getByRole('link', { name: '运行监控' })).toBeVisible();
     await expect(page.getByText('评审完成率')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '评审反馈' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '反馈趋势' })).toBeVisible();
+    await expect(
+      page.getByRole('table').first().getByRole('columnheader'),
+    ).toHaveText(['项目', '未反馈', '已采纳', '误报', '暂不处理', '合计']);
+    const diagnosis = page.getByRole('button', { name: '问题诊断' });
+    await expect(diagnosis).toHaveAttribute('aria-expanded', 'false');
+    await diagnosis.click();
+    await expect(diagnosis).toHaveAttribute('aria-expanded', 'true');
     await expect(
       page.getByText('seakoi/open-code-review').first(),
     ).toBeVisible();
@@ -1102,13 +1672,62 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
   }) => {
     await installWorkbenchMocks(page);
 
-    await page.goto('/premerge');
+    await page.goto('/premerge/records');
     await expect(page.getByText('seakoi/core-service !77')).toBeVisible();
     await page.getByRole('button', { name: '详情' }).first().click();
     await expect(page.getByText('预合入评审详情 #301')).toBeVisible();
 
     await page.goto('/events');
-    await expect(page.getByText('合并请求 MR')).toBeVisible();
+    await expect(page.getByText('MR !42 · 事件 #88')).toBeVisible();
+    const reviewNav = page.getByRole('navigation', { name: '评审工作台' });
+    await expect(reviewNav.getByRole('link')).toHaveText([
+      '任务列表',
+      '评审发现',
+      '历史问题',
+      '合并事件',
+    ]);
+    await expect(
+      reviewNav.getByRole('link', { name: '合并事件' }),
+    ).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByRole('columnheader')).toHaveText([
+      '项目 / MR',
+      '提交范围',
+      '状态',
+      '关联任务',
+      '接收时间',
+      '诊断与操作',
+    ]);
+    await page.getByRole('button', { name: '查看详情' }).click();
+    const eventDrawer = page.getByRole('dialog', { name: '事件 #88' });
+    await expect(
+      eventDrawer.getByRole('link', { name: '任务 #99' }),
+    ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(eventDrawer).toBeHidden();
+
+    await reviewNav.getByRole('link', { name: '评审发现' }).click();
+    await expect(page.getByRole('columnheader')).toHaveText([
+      '发现 / 文件',
+      '任务 / 项目',
+      '提交人',
+      '严重级别',
+      '反馈状态',
+      '发现时间',
+    ]);
+    await reviewNav.getByRole('link', { name: '历史问题' }).click();
+    await expect(page.getByRole('columnheader')).toHaveText([
+      '选择',
+      '问题 / 位置',
+      '项目',
+      '提交人',
+      '级别',
+      '处置状态',
+      '出现',
+      '最近发现',
+    ]);
+    await expect(
+      page.getByRole('navigation', { name: '问题分页' }),
+    ).toBeVisible();
 
     await page.goto('/operations');
     await expect(page.getByText('初审排队')).toBeVisible();
@@ -1117,6 +1736,21 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await page.getByRole('tab', { name: '性能分析' }).click();
     await expect(page.getByText('全链路耗时拆解')).toBeVisible();
     await expect(page.getByText('最慢任务 Top 10')).toBeVisible();
+    await page.getByRole('tab', { name: '告警与通知' }).click();
+    await expect(
+      page.getByRole('columnheader', { name: '诊断' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('cell', { name: '暂无告警通知' }),
+    ).toBeVisible();
+    const alertsSwitch = page.getByRole('switch', { name: '主动飞书告警' });
+    await alertsSwitch.focus();
+    await page.keyboard.press('Space');
+    await expect(alertsSwitch).toBeChecked();
+    await expect(page.getByText('请先选择告警通道')).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '保存告警设置' }),
+    ).toBeDisabled();
 
     await page.goto('/users');
     await expect(page).toHaveURL(/\/settings\?tab=users$/);
@@ -1141,7 +1775,9 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
       page.getByRole('heading', { name: '评审任务', exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText('seakoi/open-code-review').first(),
+      page
+        .getByRole('link', { name: 'seakoi/open-code-review', exact: true })
+        .first(),
     ).toBeVisible();
     await page.getByRole('link', { name: '详情' }).first().click();
     await expect(page.getByRole('heading', { name: /任务 #99/ })).toBeVisible();
@@ -1154,15 +1790,33 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       page.getByText('存量安全审查基线 v1', { exact: true }),
     ).toBeVisible();
-    await page.getByRole('tab', { name: '能力库 (Skill / MCP)' }).click();
+    await page.getByRole('tab', { name: '能力库' }).click();
     await expect(page.getByText('sql-guard')).toBeVisible();
-    await page.getByRole('tab', { name: 'Mastra v2 引擎' }).click();
+    await page
+      .getByRole('searchbox', { name: '搜索 Skill' })
+      .fill('不存在的 Skill');
+    await page.getByRole('button', { name: '搜索', exact: true }).click();
+    await expect(page.getByText('暂无符合条件的 Skill 记录')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'MCP 服务' })).toBeVisible();
+    await page.goto('/agent?tab=mastra');
+    await expect(page).toHaveURL(/\/agent\/mastra$/);
     await expect(page.getByText('默认安全审查方案')).toBeVisible();
 
+    await page.goto('/review-rules');
+    await expect(page.getByRole('heading', { name: '路径过滤' })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: '规则优先级' }),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: '保存规则' })).toBeDisabled();
+    const ruleHistory = page.getByRole('button', { name: /版本历史/ });
+    await expect(ruleHistory).toHaveAttribute('aria-expanded', 'false');
+    await ruleHistory.click();
+    await expect(ruleHistory).toHaveAttribute('aria-expanded', 'true');
     await page.goto('/review-rules?draft_path=src%2Fauth.ts&draft_rule=check');
     await expect(page.locator('input[value="src/**/*.ts"]')).toBeVisible();
     await expect(page).toHaveURL(/\/review-rules$/);
     await expect(page.locator('input[value="src/auth.ts"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: '保存规则' })).toBeEnabled();
 
     await page.goto('/feedback');
     await page.getByRole('button', { name: '提交反馈' }).click();
@@ -1177,8 +1831,8 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     ).toBeVisible();
 
     await page.goto('/repositories');
-    await page.getByRole('button', { name: '新增仓库' }).click();
-    const create = page.getByRole('dialog', { name: '新增 GitLab 项目' });
+    await page.getByRole('button', { name: '添加仓库' }).click();
+    const create = page.getByRole('dialog', { name: '添加 GitLab 仓库' });
     await expect(
       create.getByRole('button', { name: '保存仓库' }),
     ).toBeDisabled();
@@ -1259,13 +1913,35 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
 
     const repository = page.getByRole('row', { name: /open-code-review/ });
     const config = page.getByRole('dialog', {
-      name: /项目配置 · open-code-review/,
+      name: /编辑 open-code-review/,
     });
     await expect(config).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(config).toBeHidden();
     await repository.getByRole('button', { name: '编辑' }).click();
     await expect(config.getByRole('tab')).toHaveCount(5);
+    const saveBasic = config.getByRole('button', { name: '保存基础接入' });
+    await expect(saveBasic).toBeDisabled();
+    await config
+      .getByLabel('GitLab Token', { exact: true })
+      .fill('fixture-token');
+    await expect(config.getByText('已识别仓库', { exact: true })).toBeVisible();
+    await config.getByText('main', { exact: true }).first().click();
+    await config
+      .getByRole('checkbox', { name: 'release', exact: true })
+      .check();
+    await expect(saveBasic).toBeEnabled();
+    let updatedBranches: unknown;
+    await page.route('**/legacy-api/api/repositories/1', (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      const body = route.request().postDataJSON();
+      updatedBranches = body.target_branches;
+      expect(body.query_session_id).toBe('repo-fixture');
+      return route.fulfill(jsonResponse({ id: 1 }));
+    });
+    await saveBasic.click();
+    await expect.poll(() => updatedBranches).toEqual(['main', 'release']);
+    await expect(saveBasic).toBeDisabled();
     await config.getByRole('tab', { name: '结果发布' }).click();
     await expect(
       config.getByRole('tabpanel', { name: '结果发布' }),

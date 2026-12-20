@@ -7,6 +7,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { FindingDescription } from '@/components/shared/finding-description';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -50,16 +51,16 @@ import {
 import type { ReviewIssueItem } from '../schema';
 
 const STATUS_TABS: Array<{ value: IssueStatusFilter; label: string }> = [
-  { value: 'open', label: '待跟进' },
+  { value: 'all', label: '全部（不含已合并）' },
+  { value: 'open', label: '待处理' },
   { value: 'fixed', label: '已修复' },
   { value: 'ignored', label: '已忽略' },
   { value: 'false_positive', label: '误报' },
   { value: 'merged', label: '已合并' },
-  { value: 'all', label: '全部' },
 ];
 
 const STATUS_LABEL: Record<string, string> = {
-  open: '待跟进',
+  open: '待处理',
   fixed: '已修复',
   ignored: '已忽略',
   false_positive: '误报',
@@ -103,7 +104,7 @@ function parseFilter(params: URLSearchParams): IssuesFilterKey {
     page: Math.max(1, Number(params.get('page')) || 1),
     pageSize: Math.min(
       100,
-      Math.max(10, Number(params.get('page_size')) || 20),
+      Math.max(10, Number(params.get('page_size')) || 25),
     ),
   };
 }
@@ -142,6 +143,10 @@ export function ReviewIssuesTable() {
     }
   }, [searchParams]);
 
+  useEffect(() => {
+    setKeywordDraft(filter.q);
+  }, [filter.q]);
+
   function openIssueDetail(id: number) {
     setDetailIssueId(id);
     const next = new URLSearchParams(searchParams.toString());
@@ -170,7 +175,6 @@ export function ReviewIssuesTable() {
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / filter.pageSize));
   const counts = listQuery.data?.status_counts ?? listQuery.data?.counts ?? {};
   const repositories = repositoriesQuery.data ?? [];
 
@@ -293,6 +297,9 @@ export function ReviewIssuesTable() {
   }
 
   const detail = detailQuery.data;
+  const findingsHref = detailIssueId
+    ? `/findings?handling=all&issue_id=${detailIssueId}`
+    : '/findings?handling=all';
   const occurrences = Array.isArray(detail?.occurrences)
     ? (detail.occurrences as Array<Record<string, unknown>>)
     : [];
@@ -303,60 +310,70 @@ export function ReviewIssuesTable() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {STATUS_TABS.map((tab) => {
-            const count =
-              tab.value === 'all' ? (counts.total ?? total) : counts[tab.value];
-            return (
-              <Button
-                aria-pressed={filter.status === tab.value}
-                key={tab.value}
-                onClick={() =>
-                  updateUrl((next) => {
-                    next.set('status', tab.value);
-                    next.delete('page');
-                  })
-                }
-                size="sm"
-                variant={filter.status === tab.value ? 'default' : 'outline'}
-              >
-                {tab.label}
-                {count !== undefined ? (
-                  <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
-                    {count}
-                  </span>
-                ) : null}
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button asChild size="sm" variant="outline">
-            <Link href="/findings">前往评审发现 →</Link>
-          </Button>
-          <Button
-            disabled={listQuery.isFetching}
-            onClick={() => void listQuery.refetch()}
-            size="sm"
-            variant="outline"
-          >
-            <RefreshCw
-              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-            刷新
-          </Button>
-        </div>
+        <Link
+          className="text-sm text-accent hover:underline"
+          href={findingsHref}
+        >
+          {detailIssueId
+            ? `查看问题 #${detailIssueId} 关联的全部当前发现 →`
+            : '前往评审发现 →'}
+        </Link>
+        <Button
+          aria-label="刷新问题"
+          disabled={listQuery.isFetching || batchUpdate.isPending}
+          onClick={() => {
+            setSelectedMap({});
+            void listQuery.refetch();
+            void repositoriesQuery.refetch();
+          }}
+          size="icon"
+          title="刷新问题"
+          variant="outline"
+        >
+          <RefreshCw
+            className={`size-4 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+          />
+        </Button>
       </div>
 
-      <Card>
-        <CardContent className="space-y-4 pt-5">
+      <Card className="rounded-lg p-2.5 md:p-4">
+        <CardContent className="space-y-4">
+          <fieldset
+            aria-label="问题处置状态"
+            className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg bg-secondary px-1 py-1 md:flex-wrap"
+          >
+            {STATUS_TABS.map((tab) => {
+              const count = listQuery.isError ? undefined : counts[tab.value];
+              return (
+                <Button
+                  aria-pressed={filter.status === tab.value}
+                  disabled={batchUpdate.isPending}
+                  key={tab.value}
+                  onClick={() =>
+                    updateUrl((next) => {
+                      next.set('status', tab.value);
+                      next.delete('page');
+                      next.delete('issue');
+                    })
+                  }
+                  size="sm"
+                  variant={filter.status === tab.value ? 'default' : 'ghost'}
+                >
+                  {tab.label}
+                  <span className="rounded bg-black/10 px-1 text-[11px]">
+                    {count ?? '—'}
+                  </span>
+                </Button>
+              );
+            })}
+          </fieldset>
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               updateUrl((next) => {
                 next.delete('page');
+                next.delete('issue');
                 if (keywordDraft.trim()) next.set('q', keywordDraft.trim());
                 else next.delete('q');
               });
@@ -368,6 +385,7 @@ export function ReviewIssuesTable() {
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
+                  next.delete('issue');
                   if (e.target.value) next.set('repository_id', e.target.value);
                   else next.delete('repository_id');
                 })
@@ -388,6 +406,7 @@ export function ReviewIssuesTable() {
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
+                  next.delete('issue');
                   if (e.target.value !== 'all')
                     next.set('severity', e.target.value);
                   else next.delete('severity');
@@ -404,13 +423,41 @@ export function ReviewIssuesTable() {
 
             <Input
               aria-label="搜索问题关键字"
-              className="h-9 w-56 text-xs"
+              className="h-9 min-w-40 flex-1 bg-surface text-xs md:max-w-64"
+              maxLength={200}
               onChange={(e) => setKeywordDraft(e.target.value)}
-              placeholder="搜索标题、文件或描述…"
+              placeholder="搜索摘要、文件路径或编号"
               value={keywordDraft}
             />
-            <Button size="sm" type="submit" variant="secondary">
-              查询
+            <Button
+              disabled={batchUpdate.isPending}
+              size="sm"
+              type="submit"
+              variant="secondary"
+            >
+              搜索
+            </Button>
+            <Button
+              disabled={batchUpdate.isPending}
+              onClick={() => {
+                setKeywordDraft('');
+                updateUrl((next) => {
+                  for (const key of [
+                    'q',
+                    'repository_id',
+                    'severity',
+                    'status',
+                    'page',
+                    'issue',
+                  ]) {
+                    next.delete(key);
+                  }
+                });
+              }}
+              size="sm"
+              variant="outline"
+            >
+              重置
             </Button>
           </form>
 
@@ -477,17 +524,14 @@ export function ReviewIssuesTable() {
             <div className="py-8 text-center text-sm text-danger" role="alert">
               无法加载待跟进问题列表。
             </div>
-          ) : items.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted">
-              当前条件下暂无问题记录。
-            </div>
           ) : (
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
-                  <TableRow>
+                  <TableRow className="bg-secondary">
                     {session.canOperate ? (
                       <TableHead className="w-10">
+                        <span className="sr-only">选择</span>
                         <input
                           aria-label="全选当前页问题"
                           checked={
@@ -502,18 +546,26 @@ export function ReviewIssuesTable() {
                         />
                       </TableHead>
                     ) : null}
-                    <TableHead>ID</TableHead>
-                    <TableHead>级别</TableHead>
-                    <TableHead>项目 / 文件</TableHead>
-                    <TableHead>问题摘要</TableHead>
+                    <TableHead>问题 / 位置</TableHead>
+                    <TableHead>项目</TableHead>
                     <TableHead>提交人</TableHead>
-                    <TableHead>出现次数</TableHead>
+                    <TableHead>级别</TableHead>
+                    <TableHead>处置状态</TableHead>
+                    <TableHead>出现</TableHead>
                     <TableHead>最近发现</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {items.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={session.canOperate ? 8 : 7}
+                        className="py-12 text-center text-sm text-muted"
+                      >
+                        当前条件下暂无问题记录。
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
                   {items.map((item) => {
                     const mutable = MUTABLE_STATUSES.has(item.status);
                     const sevKey = (item.severity ?? '').toLowerCase();
@@ -535,35 +587,34 @@ export function ReviewIssuesTable() {
                             />
                           </TableCell>
                         ) : null}
-                        <TableCell className="font-mono text-xs">
-                          #{item.id}
+                        <TableCell className="max-w-md">
+                          <button
+                            className="block max-w-full truncate text-left text-sm font-medium hover:text-accent"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openIssueDetail(item.id);
+                            }}
+                            type="button"
+                          >
+                            {item.content ??
+                              item.title ??
+                              item.summary ??
+                              `问题 #${item.id}`}
+                          </button>
+                          <code className="font-mono text-[11px] text-muted">
+                            {item.path}
+                          </code>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {item.repository_name ?? '—'}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted">
+                          {item.last_author ?? '—'}
                         </TableCell>
                         <TableCell>
                           <Badge variant={sevMeta?.variant ?? 'secondary'}>
                             {sevMeta?.label ?? item.severity ?? '未分级'}
                           </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <div className="text-xs font-medium text-foreground">
-                            {item.repository_name ?? '—'}
-                          </div>
-                          <code className="font-mono text-[11px] text-muted">
-                            {item.path}
-                          </code>
-                        </TableCell>
-                        <TableCell className="max-w-md truncate text-xs text-foreground">
-                          {item.content ?? item.title ?? item.summary ?? '—'}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted">
-                          {item.last_author ?? '—'}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted">
-                          {item.occurrence_count ?? 1} 次
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted">
-                          {item.updated_at
-                            ? new Date(item.updated_at).toLocaleString('zh-CN')
-                            : '—'}
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -578,17 +629,13 @@ export function ReviewIssuesTable() {
                             {STATUS_LABEL[item.status] ?? item.status}
                           </Badge>
                         </TableCell>
-                        <TableCell
-                          className="text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <Button
-                            onClick={() => openIssueDetail(item.id)}
-                            size="sm"
-                            variant="ghost"
-                          >
-                            详情
-                          </Button>
+                        <TableCell className="text-xs text-muted">
+                          {item.occurrence_count ?? 1} 次
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                          {item.updated_at
+                            ? new Date(item.updated_at).toLocaleString('zh-CN')
+                            : '—'}
                         </TableCell>
                       </TableRow>
                     );
@@ -598,34 +645,22 @@ export function ReviewIssuesTable() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
-            <span>
-              共 <strong className="text-foreground">{total}</strong> 条问题 ·
-              第 {filter.page} / {totalPages} 页
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                disabled={filter.page <= 1}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(filter.page - 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                上一页
-              </Button>
-              <Button
-                disabled={filter.page >= totalPages}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(filter.page + 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+          <ListPagination
+            disabled={listQuery.isPending || listQuery.isError}
+            label="问题分页"
+            onPage={(page) =>
+              updateUrl((next) => next.set('page', String(page)))
+            }
+            onPageSize={(size) =>
+              updateUrl((next) => {
+                next.set('page_size', String(size));
+                next.delete('page');
+              })
+            }
+            page={filter.page}
+            pageSize={filter.pageSize}
+            total={listQuery.data ? total : undefined}
+          />
         </CardContent>
       </Card>
 

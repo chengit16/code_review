@@ -1,12 +1,19 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuditLogsView } from '../components/audit-logs-view';
 
+import { ControlPlaneAuditView } from '../components/control-plane-audit-view';
+
 afterEach(cleanup);
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/audit-logs',
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 vi.mock('@/lib/api-client', () => ({
   listAuditEvents: vi.fn().mockResolvedValue({
@@ -72,15 +79,19 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('AuditLogsView', () => {
-  it('默认展示存量平台操作日志，切换标签后展示 v2 控制面审计记录', async () => {
+  it('默认展示 8781 操作日志的列和内容', async () => {
     renderWithQuery(<AuditLogsView />);
 
     expect(await screen.findByText('强制放行门禁')).toBeInTheDocument();
     expect(screen.getByText('线下确认误报后放行')).toBeInTheDocument();
 
-    const v2Tab = screen.getByRole('tab', { name: /v2 控制面审计/ });
-    fireEvent.mouseDown(v2Tab, { button: 0 });
-    fireEvent.click(v2Tab);
+    expect(
+      screen.getByRole('columnheader', { name: '对象' }),
+    ).toBeInTheDocument();
+  });
+
+  it('在独立页面保留 v2 控制面审计记录', async () => {
+    renderWithQuery(<ControlPlaneAuditView />);
     expect(
       await screen.findByText('/api/v1/agent-reviews'),
     ).toBeInTheDocument();

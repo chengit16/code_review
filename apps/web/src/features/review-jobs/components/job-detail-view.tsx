@@ -7,8 +7,6 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
-  RotateCcw,
-  Send,
   StopCircle,
   Trash2,
 } from 'lucide-react';
@@ -20,6 +18,7 @@ import {
   FindingDescription,
   hasExpandableFindingSections,
 } from '@/components/shared/finding-description';
+import { RowActionsMenu } from '@/components/shared/row-actions-menu';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -60,6 +59,7 @@ import {
   reviewJobsRepositoriesQuery,
   type TaskNeighborsQueryParams,
 } from '../api/queries';
+import { initialCumulativeUsageSchema } from '../schema';
 import { JobAgentComparisonPanel } from './job-agent-comparison-panel';
 import { type GitlabGateInfo, JobGatePanel } from './job-gate-panel';
 import { JobRecoveryPanel } from './job-recovery-panel';
@@ -87,6 +87,14 @@ const BLOCKING_GATE_DECISIONS = new Set([
   'blocked_partial',
   'blocked_failed',
 ]);
+
+const DELIVERY_LABELS: Record<string, string> = {
+  pending: '待发送',
+  queued: '排队中',
+  sent: '已发送',
+  failed: '发送失败',
+  skipped: '已跳过',
+};
 
 const SEVERITY_VARIANT: Record<
   string,
@@ -175,7 +183,7 @@ function triggerJsonDownload(filename: string, data: unknown) {
   URL.revokeObjectURL(url);
 }
 
-/** 评审任务 4 标签独立详情页：1:1 对齐 8781 结论与发现、双评审对比、执行与费用、文件与历史。 */
+/** 展示任务结论、双评审对比、执行费用与文件历史。 */
 export function JobDetailView({ jobId }: { jobId: number }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -353,6 +361,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const issueIdsMap = (job?.issue_ids ?? {}) as Record<string, number>;
   const gate = (job?.gitlab_gate ?? null) as GitlabGateInfo | null;
   const delivery = (job?.delivery ?? null) as Record<string, unknown> | null;
+  const deliveryStatus = String(delivery?.status ?? '未创建');
+  const deliveryLabel = DELIVERY_LABELS[deliveryStatus] ?? deliveryStatus;
   const timing = (job?.timing ?? null) as Record<string, unknown> | null;
   const preview = (resultObj.preview ?? null) as {
     files?: Array<{
@@ -655,6 +665,23 @@ export function JobDetailView({ jobId }: { jobId: number }) {
     manifestObj?.usage ??
     job?.usage ??
     null) as Record<string, unknown> | null;
+  const { data: initialUsage } = initialCumulativeUsageSchema.safeParse(
+    job?.initial_cumulative_usage,
+  );
+  const estimatedCost = (initialUsage?.known_costs ?? [])
+    .map(({ currency, total }) => {
+      const amount = Number(total);
+      if (!Number.isFinite(amount)) return null;
+      const symbol = currency === 'CNY' ? '¥' : '$';
+      if (amount > 0 && amount < 0.000001) return `<${symbol}0.000001`;
+      return `${symbol}${amount.toLocaleString('zh-CN', {
+        minimumFractionDigits: 4,
+        maximumFractionDigits: 6,
+      })}`;
+    })
+    .filter(Boolean)
+    .join(' + ');
+  const knownTokens = initialUsage?.known_tokens;
   const failureAnalysis = (job?.failure_analysis ?? null) as Record<
     string,
     unknown
@@ -675,49 +702,39 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         </Button>
 
         <div className="flex items-center gap-2">
-          <Button
-            asChild={Boolean(neighbors?.previous_id)}
-            disabled={!neighbors?.previous_id}
-            size="sm"
-            variant="outline"
-          >
-            {neighbors?.previous_id ? (
-              <Link href={`/jobs/${neighbors.previous_id}${listSearchSuffix}`}>
-                <ChevronLeft className="mr-1 size-4" />
-                上一条 #{neighbors.previous_id}
-              </Link>
+          {[
+            { id: neighbors?.previous_id, label: '上一条', Icon: ChevronLeft },
+            { id: neighbors?.next_id, label: '下一条', Icon: ChevronRight },
+          ].map(({ id, label, Icon }) =>
+            id ? (
+              <Button asChild key={label} size="icon" variant="outline">
+                <Link
+                  aria-label={label}
+                  href={`/jobs/${id}${listSearchSuffix}`}
+                  title={label}
+                >
+                  <Icon className="size-4" />
+                </Link>
+              </Button>
             ) : (
-              <span>
-                <ChevronLeft className="mr-1 inline size-4" />
-                上一条
-              </span>
-            )}
-          </Button>
-          <Button
-            asChild={Boolean(neighbors?.next_id)}
-            disabled={!neighbors?.next_id}
-            size="sm"
-            variant="outline"
-          >
-            {neighbors?.next_id ? (
-              <Link href={`/jobs/${neighbors.next_id}${listSearchSuffix}`}>
-                下一条 #{neighbors.next_id}
-                <ChevronRight className="ml-1 size-4" />
-              </Link>
-            ) : (
-              <span>
-                下一条
-                <ChevronRight className="ml-1 inline size-4" />
-              </span>
-            )}
-          </Button>
+              <Button
+                aria-label={label}
+                disabled
+                key={label}
+                size="icon"
+                variant="outline"
+              >
+                <Icon className="size-4" />
+              </Button>
+            ),
+          )}
         </div>
       </div>
 
       {/* 页头标题与操作栏 */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-5">
         <div className="space-y-1">
-          <h1 className="flex flex-wrap items-center gap-2 text-xl font-bold tracking-tight text-foreground">
+          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold tracking-tight text-foreground">
             <span>
               任务 #{jobId}
               {repoName ? ` · ${repoName}` : ''}
@@ -747,11 +764,11 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   : ''}
               </span>
               {typeof job.target_branch === 'string' && job.target_branch ? (
-                <span>· 分支 {job.target_branch}</span>
+                <span>· {job.target_branch}</span>
               ) : null}
               {typeof job.commit_sha === 'string' && job.commit_sha ? (
                 <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {job.commit_sha.slice(0, 8)}
+                  {job.commit_sha.slice(0, 12)}
                 </code>
               ) : null}
               {mrUrl ? (
@@ -781,23 +798,27 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         {job ? (
           <div className="flex flex-wrap items-center gap-2">
             <Button
+              aria-label={downloading ? '下载中' : '下载脱敏报告'}
               disabled={downloading}
               onClick={() => void handleDownloadReport()}
+              title={downloading ? '下载中' : '下载脱敏报告'}
               size="sm"
               variant="outline"
             >
-              <Download className="mr-1.5 size-3.5" />
-              {downloading ? '下载中…' : '下载脱敏报告'}
+              <Download className="size-4" />
             </Button>
             {session.canOperate && isTerminal ? (
               <>
                 <Button
-                  disabled={resendNotify.isPending}
+                  disabled={
+                    resendNotify.isPending ||
+                    (delivery?.status !== 'sent' &&
+                      delivery?.status !== 'failed')
+                  }
                   onClick={() => resendNotify.mutate(jobId)}
                   size="sm"
                   variant="outline"
                 >
-                  <Send className="mr-1.5 size-3.5" />
                   重发通知
                 </Button>
                 <Button
@@ -816,7 +837,6 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   size="sm"
                   variant="outline"
                 >
-                  <RotateCcw className="mr-1.5 size-3.5" />
                   重新评审
                 </Button>
               </>
@@ -833,15 +853,26 @@ export function JobDetailView({ jobId }: { jobId: number }) {
               </Button>
             ) : null}
             {session.canDelete && isTerminal ? (
-              <Button
-                disabled={Boolean(job.active_recovery_id)}
-                onClick={() => setDeleteOpen(true)}
-                size="sm"
-                variant="destructive"
-              >
-                <Trash2 className="mr-1.5 size-3.5" />
-                删除
-              </Button>
+              <RowActionsMenu label="任务更多操作">
+                {(close) => (
+                  <Button
+                    disabled={
+                      Boolean(job.active_recovery_id) ||
+                      retryJob.isPending ||
+                      resendNotify.isPending
+                    }
+                    onClick={() => {
+                      close();
+                      setDeleteOpen(true);
+                    }}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    <Trash2 className="size-3.5 text-danger" />
+                    删除
+                  </Button>
+                )}
+              </RowActionsMenu>
             ) : null}
           </div>
         ) : null}
@@ -878,69 +909,6 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         </Card>
       ) : (
         <>
-          {/* 执行摘要卡片 */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <Card>
-              <CardContent className="p-3">
-                <div className="text-[11px] text-muted">评审状态</div>
-                <div className="mt-1 font-semibold text-foreground">
-                  {statusMeta.label}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3">
-                <div className="text-[11px] text-muted">评审发现</div>
-                <div className="mt-1 font-semibold text-foreground">
-                  {findings.length} 条
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3">
-                <div className="text-[11px] text-muted">提交人</div>
-                <div className="mt-1 truncate font-semibold text-foreground">
-                  {typeof job.commit_author === 'string' && job.commit_author
-                    ? job.commit_author
-                    : '未记录'}
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3">
-                <div className="text-[11px] text-muted">执行耗时</div>
-                <div className="mt-1 font-semibold text-foreground">
-                  {typeof timing?.cumulative_execution_seconds === 'number'
-                    ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
-                    : '—'}
-                  <span className="ml-1 text-xs font-normal text-muted">
-                    ({attempts} 次)
-                  </span>
-                </div>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3">
-                <div className="text-[11px] text-muted">飞书通知</div>
-                <button
-                  className="mt-1 text-left font-semibold text-accent hover:underline"
-                  onClick={() => selectTab('execution', '#job-notifications')}
-                  type="button"
-                >
-                  {String(delivery?.status ?? '未创建')}
-                </button>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-3">
-                <div className="text-[11px] text-muted">完成时间</div>
-                <div className="mt-1 truncate text-xs font-semibold text-foreground">
-                  {formatTime(job.finished_at ?? job.created_at)}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-
           {typeof job.error === 'string' && job.error ? (
             <div
               className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger"
@@ -953,12 +921,17 @@ export function JobDetailView({ jobId }: { jobId: number }) {
               </div>
               <p className="mt-1">{job.error}</p>
             </div>
+          ) : typeof job.failure_stage === 'string' && job.failure_stage ? (
+            <p className="py-1 text-xs text-muted">
+              失败阶段：
+              {FAILURE_STAGE_LABELS[job.failure_stage] ?? job.failure_stage}
+            </p>
           ) : null}
 
           {/* 4 标签页导航 */}
           <div
             aria-label="任务详情分区"
-            className="flex flex-wrap gap-1 border-b border-border pb-2"
+            className="flex flex-wrap gap-2 border-b border-border bg-secondary/15"
             role="tablist"
           >
             {(
@@ -973,10 +946,10 @@ export function JobDetailView({ jobId }: { jobId: number }) {
               return (
                 <button
                   aria-selected={isSelected}
-                  className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+                  className={`border-b-2 px-2 py-2.5 text-sm font-medium transition ${
                     isSelected
-                      ? 'bg-accent text-white'
-                      : 'text-muted hover:bg-secondary hover:text-foreground'
+                      ? 'border-accent text-accent'
+                      : 'border-transparent text-muted hover:text-foreground'
                   }`}
                   key={key}
                   onClick={() => selectTab(key)}
@@ -992,7 +965,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                     />
                   ) : null}
                   {count !== null ? (
-                    <span className="ml-1.5 rounded bg-black/15 px-1.5 py-0.5 text-[11px]">
+                    <span className="ml-1.5 rounded-full border border-current px-1.5 text-xs">
                       {count}
                     </span>
                   ) : null}
@@ -1003,334 +976,324 @@ export function JobDetailView({ jobId }: { jobId: number }) {
 
           {/* Tab 1: 结论与发现 */}
           {activeTab === 'result' ? (
-            <div className="space-y-4" id="job-result">
-              <JobGatePanel
-                canEdit={session.canEdit}
-                canResync={session.canOperate}
-                gate={gate}
-                jobId={jobId}
-                onGateOverridden={() => {
-                  if (mrUrl && !job.superseded && job.mr_state !== 'merged') {
-                    setGateMergePrompt('overridden');
-                  }
-                }}
-              />
+            <div
+              className="grid items-start gap-4 xl:grid-cols-[minmax(0,65fr)_minmax(0,35fr)]"
+              id="job-result"
+            >
+              <div className="min-w-0 space-y-4">
+                <JobGatePanel
+                  canEdit={session.canEdit}
+                  canResync={session.canOperate}
+                  gate={gate}
+                  jobId={jobId}
+                  onGateOverridden={() => {
+                    if (mrUrl && !job.superseded && job.mr_state !== 'merged') {
+                      setGateMergePrompt('overridden');
+                    }
+                  }}
+                />
 
-              {job.superseded ? (
-                <div
-                  className="rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
-                  role="status"
-                >
-                  当前任务已由更新的提交或重审任务替代，结论仅供参考。
-                </div>
-              ) : null}
-
-              {effectiveDoc?.version ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/20 px-3.5 py-2 text-xs text-muted">
-                  <span>
-                    当前有效结论版本：第 {effectiveSourceAttempt} 次尝试 · 修订
-                    v{effectiveRevision}
-                  </span>
-                  <span>覆盖发现 {findings.length} 条</span>
-                </div>
-              ) : null}
-
-              <Card>
-                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-                  <CardTitle className="text-sm">
-                    评审发现（{filteredFindings.length} / {findings.length}）
-                  </CardTitle>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label="处理状态筛选"
-                      className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                      onChange={(e) =>
-                        setHandlingFilter(
-                          e.target.value as 'all' | 'pending' | 'handled',
-                        )
-                      }
-                      value={handlingFilter}
-                    >
-                      <option value="all">全部状态</option>
-                      <option value="pending">待反馈</option>
-                      <option value="handled">已反馈</option>
-                    </select>
-                    <select
-                      aria-label="严重级别筛选"
-                      className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                      onChange={(e) => setSeverityFilter(e.target.value)}
-                      value={severityFilter}
-                    >
-                      <option value="all">全部级别</option>
-                      <option value="critical">严重</option>
-                      <option value="high">高危</option>
-                      <option value="medium">中危</option>
-                      <option value="low">低危</option>
-                    </select>
-                    <select
-                      aria-label="反馈状态筛选"
-                      className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                      onChange={(e) => setFeedbackFilter(e.target.value)}
-                      value={feedbackFilter}
-                    >
-                      <option value="all">全部反馈</option>
-                      <option value="pending">待反馈</option>
-                      <option value="helpful">已采纳</option>
-                      <option value="false_positive">误报</option>
-                      <option value="ignored">暂不处理</option>
-                    </select>
-                    <Input
-                      aria-label="按文件路径筛选"
-                      className="h-8 w-44 text-xs"
-                      onChange={(e) => setFileFilter(e.target.value)}
-                      placeholder="按文件路径过滤…"
-                      value={fileFilter}
-                    />
-                    {anyExpandable ? (
-                      <Button
-                        onClick={() => {
-                          const next = !expandAllEvidence;
-                          setExpandAllEvidence(next);
-                          const mapped: Record<string, boolean> = {};
-                          for (const item of filteredFindings) {
-                            mapped[item.findingId] = next;
-                          }
-                          setExpandedFindings(mapped);
-                        }}
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                      >
-                        {expandAllEvidence ? '收起全部依据' : '展开全部依据'}
-                      </Button>
-                    ) : null}
+                {job.superseded ? (
+                  <div
+                    className="rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-warning"
+                    role="status"
+                  >
+                    当前任务已由更新的提交或重审任务替代，结论仅供参考。
                   </div>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {filteredFindings.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-muted">
-                      {findings.length === 0
-                        ? '本次评审未发现代码问题。'
-                        : '当前筛选条件下无匹配发现。'}
-                    </p>
-                  ) : (
-                    filteredFindings.map((item) => {
-                      const pathStr = item.file ?? item.path ?? '未知文件';
-                      const sev = (item.severity ?? 'medium').toLowerCase();
-                      const ruleDraftHref = `/review-rules?repository=${repositoryId ?? ''}&draft_path=${encodeURIComponent(pathStr)}&draft_rule=${encodeURIComponent(item.title ?? item.bodyText ?? '')}`;
+                ) : null}
 
-                      return (
-                        <div
-                          className="space-y-2 rounded-lg border border-border bg-surface p-3.5"
-                          key={item.findingId}
+                {effectiveDoc?.version ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/20 px-3.5 py-2 text-xs text-muted">
+                    <span>
+                      当前有效结论版本：第 {effectiveSourceAttempt} 次尝试 ·
+                      修订 v{effectiveRevision}
+                    </span>
+                    <span>覆盖发现 {findings.length} 条</span>
+                  </div>
+                ) : null}
+
+                <section aria-labelledby="findings-title">
+                  <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 py-4">
+                    <div className="flex items-baseline gap-2">
+                      <CardTitle id="findings-title">评审发现</CardTitle>
+                      <span className="text-sm text-muted">
+                        {filteredFindings.length} / {findings.length} 条
+                      </span>
+                    </div>
+                    {findings.length > 0 ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="处理状态筛选"
+                          className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                          onChange={(e) =>
+                            setHandlingFilter(
+                              e.target.value as 'all' | 'pending' | 'handled',
+                            )
+                          }
+                          value={handlingFilter}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <Badge
-                                variant={SEVERITY_VARIANT[sev] ?? 'secondary'}
-                              >
-                                {SEVERITY_CN_LABELS[sev] ?? sev}
-                              </Badge>
-                              <code className="font-mono text-xs text-foreground">
-                                {pathStr}
-                                {item.line ? `:${item.line}` : ''}
-                              </code>
-                              {item.issueId ? (
-                                <Link
-                                  className="text-xs text-accent hover:underline"
-                                  href={`/issues?issue=${item.issueId}`}
-                                >
-                                  关联问题 #{item.issueId}
-                                </Link>
-                              ) : null}
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {session.canFeedback
-                                ? (
-                                    [
-                                      ['helpful', '已采纳'],
-                                      ['false_positive', '误报'],
-                                      ['ignored', '暂不处理'],
-                                    ] as const
-                                  ).map(([verdict, label]) => {
-                                    const active =
-                                      item.currentFeedback === verdict;
-                                    return (
-                                      <Button
-                                        disabled={
-                                          saveFeedback.isPending ||
-                                          clearFeedback.isPending
-                                        }
-                                        key={verdict}
-                                        onClick={() =>
-                                          void handleFeedbackChoice(
-                                            item.findingId,
-                                            item.currentFeedback,
-                                            verdict,
-                                          )
-                                        }
-                                        size="sm"
-                                        variant={active ? 'default' : 'outline'}
-                                      >
-                                        {label}
-                                      </Button>
-                                    );
-                                  })
-                                : null}
-                              {session.canEdit &&
-                              item.currentFeedback === 'false_positive' ? (
-                                <Button asChild size="sm" variant="ghost">
-                                  <Link href={ruleDraftHref}>
-                                    沉淀到评审规则 →
-                                  </Link>
-                                </Button>
-                              ) : null}
-                            </div>
-                          </div>
-
-                          {item.title ? (
-                            <div className="text-sm font-medium text-foreground">
-                              {item.title}
-                            </div>
-                          ) : null}
-                          {item.bodyText ? (
-                            <FindingDescription
-                              compact={
-                                !(
-                                  expandedFindings[item.findingId] ??
-                                  expandAllEvidence
-                                )
+                          <option value="all">全部状态</option>
+                          <option value="pending">待反馈</option>
+                          <option value="handled">已反馈</option>
+                        </select>
+                        <select
+                          aria-label="严重级别筛选"
+                          className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                          onChange={(e) => setSeverityFilter(e.target.value)}
+                          value={severityFilter}
+                        >
+                          <option value="all">全部级别</option>
+                          <option value="critical">严重</option>
+                          <option value="high">高危</option>
+                          <option value="medium">中危</option>
+                          <option value="low">低危</option>
+                        </select>
+                        <select
+                          aria-label="反馈状态筛选"
+                          className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
+                          onChange={(e) => setFeedbackFilter(e.target.value)}
+                          value={feedbackFilter}
+                        >
+                          <option value="all">全部反馈</option>
+                          <option value="pending">待反馈</option>
+                          <option value="helpful">已采纳</option>
+                          <option value="false_positive">误报</option>
+                          <option value="ignored">暂不处理</option>
+                        </select>
+                        <Input
+                          aria-label="按文件路径筛选"
+                          className="h-8 w-44 text-xs"
+                          onChange={(e) => setFileFilter(e.target.value)}
+                          placeholder="按文件路径过滤…"
+                          value={fileFilter}
+                        />
+                        {anyExpandable ? (
+                          <Button
+                            onClick={() => {
+                              const next = !expandAllEvidence;
+                              setExpandAllEvidence(next);
+                              const mapped: Record<string, boolean> = {};
+                              for (const item of filteredFindings) {
+                                mapped[item.findingId] = next;
                               }
-                              content={item.bodyText}
-                              expandDisabled={saveFeedback.isPending}
-                              onToggleExpand={() =>
-                                setExpandedFindings((prev) => ({
-                                  ...prev,
-                                  [item.findingId]: !(
-                                    prev[item.findingId] ?? expandAllEvidence
-                                  ),
-                                }))
-                              }
-                            />
-                          ) : null}
-                          {item.suggestion ? (
-                            <div className="rounded-md bg-secondary/40 p-2 text-xs text-foreground">
-                              <span className="font-medium">建议：</span>
-                              {item.suggestion}
-                            </div>
-                          ) : null}
-                          {item.code_snippet ? (
-                            <pre className="overflow-x-auto rounded-md bg-secondary/60 p-2 font-mono text-[11px] text-foreground">
-                              {item.code_snippet}
-                            </pre>
-                          ) : null}
-                          {item.currentReason ? (
-                            <div className="text-xs text-warning">
-                              反馈说明：{item.currentReason}
-                            </div>
-                          ) : null}
-                        </div>
-                      );
-                    })
-                  )}
-                </CardContent>
-              </Card>
+                              setExpandedFindings(mapped);
+                            }}
+                            size="sm"
+                            type="button"
+                            variant="ghost"
+                          >
+                            {expandAllEvidence
+                              ? '收起全部依据'
+                              : '展开全部依据'}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    {filteredFindings.length === 0 ? (
+                      <p className="px-4 py-6 text-xs text-muted">
+                        {findings.length === 0
+                          ? '评审完成，未发现问题'
+                          : '当前筛选条件下无匹配发现。'}
+                      </p>
+                    ) : (
+                      filteredFindings.map((item) => {
+                        const pathStr = item.file ?? item.path ?? '未知文件';
+                        const sev = (item.severity ?? 'medium').toLowerCase();
+                        const ruleDraftHref = `/review-rules?repository=${repositoryId ?? ''}&draft_path=${encodeURIComponent(pathStr)}&draft_rule=${encodeURIComponent(item.title ?? item.bodyText ?? '')}`;
 
-              {/* GitLab 行内评论发布记录 */}
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-                  <CardTitle className="text-sm">
-                    GitLab 行内评论发布（{publications.length}）
-                  </CardTitle>
-                  {session.canOperate ? (
-                    <Button
-                      disabled={preparePubs.isPending}
-                      onClick={() => preparePubs.mutate(jobId)}
-                      size="sm"
-                      variant="outline"
-                    >
-                      {preparePubs.isPending ? '准备中…' : '重新准备发布'}
-                    </Button>
-                  ) : null}
-                </CardHeader>
-                <CardContent>
-                  {publications.length === 0 ? (
-                    <p className="text-xs text-muted">
-                      暂无 GitLab 行内发布记录。
-                    </p>
-                  ) : (
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>ID</TableHead>
-                          <TableHead>文件 / 行号</TableHead>
-                          <TableHead>状态</TableHead>
-                          <TableHead>错误</TableHead>
-                          <TableHead className="text-right">操作</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {publications.map((pub, idx) => {
-                          const pubId = Number(pub.id ?? idx);
-                          const pubStatus = String(pub.status ?? 'unknown');
-                          return (
-                            <TableRow key={pubId}>
-                              <TableCell className="font-mono text-xs">
-                                #{pubId}
-                              </TableCell>
-                              <TableCell className="font-mono text-xs">
-                                {String(pub.file_path ?? pub.path ?? '—')}
-                                {pub.line ? `:${String(pub.line)}` : ''}
-                              </TableCell>
-                              <TableCell>
+                        return (
+                          <div
+                            className="space-y-2 rounded-lg border border-border bg-surface p-3.5"
+                            key={item.findingId}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <Badge
-                                  variant={
-                                    pubStatus === 'sent' ||
-                                    pubStatus === 'published'
-                                      ? 'success'
-                                      : pubStatus === 'failed'
-                                        ? 'destructive'
-                                        : 'secondary'
-                                  }
+                                  variant={SEVERITY_VARIANT[sev] ?? 'secondary'}
                                 >
-                                  {pubStatus === 'sent' ||
-                                  pubStatus === 'published'
-                                    ? '已发布'
-                                    : pubStatus === 'failed'
-                                      ? '发布失败'
-                                      : pubStatus}
+                                  {SEVERITY_CN_LABELS[sev] ?? sev}
                                 </Badge>
-                              </TableCell>
-                              <TableCell className="text-xs text-danger">
-                                {String(pub.error ?? '')}
-                              </TableCell>
-                              <TableCell className="text-right">
-                                {session.canOperate &&
-                                pubStatus === 'failed' ? (
-                                  <Button
-                                    disabled={retryPub.isPending}
-                                    onClick={() =>
-                                      retryPub.mutate({
-                                        jobId,
-                                        publicationId: pubId,
-                                      })
-                                    }
-                                    size="sm"
-                                    variant="outline"
+                                <code className="font-mono text-xs text-foreground">
+                                  {pathStr}
+                                  {item.line ? `:${item.line}` : ''}
+                                </code>
+                                {item.issueId ? (
+                                  <Link
+                                    className="text-xs text-accent hover:underline"
+                                    href={`/issues?issue=${item.issueId}`}
                                   >
-                                    重试
+                                    关联问题 #{item.issueId}
+                                  </Link>
+                                ) : null}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {session.canFeedback
+                                  ? (
+                                      [
+                                        ['helpful', '已采纳'],
+                                        ['false_positive', '误报'],
+                                        ['ignored', '暂不处理'],
+                                      ] as const
+                                    ).map(([verdict, label]) => {
+                                      const active =
+                                        item.currentFeedback === verdict;
+                                      return (
+                                        <Button
+                                          disabled={
+                                            saveFeedback.isPending ||
+                                            clearFeedback.isPending
+                                          }
+                                          key={verdict}
+                                          onClick={() =>
+                                            void handleFeedbackChoice(
+                                              item.findingId,
+                                              item.currentFeedback,
+                                              verdict,
+                                            )
+                                          }
+                                          size="sm"
+                                          variant={
+                                            active ? 'default' : 'outline'
+                                          }
+                                        >
+                                          {label}
+                                        </Button>
+                                      );
+                                    })
+                                  : null}
+                                {session.canEdit &&
+                                item.currentFeedback === 'false_positive' ? (
+                                  <Button asChild size="sm" variant="ghost">
+                                    <Link href={ruleDraftHref}>
+                                      沉淀到评审规则 →
+                                    </Link>
                                   </Button>
                                 ) : null}
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                  )}
-                </CardContent>
-              </Card>
+                              </div>
+                            </div>
+
+                            {item.title ? (
+                              <div className="text-sm font-medium text-foreground">
+                                {item.title}
+                              </div>
+                            ) : null}
+                            {item.bodyText ? (
+                              <FindingDescription
+                                compact={
+                                  !(
+                                    expandedFindings[item.findingId] ??
+                                    expandAllEvidence
+                                  )
+                                }
+                                content={item.bodyText}
+                                expandDisabled={saveFeedback.isPending}
+                                onToggleExpand={() =>
+                                  setExpandedFindings((prev) => ({
+                                    ...prev,
+                                    [item.findingId]: !(
+                                      prev[item.findingId] ?? expandAllEvidence
+                                    ),
+                                  }))
+                                }
+                              />
+                            ) : null}
+                            {item.suggestion ? (
+                              <div className="rounded-md bg-secondary/40 p-2 text-xs text-foreground">
+                                <span className="font-medium">建议：</span>
+                                {item.suggestion}
+                              </div>
+                            ) : null}
+                            {item.code_snippet ? (
+                              <pre className="overflow-x-auto rounded-md bg-secondary/60 p-2 font-mono text-[11px] text-foreground">
+                                {item.code_snippet}
+                              </pre>
+                            ) : null}
+                            {item.currentReason ? (
+                              <div className="text-xs text-warning">
+                                反馈说明：{item.currentReason}
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })
+                    )}
+                  </CardContent>
+                </section>
+              </div>
+              <aside className="min-w-0 space-y-3" aria-label="任务执行与通知">
+                <Card className="p-4">
+                  <CardHeader className="pb-3">
+                    <CardTitle>执行摘要</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-xs">
+                      <dt className="text-muted">评审发现</dt>
+                      <dd className="text-right font-semibold">
+                        {findings.length} 条
+                      </dd>
+                      <dt className="text-muted">提交人</dt>
+                      <dd className="text-right font-semibold">
+                        {String(job.commit_author || '未记录')}
+                      </dd>
+                      <dt className="text-muted">执行耗时</dt>
+                      <dd className="text-right font-semibold">
+                        {typeof timing?.cumulative_execution_seconds ===
+                        'number'
+                          ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
+                          : '未知'}
+                        <span className="ml-1 font-normal text-muted">
+                          · {attempts} 次
+                        </span>
+                      </dd>
+                      <dt className="text-muted">本次初审</dt>
+                      <dd className="text-right font-semibold">
+                        {typeof usageObj?.total_tokens === 'number'
+                          ? `${usageObj.total_tokens.toLocaleString('zh-CN')} Token`
+                          : '用量未提供'}
+                      </dd>
+                      <dt className="text-muted">完成时间</dt>
+                      <dd className="text-right font-semibold">
+                        {job.finished_at
+                          ? formatTime(job.finished_at)
+                          : '未记录'}
+                      </dd>
+                    </dl>
+                  </CardContent>
+                </Card>
+                <Card className="p-4">
+                  <CardHeader className="flex flex-row items-center justify-between pb-3">
+                    <CardTitle>飞书通知</CardTitle>
+                    <Button
+                      onClick={() =>
+                        selectTab('execution', '#job-notifications')
+                      }
+                      size="sm"
+                      variant="link"
+                    >
+                      查看投递
+                    </Button>
+                  </CardHeader>
+                  <CardContent className="flex items-center gap-2 text-xs">
+                    <Badge
+                      variant={
+                        delivery?.status === 'failed'
+                          ? 'destructive'
+                          : delivery?.status === 'sent'
+                            ? 'success'
+                            : 'secondary'
+                      }
+                    >
+                      {deliveryLabel}
+                    </Badge>
+                    <span className="text-muted">
+                      尝试 {String(delivery?.attempts ?? 0)} 次
+                    </span>
+                  </CardContent>
+                </Card>
+              </aside>
             </div>
           ) : null}
 
@@ -1341,313 +1304,447 @@ export function JobDetailView({ jobId }: { jobId: number }) {
               canOperate={session.canOperate}
               jobId={jobId}
               onViewResult={() => selectTab('result')}
-              sourceAttempt={attempts}
             />
           ) : null}
 
           {/* Tab 3: 执行与费用 */}
           {activeTab === 'execution' ? (
             <div className="space-y-4" id="job-execution">
-              {/* 执行耗时与用量总览（6 项网格） */}
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm">执行事实与阶段耗时</CardTitle>
-                </CardHeader>
-                <CardContent className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3 lg:grid-cols-6">
-                  <div className="rounded-lg border border-border px-3 py-2">
-                    <div className="text-[11px] text-muted">首次排队</div>
-                    <div className="mt-0.5 font-semibold text-foreground">
-                      {typeof timing?.queue_seconds === 'number'
-                        ? `${timing.queue_seconds.toFixed(1)}s`
-                        : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border px-3 py-2">
-                    <div className="text-[11px] text-muted">本次执行</div>
-                    <div className="mt-0.5 font-semibold text-foreground">
-                      {typeof timing?.execution_seconds === 'number'
-                        ? `${timing.execution_seconds.toFixed(1)}s`
-                        : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border px-3 py-2">
-                    <div className="text-[11px] text-muted">累计执行</div>
-                    <div className="mt-0.5 font-semibold text-foreground">
-                      {typeof timing?.cumulative_execution_seconds === 'number'
-                        ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
-                        : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border px-3 py-2">
-                    <div className="text-[11px] text-muted">端到端耗时</div>
-                    <div className="mt-0.5 font-semibold text-foreground">
-                      {typeof timing?.elapsed_seconds === 'number'
-                        ? `${timing.elapsed_seconds.toFixed(1)}s`
-                        : '—'}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border px-3 py-2">
-                    <div className="text-[11px] text-muted">总尝试次数</div>
-                    <div className="mt-0.5 font-semibold text-foreground">
-                      {attempts} 次
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-border px-3 py-2">
-                    <div className="text-[11px] text-muted">执行状态</div>
-                    <div className="mt-0.5 font-semibold text-foreground">
-                      {statusMeta.label}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+              <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+                <div className="space-y-3">
+                  <Card>
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-sm">
+                        {effectiveDoc
+                          ? '初审覆盖情况（保留原记录）'
+                          : '覆盖情况'}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="text-xs">
+                      {coverageObj ? (
+                        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                          <div className="rounded border border-border px-2.5 py-2">
+                            <div className="text-[11px] text-muted">
+                              选中文件
+                            </div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {Array.isArray(coverageObj.selected)
+                                ? coverageObj.selected.length
+                                : 0}
+                            </div>
+                          </div>
+                          <div className="rounded border border-border px-2.5 py-2">
+                            <div className="text-[11px] text-muted">
+                              完成 / 复用
+                            </div>
+                            <div className="mt-0.5 font-semibold text-success">
+                              {(Array.isArray(coverageObj.completed)
+                                ? coverageObj.completed.length
+                                : 0) +
+                                (Array.isArray(coverageObj.reused)
+                                  ? coverageObj.reused.length
+                                  : 0)}
+                            </div>
+                          </div>
+                          <div className="rounded border border-border px-2.5 py-2">
+                            <div className="text-[11px] text-muted">失败</div>
+                            <div className="mt-0.5 font-semibold text-danger">
+                              {Array.isArray(coverageObj.failed)
+                                ? coverageObj.failed.length
+                                : 0}
+                            </div>
+                          </div>
+                          <div className="rounded border border-border px-2.5 py-2">
+                            <div className="text-[11px] text-muted">豁免</div>
+                            <div className="mt-0.5 font-semibold text-muted">
+                              {Array.isArray(coverageObj.waived)
+                                ? coverageObj.waived.length
+                                : 0}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-muted">尚无 OCR 覆盖结果</p>
+                      )}
+                    </CardContent>
+                  </Card>
+                  <JobRecoveryPanel
+                    canEdit={session.canEdit}
+                    canOperate={session.canOperate}
+                    jobId={jobId}
+                    sourceAttempt={attempts}
+                  />
 
-              {/* 故障诊断卡片（部分完成/失败） */}
-              {failureAnalysis ? (
-                <Card className="border-warning/40">
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">故障原因分析</CardTitle>
+                  {failureAnalysis ? (
+                    <details className="rounded-md border border-border bg-secondary/35">
+                      <summary className="cursor-pointer px-4 py-2.5 text-sm">
+                        初审失败诊断
+                      </summary>
+                      <div className="space-y-1.5 px-4 pb-3 text-xs">
+                        {failureAnalysis.summary ? (
+                          <p className="font-medium">
+                            {String(failureAnalysis.summary)}
+                          </p>
+                        ) : null}
+                        {failureAnalysis.suggestion ? (
+                          <p className="text-muted">
+                            处置建议：{String(failureAnalysis.suggestion)}
+                          </p>
+                        ) : null}
+                      </div>
+                    </details>
+                  ) : null}
+                </div>
+                <div className="space-y-3">
+                  <Card id="job-cost" className="rounded-lg p-5">
+                    <CardHeader className="pb-3">
+                      <CardTitle className="text-base">
+                        初审用量与费用
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-3 text-xs">
+                      <dl className="space-y-2">
+                        {[
+                          [
+                            '输入 Token',
+                            knownTokens?.input_tokens ?? usageObj?.input_tokens,
+                          ],
+                          [
+                            '输出 Token',
+                            knownTokens?.output_tokens ??
+                              usageObj?.output_tokens,
+                          ],
+                          [
+                            '合计 Token',
+                            knownTokens?.total_tokens ?? usageObj?.total_tokens,
+                          ],
+                        ].map(([label, value]) => (
+                          <div
+                            className="flex items-center justify-between gap-3"
+                            key={String(label)}
+                          >
+                            <dt className="text-muted">{String(label)}</dt>
+                            <dd className="text-sm font-bold tabular-nums">
+                              {typeof value === 'number'
+                                ? value.toLocaleString('zh-CN')
+                                : '—'}
+                            </dd>
+                          </div>
+                        ))}
+                        <div className="flex items-center justify-between gap-3">
+                          <dt className="text-muted">预估费用</dt>
+                          <dd className="text-xl font-bold tabular-nums">
+                            {estimatedCost ||
+                              String(
+                                usageObj?.cost_display ??
+                                  usageObj?.estimated_cost ??
+                                  '—',
+                              )}
+                          </dd>
+                        </div>
+                      </dl>
+                      {initialUsage && !initialUsage.cost_complete ? (
+                        <p className="text-muted">部分初审尝试费用未知。</p>
+                      ) : estimatedCost ? (
+                        <p className="text-muted">
+                          按本次评审开始时的输入、输出单价估算，实际账单可能含缓存、阶梯价或其他计费项。
+                        </p>
+                      ) : null}
+                    </CardContent>
+                  </Card>
+                  <Card id="job-notifications">
+                    <CardHeader>
+                      <CardTitle className="text-sm">飞书通知投递</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          variant={
+                            delivery?.status === 'sent'
+                              ? 'success'
+                              : delivery?.status === 'failed'
+                                ? 'destructive'
+                                : 'secondary'
+                          }
+                        >
+                          {deliveryLabel}
+                        </Badge>
+                        <span className="text-muted">
+                          尝试 {String(delivery?.attempts ?? 0)} 次
+                        </span>
+                        {delivery?.sent_at ? (
+                          <span className="text-muted">
+                            {formatTime(delivery.sent_at)}
+                          </span>
+                        ) : null}
+                      </div>
+                      {delivery?.error ? (
+                        <p className="text-danger">{String(delivery.error)}</p>
+                      ) : null}
+                    </CardContent>
+                  </Card>
+
+                  <details className="rounded-md border border-border bg-secondary/35">
+                    <summary className="cursor-pointer px-4 py-2.5 text-sm">
+                      耗时、范围与逐次执行
+                    </summary>
+                    <div className="space-y-3 p-2">
+                      {/* 执行耗时与用量总览（6 项网格） */}
+                      <Card>
+                        <CardHeader className="pb-2">
+                          <CardTitle className="text-sm">
+                            执行事实与阶段耗时
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
+                          <div className="rounded-lg border border-border px-3 py-2">
+                            <div className="text-[11px] text-muted">
+                              首次排队
+                            </div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {typeof timing?.first_queue_seconds === 'number'
+                                ? `${timing.first_queue_seconds.toFixed(1)}s`
+                                : '—'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-border px-3 py-2">
+                            <div className="text-[11px] text-muted">
+                              本次执行
+                            </div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {typeof timing?.execution_seconds === 'number'
+                                ? `${timing.execution_seconds.toFixed(1)}s`
+                                : '—'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-border px-3 py-2">
+                            <div className="text-[11px] text-muted">
+                              累计执行
+                            </div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {typeof timing?.cumulative_execution_seconds ===
+                              'number'
+                                ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
+                                : '—'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-border px-3 py-2">
+                            <div className="text-[11px] text-muted">
+                              端到端耗时
+                            </div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {typeof timing?.total_elapsed_seconds === 'number'
+                                ? `${timing.total_elapsed_seconds.toFixed(1)}s`
+                                : '—'}
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-border px-3 py-2">
+                            <div className="text-[11px] text-muted">
+                              总尝试次数
+                            </div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {attempts} 次
+                            </div>
+                          </div>
+                          <div className="rounded-lg border border-border px-3 py-2">
+                            <div className="text-[11px] text-muted">
+                              执行状态
+                            </div>
+                            <div className="mt-0.5 font-semibold text-foreground">
+                              {statusMeta.label}
+                            </div>
+                          </div>
+                        </CardContent>
+                      </Card>
+
+                      <Card>
+                        <CardHeader>
+                          <CardTitle className="text-sm">
+                            执行尝试时间线
+                          </CardTitle>
+                        </CardHeader>
+                        <CardContent className="space-y-2 text-xs">
+                          {attemptRecords.length === 0 ? (
+                            <p className="text-muted">
+                              当前共执行 {attempts} 次尝试。
+                            </p>
+                          ) : (
+                            attemptRecords.map((rec, idx) => {
+                              const stageTimings =
+                                rec.stage_timings &&
+                                typeof rec.stage_timings === 'object'
+                                  ? (rec.stage_timings as Record<
+                                      string,
+                                      unknown
+                                    >)
+                                  : null;
+                              const durationSec =
+                                typeof rec.duration_seconds === 'number'
+                                  ? rec.duration_seconds
+                                  : typeof rec.execution_seconds === 'number'
+                                    ? rec.execution_seconds
+                                    : null;
+                              return (
+                                <div
+                                  className="space-y-1.5 rounded-lg border border-border px-3 py-2"
+                                  key={String(rec.attempt ?? idx)}
+                                >
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-medium text-foreground">
+                                      第 {String(rec.attempt ?? idx + 1)} 次 ·{' '}
+                                      {String(rec.status ?? '—')}
+                                      {durationSec !== null
+                                        ? ` · ${durationSec.toFixed(1)}s`
+                                        : ''}
+                                    </span>
+                                    <span className="text-muted">
+                                      {formatTime(
+                                        rec.finished_at ?? rec.started_at,
+                                      )}
+                                    </span>
+                                  </div>
+                                  {stageTimings ? (
+                                    <div className="flex flex-wrap gap-2 text-[11px] text-muted">
+                                      {Object.entries(stageTimings)
+                                        .filter(
+                                          ([, val]) => typeof val === 'number',
+                                        )
+                                        .map(([k, val]) => (
+                                          <span key={k}>
+                                            {FAILURE_STAGE_LABELS[k] ?? k}：
+                                            {Number(val).toFixed(1)}s
+                                          </span>
+                                        ))}
+                                    </div>
+                                  ) : null}
+                                  {typeof rec.next_retry_at === 'string' &&
+                                  rec.next_retry_at ? (
+                                    <p className="text-[11px] text-warning">
+                                      计划重试时间：
+                                      {formatTime(rec.next_retry_at)}
+                                    </p>
+                                  ) : null}
+                                  {typeof rec.error === 'string' &&
+                                  rec.error ? (
+                                    <p className="text-[11px] text-danger">
+                                      {rec.error}
+                                    </p>
+                                  ) : null}
+                                </div>
+                              );
+                            })
+                          )}
+                          {typeof job.correlation_id === 'string' &&
+                          job.correlation_id ? (
+                            <p className="pt-1 text-muted">
+                              诊断 ID：
+                              <code className="font-mono">
+                                {job.correlation_id}
+                              </code>
+                            </p>
+                          ) : null}
+                        </CardContent>
+                      </Card>
+                    </div>
+                  </details>
+                </div>
+              </div>
+              {/* GitLab 行内评论发布记录 */}
+              {publications.length > 0 || session.canOperate ? (
+                <Card>
+                  <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+                    <CardTitle className="text-sm">
+                      GitLab 行内评论发布（{publications.length}）
+                    </CardTitle>
+                    {session.canOperate ? (
+                      <Button
+                        disabled={preparePubs.isPending}
+                        onClick={() => preparePubs.mutate(jobId)}
+                        size="sm"
+                        variant="outline"
+                      >
+                        {preparePubs.isPending ? '准备中…' : '重新准备发布'}
+                      </Button>
+                    ) : null}
                   </CardHeader>
-                  <CardContent className="space-y-1.5 text-xs">
-                    {failureAnalysis.summary ? (
-                      <p className="font-medium text-foreground">
-                        {String(failureAnalysis.summary)}
+                  <CardContent>
+                    {publications.length === 0 ? (
+                      <p className="text-xs text-muted">
+                        暂无 GitLab 行内发布记录。
                       </p>
-                    ) : null}
-                    {failureAnalysis.suggestion ? (
-                      <p className="text-muted">
-                        处置建议：{String(failureAnalysis.suggestion)}
-                      </p>
-                    ) : null}
+                    ) : (
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>ID</TableHead>
+                            <TableHead>文件 / 行号</TableHead>
+                            <TableHead>状态</TableHead>
+                            <TableHead>错误</TableHead>
+                            <TableHead className="text-right">操作</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {publications.map((pub, idx) => {
+                            const pubId = Number(pub.id ?? idx);
+                            const pubStatus = String(pub.status ?? 'unknown');
+                            return (
+                              <TableRow key={pubId}>
+                                <TableCell className="font-mono text-xs">
+                                  #{pubId}
+                                </TableCell>
+                                <TableCell className="font-mono text-xs">
+                                  {String(pub.file_path ?? pub.path ?? '—')}
+                                  {pub.line ? `:${String(pub.line)}` : ''}
+                                </TableCell>
+                                <TableCell>
+                                  <Badge
+                                    variant={
+                                      pubStatus === 'sent' ||
+                                      pubStatus === 'published'
+                                        ? 'success'
+                                        : pubStatus === 'failed'
+                                          ? 'destructive'
+                                          : 'secondary'
+                                    }
+                                  >
+                                    {pubStatus === 'sent' ||
+                                    pubStatus === 'published'
+                                      ? '已发布'
+                                      : pubStatus === 'failed'
+                                        ? '发布失败'
+                                        : pubStatus}
+                                  </Badge>
+                                </TableCell>
+                                <TableCell className="text-xs text-danger">
+                                  {String(pub.error ?? '')}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                  {session.canOperate &&
+                                  pubStatus === 'failed' ? (
+                                    <Button
+                                      disabled={retryPub.isPending}
+                                      onClick={() =>
+                                        retryPub.mutate({
+                                          jobId,
+                                          publicationId: pubId,
+                                        })
+                                      }
+                                      size="sm"
+                                      variant="outline"
+                                    >
+                                      重试
+                                    </Button>
+                                  ) : null}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    )}
                   </CardContent>
                 </Card>
               ) : null}
-
-              {/* 模型用量与覆盖情况双卡 */}
-              <div
-                className="grid grid-cols-1 gap-4 lg:grid-cols-2"
-                id="job-cost"
-              >
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">模型用量与费用</CardTitle>
-                  </CardHeader>
-                  <CardContent className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
-                    <div className="rounded border border-border px-2.5 py-2">
-                      <div className="text-[11px] text-muted">输入 Token</div>
-                      <div className="mt-0.5 font-semibold text-foreground">
-                        {usageObj?.input_tokens != null
-                          ? Number(usageObj.input_tokens).toLocaleString(
-                              'zh-CN',
-                            )
-                          : '—'}
-                      </div>
-                    </div>
-                    <div className="rounded border border-border px-2.5 py-2">
-                      <div className="text-[11px] text-muted">输出 Token</div>
-                      <div className="mt-0.5 font-semibold text-foreground">
-                        {usageObj?.output_tokens != null
-                          ? Number(usageObj.output_tokens).toLocaleString(
-                              'zh-CN',
-                            )
-                          : '—'}
-                      </div>
-                    </div>
-                    <div className="rounded border border-border px-2.5 py-2">
-                      <div className="text-[11px] text-muted">总 Token</div>
-                      <div className="mt-0.5 font-semibold text-foreground">
-                        {usageObj?.total_tokens != null
-                          ? Number(usageObj.total_tokens).toLocaleString(
-                              'zh-CN',
-                            )
-                          : '—'}
-                      </div>
-                    </div>
-                    <div className="rounded border border-border px-2.5 py-2">
-                      <div className="text-[11px] text-muted">费用估算</div>
-                      <div className="mt-0.5 font-semibold text-foreground">
-                        {usageObj?.cost_display
-                          ? String(usageObj.cost_display)
-                          : usageObj?.estimated_cost != null
-                            ? String(usageObj.estimated_cost)
-                            : '—'}
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">
-                      {effectiveDoc ? '初审覆盖情况（保留原记录）' : '覆盖情况'}
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="text-xs">
-                    {coverageObj ? (
-                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                        <div className="rounded border border-border px-2.5 py-2">
-                          <div className="text-[11px] text-muted">选中文件</div>
-                          <div className="mt-0.5 font-semibold text-foreground">
-                            {Array.isArray(coverageObj.selected)
-                              ? coverageObj.selected.length
-                              : 0}
-                          </div>
-                        </div>
-                        <div className="rounded border border-border px-2.5 py-2">
-                          <div className="text-[11px] text-muted">
-                            完成 / 复用
-                          </div>
-                          <div className="mt-0.5 font-semibold text-success">
-                            {(Array.isArray(coverageObj.completed)
-                              ? coverageObj.completed.length
-                              : 0) +
-                              (Array.isArray(coverageObj.reused)
-                                ? coverageObj.reused.length
-                                : 0)}
-                          </div>
-                        </div>
-                        <div className="rounded border border-border px-2.5 py-2">
-                          <div className="text-[11px] text-muted">失败</div>
-                          <div className="mt-0.5 font-semibold text-danger">
-                            {Array.isArray(coverageObj.failed)
-                              ? coverageObj.failed.length
-                              : 0}
-                          </div>
-                        </div>
-                        <div className="rounded border border-border px-2.5 py-2">
-                          <div className="text-[11px] text-muted">豁免</div>
-                          <div className="mt-0.5 font-semibold text-muted">
-                            {Array.isArray(coverageObj.waived)
-                              ? coverageObj.waived.length
-                              : 0}
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-muted">尚无 OCR 覆盖结果</p>
-                    )}
-                  </CardContent>
-                </Card>
-              </div>
-
-              <JobRecoveryPanel
-                canEdit={session.canEdit}
-                canOperate={session.canOperate}
-                jobId={jobId}
-                sourceAttempt={attempts}
-              />
-
-              <div
-                className="grid grid-cols-1 gap-4 lg:grid-cols-2"
-                id="job-notifications"
-              >
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-sm">飞书通知投递</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-2 text-xs">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge
-                        variant={
-                          delivery?.status === 'sent'
-                            ? 'success'
-                            : delivery?.status === 'failed'
-                              ? 'destructive'
-                              : 'secondary'
-                        }
-                      >
-                        {String(delivery?.status ?? '未创建')}
-                      </Badge>
-                      <span className="text-muted">
-                        尝试 {String(delivery?.attempts ?? 0)} 次
-                      </span>
-                      {delivery?.sent_at ? (
-                        <span className="text-muted">
-                          {formatTime(delivery.sent_at)}
-                        </span>
-                      ) : null}
-                    </div>
-                    {delivery?.error ? (
-                      <p className="text-danger">{String(delivery.error)}</p>
-                    ) : null}
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-sm">执行尝试时间线</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-2 text-xs">
-                    {attemptRecords.length === 0 ? (
-                      <p className="text-muted">
-                        当前共执行 {attempts} 次尝试。
-                      </p>
-                    ) : (
-                      attemptRecords.map((rec, idx) => {
-                        const stageTimings =
-                          rec.stage_timings &&
-                          typeof rec.stage_timings === 'object'
-                            ? (rec.stage_timings as Record<string, unknown>)
-                            : null;
-                        const durationSec =
-                          typeof rec.duration_seconds === 'number'
-                            ? rec.duration_seconds
-                            : typeof rec.execution_seconds === 'number'
-                              ? rec.execution_seconds
-                              : null;
-                        return (
-                          <div
-                            className="space-y-1.5 rounded-lg border border-border px-3 py-2"
-                            key={String(rec.attempt ?? idx)}
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-medium text-foreground">
-                                第 {String(rec.attempt ?? idx + 1)} 次 ·{' '}
-                                {String(rec.status ?? '—')}
-                                {durationSec !== null
-                                  ? ` · ${durationSec.toFixed(1)}s`
-                                  : ''}
-                              </span>
-                              <span className="text-muted">
-                                {formatTime(rec.finished_at ?? rec.started_at)}
-                              </span>
-                            </div>
-                            {stageTimings ? (
-                              <div className="flex flex-wrap gap-2 text-[11px] text-muted">
-                                {Object.entries(stageTimings)
-                                  .filter(([, val]) => typeof val === 'number')
-                                  .map(([k, val]) => (
-                                    <span key={k}>
-                                      {FAILURE_STAGE_LABELS[k] ?? k}：
-                                      {Number(val).toFixed(1)}s
-                                    </span>
-                                  ))}
-                              </div>
-                            ) : null}
-                            {typeof rec.next_retry_at === 'string' &&
-                            rec.next_retry_at ? (
-                              <p className="text-[11px] text-warning">
-                                计划重试时间：{formatTime(rec.next_retry_at)}
-                              </p>
-                            ) : null}
-                            {typeof rec.error === 'string' && rec.error ? (
-                              <p className="text-[11px] text-danger">
-                                {rec.error}
-                              </p>
-                            ) : null}
-                          </div>
-                        );
-                      })
-                    )}
-                    {typeof job.correlation_id === 'string' &&
-                    job.correlation_id ? (
-                      <p className="pt-1 text-muted">
-                        诊断 ID：
-                        <code className="font-mono">{job.correlation_id}</code>
-                      </p>
-                    ) : null}
-                  </CardContent>
-                </Card>
-              </div>
             </div>
           ) : null}
 

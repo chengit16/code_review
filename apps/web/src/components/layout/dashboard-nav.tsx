@@ -63,6 +63,7 @@ export function isSidebarItemActive(href: string, pathname: string): boolean {
       pathname.startsWith('/jobs') ||
       pathname.startsWith('/findings') ||
       pathname.startsWith('/issues') ||
+      pathname.startsWith('/events') ||
       pathname.startsWith('/premerge')
     );
   }
@@ -84,7 +85,6 @@ export function isSidebarItemActive(href: string, pathname: string): boolean {
   if (href === '/operations') {
     return (
       pathname.startsWith('/operations') ||
-      pathname.startsWith('/events') ||
       pathname.startsWith('/config-history')
     );
   }
@@ -236,7 +236,7 @@ export function DashboardNav() {
         aria-current={active ? 'page' : undefined}
         aria-label={item.label}
         className={cn(
-          'relative flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium transition-colors',
+          'relative flex min-h-[38px] items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium transition-colors',
           showCollapsed && 'justify-center px-0',
           active
             ? 'bg-accent/10 font-semibold text-accent'
@@ -278,7 +278,7 @@ export function DashboardNav() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-surface px-4 py-2.5 lg:hidden">
+      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-surface px-4 py-2 lg:hidden">
         <Link
           className="flex items-center gap-2 font-bold text-foreground"
           href="/"
@@ -286,12 +286,15 @@ export function DashboardNav() {
           <span className="grid size-8 place-items-center rounded-lg border border-accent/40 bg-accent/10 text-accent">
             <ShieldCheck className="size-4" />
           </span>
-          <span className="text-sm">CR 管理台</span>
+          <span className="text-sm leading-tight">
+            CR
+            <span className="block text-xs font-medium text-muted">管理台</span>
+          </span>
         </Link>
         <button
           aria-expanded={mobileOpen}
           aria-label="打开导航"
-          className="inline-flex size-9 items-center justify-center rounded-lg border border-border text-foreground hover:bg-bg"
+          className="inline-flex size-11 items-center justify-center rounded-md border border-input text-muted hover:bg-bg"
           onClick={() => setMobileOpen(true)}
           type="button"
         >
@@ -310,7 +313,7 @@ export function DashboardNav() {
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-dvh shrink-0 flex-col border-r border-border bg-surface px-2.5 pt-4 pb-3.5 text-foreground transition-all lg:sticky lg:top-0 lg:z-10',
+          'fixed inset-y-0 left-0 z-50 flex h-dvh shrink-0 flex-col border-r border-border bg-surface px-2.5 pt-[22px] pb-3.5 text-foreground transition-all lg:sticky lg:top-0 lg:z-10',
           showCollapsed ? 'w-16' : 'w-[212px]',
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
         )}
@@ -341,7 +344,10 @@ export function DashboardNav() {
 
           <button
             aria-label={showCollapsed ? '展开侧边栏' : '收起侧边栏'}
-            className="hidden size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground lg:inline-flex"
+            className={cn(
+              'hidden size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground lg:inline-flex',
+              !showCollapsed && 'mr-2',
+            )}
             onClick={toggleCollapsed}
             title={showCollapsed ? '展开侧边栏' : '收起侧边栏'}
             type="button"
@@ -366,14 +372,14 @@ export function DashboardNav() {
 
         <nav
           aria-label="主导航"
-          className="mt-4 flex flex-1 flex-col gap-0.5 overflow-y-auto"
+          className="mt-[22px] flex flex-1 flex-col gap-0.5 overflow-y-auto"
         >
           <div className="flex flex-col gap-0.5">
             {PRIMARY_LINKS.map(renderItem)}
           </div>
           {isAdmin ? (
             <>
-              <hr className="my-2.5 border-0 border-t border-border" />
+              <hr className="mx-2 my-2.5 border-0 border-t border-border" />
               <div className="flex flex-col gap-0.5">
                 {MANAGEMENT_LINKS.map(renderItem)}
               </div>

@@ -39,10 +39,11 @@ export const legacyAuditLogsQuery = (
 ) =>
   queryOptions({
     queryKey: [...auditLogsKeys.legacy(), JSON.stringify(filter)] as const,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data, error } = await listAuditLogsApiAuditLogsGet({
         client,
         query: filter,
+        signal,
       });
       if (error !== undefined || data === undefined) {
         throw error ?? new Error('存量审计日志响应为空');

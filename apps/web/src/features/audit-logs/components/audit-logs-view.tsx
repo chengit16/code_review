@@ -1,14 +1,15 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, RotateCcw } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -17,405 +18,337 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { legacyAuditLogsQuery, v2AuditEventsQuery } from '../api/queries';
+import { parseProblemDetails } from '@/lib/api';
+import { legacyAuditLogsQuery } from '../api/queries';
 
-const CATEGORIES = [
-  { value: '', label: '全部分类' },
-  { value: 'auth', label: '登录与权限' },
-  { value: 'gate', label: '合并门禁' },
-  { value: 'feedback', label: '反馈与问题' },
-  { value: 'review', label: '评审执行' },
-  { value: 'config', label: '配置变更' },
-] as const;
-
-const OUTCOME_LABELS: Record<
-  string,
-  {
-    label: string;
-    variant: 'success' | 'warning' | 'destructive' | 'secondary';
-  }
-> = {
-  success: { label: '成功', variant: 'success' },
-  failed: { label: '失败', variant: 'destructive' },
-  http_401: { label: '未认证 (401)', variant: 'warning' },
-  http_403: { label: '无权限 (403)', variant: 'warning' },
-  http_404: { label: '不存在 (404)', variant: 'secondary' },
-  http_409: { label: '状态冲突 (409)', variant: 'warning' },
-  http_422: { label: '参数校验失败 (422)', variant: 'warning' },
-  http_500: { label: '服务异常 (500)', variant: 'destructive' },
+const CATEGORIES = {
+  '': '全部类型',
+  auth: '登录认证',
+  gate: '门禁操作',
+  feedback: '评审反馈',
+  review: '评审任务',
+  config: '系统配置',
 };
 
-/** 操作日志与 v2 审计双视角面板：对齐 8781 平台操作日志 5 类目、结果枚举、时间区间与 v2 审计视角。 */
-export function AuditLogsView() {
-  const [category, setCategory] = useState('');
-  const [outcome, setOutcome] = useState('');
-  const [actor, setActor] = useState('');
-  const [since, setSince] = useState('');
-  const [until, setUntil] = useState('');
-  const [q, setQ] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+const ROLES: Record<string, string> = {
+  admin: '管理员',
+  reviewer: '普通研发',
+  reader: '只读',
+};
 
-  const v2Query = useQuery(v2AuditEventsQuery());
-  const legacyQuery = useQuery(
+const OUTCOMES: Record<string, string> = {
+  success: '成功',
+  failed: '失败',
+  http_401: '认证失败',
+  http_403: '无权限',
+  http_404: '对象不存在',
+  http_409: '状态冲突',
+  http_422: '参数无效',
+};
+
+function utcBoundary(value: string, endOfDay = false) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(`${value}T${endOfDay ? '23:59:59' : '00:00:00'}`);
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toISOString().slice(0, 19).replace('T', ' ');
+}
+
+function formatAuditTime(value: string | null | undefined) {
+  if (!value) return '—';
+  const time = new Date(
+    value.includes('T') ? value : `${value.replace(' ', 'T')}Z`,
+  );
+  return Number.isNaN(time.getTime())
+    ? value
+    : time.toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+}
+
+const SELECT_CLASS =
+  'h-9 rounded-lg border border-input bg-surface px-2.5 text-xs';
+
+export function AuditLogsView() {
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const q = params.get('audit_q') ?? '';
+  const actor = params.get('audit_actor') ?? '';
+  const category = params.get('audit_category') ?? '';
+  const outcome = params.get('audit_outcome') ?? '';
+  const from = params.get('audit_from') ?? '';
+  const to = params.get('audit_to') ?? '';
+  const rawPage = Number(params.get('audit_page'));
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+  const rawSize = Number(params.get('audit_page_size'));
+  const pageSize = [25, 50, 100].includes(rawSize) ? rawSize : 25;
+
+  const [searchDraft, setSearchDraft] = useState(q);
+  const [dateError, setDateError] = useState('');
+  useEffect(() => setSearchDraft(q), [q]);
+
+  const query = useQuery(
     legacyAuditLogsQuery({
       page,
       page_size: pageSize,
+      ...(q ? { q } : {}),
+      ...(actor ? { actor } : {}),
       ...(category ? { category } : {}),
       ...(outcome ? { outcome } : {}),
-      ...(actor.trim() ? { actor: actor.trim() } : {}),
-      ...(since ? { since } : {}),
-      ...(until ? { until } : {}),
-      ...(q.trim() ? { q: q.trim() } : {}),
+      ...(from ? { since: utcBoundary(from) } : {}),
+      ...(to ? { until: utcBoundary(to, true) } : {}),
     }),
   );
+  const actors = [...new Set([...(query.data?.actors ?? []), actor])].filter(
+    Boolean,
+  );
+  const hasFilters = Boolean(
+    q || actor || category || outcome || from || to || dateError,
+  );
 
-  const v2Items = v2Query.data?.items ?? [];
-  const legacyItems = legacyQuery.data?.items ?? [];
-  const legacyTotal = legacyQuery.data?.total ?? legacyItems.length;
-  const legacyTotalPages = Math.max(1, Math.ceil(legacyTotal / pageSize));
+  function update(filter: Record<string, string>) {
+    const next = new URLSearchParams(window.location.search);
+    if (!('page' in filter)) next.delete('audit_page');
+    for (const [key, value] of Object.entries(filter)) {
+      if (value) next.set(`audit_${key}`, value);
+      else next.delete(`audit_${key}`);
+    }
+    const search = next.toString();
+    window.history.pushState(
+      null,
+      '',
+      search ? `${pathname}?${search}` : pathname,
+    );
+  }
+
+  function updateDate(field: 'from' | 'to', value: string) {
+    const current = new URLSearchParams(window.location.search);
+    const first = field === 'from' ? value : current.get('audit_from');
+    const last = field === 'to' ? value : current.get('audit_to');
+    if (first && last && first > last) {
+      setDateError('开始日期不能晚于结束日期');
+      return;
+    }
+    setDateError('');
+    update({ [field]: value });
+  }
 
   return (
-    <Tabs defaultValue="legacy">
+    <Card className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <TabsList>
-          <TabsTrigger value="legacy">
-            平台操作日志（{legacyTotal}）
-          </TabsTrigger>
-          <TabsTrigger value="v2">
-            v2 控制面审计（{v2Items.length}）
-          </TabsTrigger>
-        </TabsList>
-        <div className="flex items-center gap-2">
-          <Button asChild size="sm" variant="outline">
-            <Link href="/config-history">配置历史与回滚</Link>
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            update({ q: searchDraft.trim() });
+          }}
+        >
+          <select
+            aria-label="操作类型"
+            className={SELECT_CLASS}
+            onChange={(event) => update({ category: event.target.value })}
+            value={category}
+          >
+            {Object.entries(CATEGORIES).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="操作人"
+            className={SELECT_CLASS}
+            onChange={(event) => update({ actor: event.target.value })}
+            value={actor}
+          >
+            <option value="">全部操作人</option>
+            {actors.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="操作结果"
+            className={SELECT_CLASS}
+            onChange={(event) => update({ outcome: event.target.value })}
+            value={outcome}
+          >
+            <option value="">全部结果</option>
+            <option value="success">成功</option>
+            <option value="failed">失败</option>
+          </select>
+          <Input
+            aria-label="开始日期"
+            className="h-9 w-34 text-xs"
+            onChange={(event) => updateDate('from', event.target.value)}
+            type="date"
+            value={from}
+          />
+          <Input
+            aria-label="结束日期"
+            className="h-9 w-34 text-xs"
+            onChange={(event) => updateDate('to', event.target.value)}
+            type="date"
+            value={to}
+          />
+          <Input
+            aria-label="搜索操作日志"
+            className="h-9 w-44 text-xs"
+            onChange={(event) => setSearchDraft(event.target.value)}
+            placeholder="搜索操作人、动作或 IP"
+            value={searchDraft}
+          />
+          <Button size="sm" type="submit" variant="outline">
+            搜索
           </Button>
+        </form>
+        <div className="flex items-center gap-2">
+          {hasFilters ? (
+            <Button
+              onClick={() => {
+                setDateError('');
+                setSearchDraft('');
+                update({
+                  q: '',
+                  actor: '',
+                  category: '',
+                  outcome: '',
+                  from: '',
+                  to: '',
+                });
+              }}
+              size="sm"
+              type="button"
+              variant="outline"
+            >
+              <RotateCcw className="size-3.5" />
+              重置
+            </Button>
+          ) : null}
           <Button
-            onClick={() => {
-              void v2Query.refetch();
-              void legacyQuery.refetch();
-            }}
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
             size="sm"
+            type="button"
             variant="outline"
           >
-            <RefreshCw className="mr-1.5 size-3.5" />
+            <RefreshCw className="size-3.5" />
             刷新
           </Button>
         </div>
       </div>
-
-      {/* Tab 1: v2 控制面持久化审计 */}
-      <TabsContent className="pt-3" value="v2">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">v2 控制面审计记录</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {v2Query.isPending ? (
-              <Skeleton className="h-24 w-full" />
-            ) : v2Items.length === 0 ? (
-              <p className="py-6 text-center text-xs text-muted">
-                暂无 v2 审计记录。
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>请求 ID</TableHead>
-                      <TableHead>操作人</TableHead>
-                      <TableHead>请求方法与路径</TableHead>
-                      <TableHead>状态码</TableHead>
-                      <TableHead>耗时</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {v2Items.map((item) => (
-                      <TableRow key={item.id}>
-                        <TableCell className="font-mono text-xs text-muted">
-                          {item.requestId}
-                        </TableCell>
-                        <TableCell className="text-xs font-medium">
-                          {item.actorId ?? 'anonymous'}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs">
-                          <Badge className="mr-1.5" variant="outline">
-                            {item.method}
-                          </Badge>
-                          {item.path}
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              item.statusCode < 400 ? 'success' : 'destructive'
-                            }
-                          >
-                            {item.statusCode}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted">
-                          {item.durationMs}ms
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </TabsContent>
-
-      {/* Tab 2: 存量 8781 全量操作日志 */}
-      <TabsContent className="pt-3" value="legacy">
-        <Card>
-          <CardContent className="space-y-4 pt-5">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="操作分类"
-                className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
-                onChange={(e) => {
-                  setCategory(e.target.value);
-                  setPage(1);
-                }}
-                value={category}
+      {dateError ? (
+        <p className="text-sm text-danger" role="alert">
+          {dateError}
+        </p>
+      ) : null}
+      {query.isError ? (
+        <p className="text-sm text-danger" role="alert">
+          {parseProblemDetails(query.error).message}
+        </p>
+      ) : null}
+      <Table aria-busy={query.isFetching} className="min-w-168">
+        <TableHeader>
+          <TableRow>
+            <TableHead>时间</TableHead>
+            <TableHead>操作人</TableHead>
+            <TableHead>操作</TableHead>
+            <TableHead>结果</TableHead>
+            <TableHead>对象</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {query.data?.items.map((item) => {
+            const result = item.outcome || 'failed';
+            const outcomeLabel =
+              OUTCOMES[result] ??
+              (result.startsWith('http_5') ? '服务异常' : result);
+            const actorDisplay = item.actor_name || item.actor || '匿名';
+            const role = item.actor_role ? ROLES[item.actor_role] : undefined;
+            const objectLabel = item.object_type_label ?? item.object_type;
+            const object =
+              objectLabel && item.object_id != null
+                ? `${objectLabel} #${item.object_id}`
+                : objectLabel;
+            const target = item.target_path;
+            const action = item.action_label || item.action || '—';
+            return (
+              <TableRow key={item.id ?? `${item.created_at}-${action}`}>
+                <TableCell className="whitespace-nowrap text-xs">
+                  {formatAuditTime(item.created_at)}
+                </TableCell>
+                <TableCell className="text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                    {actorDisplay}
+                    {role ? <Badge variant="outline">{role}</Badge> : null}
+                  </div>
+                  {item.client_ip ? (
+                    <div className="font-mono text-muted">{item.client_ip}</div>
+                  ) : null}
+                </TableCell>
+                <TableCell className="text-xs">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {item.category_label ? (
+                      <Badge variant="outline">{item.category_label}</Badge>
+                    ) : null}
+                    <span>{action}</span>
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={result === 'success' ? 'success' : 'warning'}>
+                    {outcomeLabel}
+                  </Badge>
+                </TableCell>
+                <TableCell className="text-xs">
+                  <div className="flex flex-wrap items-baseline gap-x-2">
+                    {object && target && /^\/(?![\\/])/.test(target) ? (
+                      <Link
+                        className="text-accent hover:underline"
+                        href={target}
+                      >
+                        {object}
+                      </Link>
+                    ) : (
+                      object
+                    )}
+                    {item.summary ? (
+                      <span className="text-muted">{item.summary}</span>
+                    ) : null}
+                    {!object && !item.summary ? '—' : null}
+                  </div>
+                </TableCell>
+              </TableRow>
+            );
+          })}
+          {!query.data?.items.length ? (
+            <TableRow>
+              <TableCell
+                className="py-8 text-center text-sm text-muted"
+                colSpan={5}
               >
-                {CATEGORIES.map((c) => (
-                  <option key={c.value || 'all'} value={c.value}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="执行结果"
-                className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
-                onChange={(e) => {
-                  setOutcome(e.target.value);
-                  setPage(1);
-                }}
-                value={outcome}
-              >
-                <option value="">全部结果</option>
-                <option value="success">成功</option>
-                <option value="failed">失败</option>
-              </select>
-
-              <Input
-                aria-label="操作人筛选"
-                className="h-9 w-32 text-xs"
-                onChange={(e) => {
-                  setActor(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="操作人"
-                value={actor}
-              />
-
-              <Input
-                aria-label="开始日期"
-                className="h-9 w-36 text-xs"
-                onChange={(e) => {
-                  setSince(e.target.value);
-                  setPage(1);
-                }}
-                type="date"
-                value={since}
-              />
-
-              <Input
-                aria-label="结束日期"
-                className="h-9 w-36 text-xs"
-                onChange={(e) => {
-                  setUntil(e.target.value);
-                  setPage(1);
-                }}
-                type="date"
-                value={until}
-              />
-
-              <Input
-                aria-label="关键字筛选"
-                className="h-9 w-48 text-xs"
-                onChange={(e) => {
-                  setQ(e.target.value);
-                  setPage(1);
-                }}
-                placeholder="搜索动作、对象或详情…"
-                value={q}
-              />
-
-              <select
-                aria-label="每页条数"
-                className="h-9 rounded-lg border border-input bg-surface px-2 text-xs"
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
-                value={String(pageSize)}
-              >
-                {[25, 50, 100].map((s) => (
-                  <option key={s} value={String(s)}>
-                    {s} 条/页
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {legacyQuery.isPending ? (
-              <Skeleton className="h-24 w-full" />
-            ) : legacyItems.length === 0 ? (
-              <p className="py-8 text-center text-xs text-muted">
-                当前筛选条件下暂无平台操作日志。
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>时间</TableHead>
-                      <TableHead>操作人 / 来源</TableHead>
-                      <TableHead>分类与动作</TableHead>
-                      <TableHead>对象与摘要</TableHead>
-                      <TableHead>结果</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {legacyItems.map((item) => {
-                      const rec = item as Record<string, unknown>;
-                      const outcomeKey = String(rec.outcome ?? 'success');
-                      const outcomeMeta = OUTCOME_LABELS[outcomeKey] ?? {
-                        label: outcomeKey,
-                        variant:
-                          outcomeKey === 'success'
-                            ? ('success' as const)
-                            : ('destructive' as const),
-                      };
-                      const actorDisplay = String(
-                        rec.actor_name ?? rec.actor ?? '系统',
-                      );
-                      const actorRole =
-                        typeof rec.actor_role === 'string' && rec.actor_role
-                          ? rec.actor_role
-                          : null;
-                      const clientIp =
-                        typeof rec.client_ip === 'string' && rec.client_ip
-                          ? rec.client_ip
-                          : null;
-                      const categoryLabel = String(
-                        rec.category_label ?? rec.category ?? '',
-                      );
-                      const actionLabel = String(
-                        rec.action_label ?? rec.action ?? '—',
-                      );
-                      const objectTypeLabel = String(
-                        rec.object_type_label ?? rec.object_type ?? '',
-                      );
-                      const objectId =
-                        rec.object_id != null && String(rec.object_id) !== ''
-                          ? `#${String(rec.object_id)}`
-                          : '';
-                      const summaryText = String(rec.summary ?? '');
-                      const targetPath =
-                        typeof rec.target_path === 'string' &&
-                        rec.target_path.startsWith('/')
-                          ? rec.target_path
-                          : null;
-                      return (
-                        <TableRow
-                          key={String(
-                            rec.id ??
-                              `${String(rec.created_at ?? '')}-${String(rec.action ?? '')}`,
-                          )}
-                        >
-                          <TableCell className="whitespace-nowrap text-xs text-muted">
-                            {String(rec.created_at ?? '—')}
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            <div className="font-medium text-foreground">
-                              {actorDisplay}
-                              {actorRole ? (
-                                <span className="ml-1.5 text-[11px] font-normal text-muted">
-                                  ({actorRole})
-                                </span>
-                              ) : null}
-                            </div>
-                            {clientIp ? (
-                              <div className="font-mono text-[11px] text-muted">
-                                {clientIp}
-                              </div>
-                            ) : null}
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            {categoryLabel ? (
-                              <Badge className="mr-1.5" variant="outline">
-                                {categoryLabel}
-                              </Badge>
-                            ) : null}
-                            <span className="font-medium text-foreground">
-                              {actionLabel}
-                            </span>
-                          </TableCell>
-                          <TableCell className="text-xs">
-                            {objectTypeLabel || objectId ? (
-                              <div className="font-medium text-foreground">
-                                {objectTypeLabel} {objectId}
-                              </div>
-                            ) : null}
-                            {summaryText ? (
-                              <div className="text-muted">{summaryText}</div>
-                            ) : null}
-                            {targetPath ? (
-                              <Link
-                                className="font-mono text-[11px] text-accent hover:underline"
-                                href={targetPath}
-                              >
-                                {targetPath}
-                              </Link>
-                            ) : null}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={outcomeMeta.variant}>
-                              {outcomeMeta.label}
-                            </Badge>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between border-t border-border pt-3 text-xs text-muted">
-              <span>
-                共 {legacyTotal} 条 · 第 {page} / {legacyTotalPages} 页
-              </span>
-              <div className="flex gap-2">
-                <Button
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  size="sm"
-                  variant="outline"
-                >
-                  上一页
-                </Button>
-                <Button
-                  disabled={page >= legacyTotalPages}
-                  onClick={() =>
-                    setPage((p) => Math.min(legacyTotalPages, p + 1))
-                  }
-                  size="sm"
-                  variant="outline"
-                >
-                  下一页
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </TabsContent>
-    </Tabs>
+                {query.isPending
+                  ? '正在读取操作日志…'
+                  : query.isError
+                    ? '无法读取操作日志'
+                    : '暂无匹配记录'}
+              </TableCell>
+            </TableRow>
+          ) : null}
+        </TableBody>
+      </Table>
+      <ListPagination
+        disabled={!query.isSuccess || query.isFetching}
+        label="操作日志分页"
+        onPage={(value) => update({ page: String(value) })}
+        onPageSize={(value) => update({ page_size: String(value) })}
+        page={page}
+        pageSize={pageSize}
+        total={query.isSuccess ? query.data.total : undefined}
+      />
+    </Card>
   );
 }

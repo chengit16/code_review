@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SystemSettingsTabs } from '../components/system-settings-tabs';
@@ -102,8 +102,16 @@ describe('SystemSettingsTabs', () => {
   it('展示四标签系统设置并渲染默认启用评审模型', async () => {
     renderWithQuery(<SystemSettingsTabs />);
 
-    expect(await screen.findByText('生产主模型')).toBeInTheDocument();
-    expect(screen.getByText('默认启用')).toBeInTheDocument();
+    const modelCards = screen.getByRole('region', { name: '评审模型卡片' });
+    expect(
+      await within(modelCards).findByRole('heading', { name: '生产主模型' }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('row', { name: /生产主模型/ })).getByText(
+        '全局默认',
+        { exact: true },
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '飞书通知' })).toBeInTheDocument();
     expect(
       screen.getByRole('tab', { name: '优化反馈联动' }),

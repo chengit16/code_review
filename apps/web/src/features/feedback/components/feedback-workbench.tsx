@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import {
   ExternalLink,
-  ImagePlus,
+  Upload,
   Paperclip,
   Plus,
   RefreshCw,
@@ -13,6 +13,8 @@ import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
+import { cn } from '@/lib/utils';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -72,6 +74,13 @@ const KIND_LABELS: Record<string, string> = {
   optimization: '体验优化',
   feature: '新需求',
 };
+
+const PRIORITY_LABELS = {
+  P0: 'P0 紧急',
+  P1: 'P1 高',
+  P2: 'P2 中',
+  P3: 'P3 低',
+} as const;
 
 const MAX_ATTACHMENTS = 5;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -241,7 +250,16 @@ export function FeedbackWorkbench() {
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / filter.pageSize));
+  const hasFilters = Boolean(
+    filter.status ||
+      filter.priority ||
+      filter.kind ||
+      filter.module ||
+      filter.targetScope ||
+      filter.repositoryId ||
+      filter.q ||
+      filter.mine,
+  );
   const counts = listQuery.data?.status_counts ?? listQuery.data?.counts ?? {};
   const repositories = targetsQuery.data?.repositories ?? [];
 
@@ -366,32 +384,30 @@ export function FeedbackWorkbench() {
           ? 'repository'
           : '';
 
+  function openCreate() {
+    setFormError(null);
+    setCreateOpen(true);
+  }
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex min-h-[70px] flex-wrap items-start justify-between gap-2 border-b border-border pb-5">
         <h1 className="text-2xl font-bold tracking-tight">优化反馈</h1>
-
         <div className="flex items-center gap-2">
           <Button
-            onClick={() => {
-              setFormError(null);
-              setCreateOpen(true);
-            }}
-            size="sm"
-          >
-            <Plus className="mr-1.5 size-4" />
-            提交反馈
-          </Button>
-          <Button
+            className="h-10 bg-surface"
             disabled={listQuery.isFetching}
             onClick={() => void listQuery.refetch()}
-            size="sm"
             variant="outline"
           >
             <RefreshCw
-              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
+              className={cn('size-4', listQuery.isFetching && 'animate-spin')}
             />
             刷新
+          </Button>
+          <Button className="h-10" onClick={openCreate}>
+            <Plus className="size-4" />
+            提交反馈
           </Button>
         </div>
       </div>
@@ -402,13 +418,13 @@ export function FeedbackWorkbench() {
         </div>
       ) : null}
 
-      <Card>
-        <CardContent className="space-y-4 pt-5">
-          <div className="flex flex-wrap items-center gap-1.5">
+      <Card className="rounded-lg p-4">
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-secondary/60 p-1">
             {STATUS_TABS.map((tab) => {
               const count = tab.value
                 ? counts[tab.value]
-                : (counts.total ?? total);
+                : (counts.total ?? counts.all);
               return (
                 <Button
                   aria-pressed={filter.status === tab.value}
@@ -420,15 +436,13 @@ export function FeedbackWorkbench() {
                       else next.delete('status');
                     })
                   }
-                  size="sm"
-                  variant={filter.status === tab.value ? 'default' : 'outline'}
+                  className="h-10 px-4"
+                  variant={filter.status === tab.value ? 'default' : 'ghost'}
                 >
                   {tab.label}
-                  {count !== undefined ? (
-                    <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
-                      {count}
-                    </span>
-                  ) : null}
+                  <span className="ml-1.5 text-xs font-normal opacity-80">
+                    {count ?? '—'}
+                  </span>
                 </Button>
               );
             })}
@@ -444,42 +458,44 @@ export function FeedbackWorkbench() {
               });
             }}
           >
-            <select
-              aria-label="目标项目筛选"
-              className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
-              onChange={(e) => {
-                const v = e.target.value;
-                updateUrl((next) => {
-                  next.delete('page');
-                  next.delete('target_scope');
-                  next.delete('repository_id');
-                  if (v) next.set('target', v);
-                  else next.delete('target');
-                });
-              }}
-              value={currentTargetFilter}
-            >
-              <option value="">全部范围</option>
-              <option value="platform">平台本身</option>
-              <option value="repository">全部业务项目</option>
-              {filter.repositoryId &&
-              !repositories.some(
-                ({ id }) => String(id) === filter.repositoryId,
-              ) ? (
-                <option value={`repo:${filter.repositoryId}`}>
-                  项目 #{filter.repositoryId}
-                </option>
-              ) : null}
-              {repositories.map((repo) => (
-                <option key={repo.id} value={`repo:${repo.id}`}>
-                  业务项目 · {repo.name}
-                </option>
-              ))}
-            </select>
+            {repositories.length > 0 || currentTargetFilter ? (
+              <select
+                aria-label="目标项目筛选"
+                className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
+                onChange={(e) => {
+                  const v = e.target.value;
+                  updateUrl((next) => {
+                    next.delete('page');
+                    next.delete('target_scope');
+                    next.delete('repository_id');
+                    if (v) next.set('target', v);
+                    else next.delete('target');
+                  });
+                }}
+                value={currentTargetFilter}
+              >
+                <option value="">全部范围</option>
+                <option value="platform">平台本身</option>
+                <option value="repository">全部业务项目</option>
+                {filter.repositoryId &&
+                !repositories.some(
+                  ({ id }) => String(id) === filter.repositoryId,
+                ) ? (
+                  <option value={`repo:${filter.repositoryId}`}>
+                    项目 #{filter.repositoryId}
+                  </option>
+                ) : null}
+                {repositories.map((repo) => (
+                  <option key={repo.id} value={`repo:${repo.id}`}>
+                    业务项目 · {repo.name}
+                  </option>
+                ))}
+              </select>
+            ) : null}
 
             <select
               aria-label="优先级筛选"
-              className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+              className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
@@ -489,7 +505,7 @@ export function FeedbackWorkbench() {
               }
               value={filter.priority}
             >
-              <option value="">全部优先级</option>
+              <option value="">优先级</option>
               {FEEDBACK_PRIORITIES.map((p) => (
                 <option key={p} value={p}>
                   {p}
@@ -499,7 +515,7 @@ export function FeedbackWorkbench() {
 
             <select
               aria-label="类型筛选"
-              className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+              className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
@@ -509,7 +525,7 @@ export function FeedbackWorkbench() {
               }
               value={filter.kind}
             >
-              <option value="">全部类型</option>
+              <option value="">类型</option>
               {FEEDBACK_KINDS.map((k) => (
                 <option key={k} value={k}>
                   {KIND_LABELS[k] ?? k}
@@ -519,7 +535,7 @@ export function FeedbackWorkbench() {
 
             <select
               aria-label="模块筛选"
-              className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+              className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
@@ -529,7 +545,7 @@ export function FeedbackWorkbench() {
               }
               value={filter.module}
             >
-              <option value="">全部模块</option>
+              <option value="">模块</option>
               {FEEDBACK_MODULES.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -539,15 +555,19 @@ export function FeedbackWorkbench() {
 
             <Input
               aria-label="搜索反馈"
-              className="h-9 w-48 text-xs"
+              className="h-10 w-65 max-w-full rounded-md border-input bg-surface text-sm"
               onChange={(e) => setKeywordDraft(e.target.value)}
-              placeholder="搜索标题或内容…"
+              placeholder="搜索标题、描述或编号…"
               value={keywordDraft}
             />
 
-            <label className="flex items-center gap-1.5 text-xs text-muted">
+            <Button className="h-10" type="submit" variant="outline">
+              搜索
+            </Button>
+            <label className="flex items-center gap-2 text-sm">
               <input
                 checked={filter.mine}
+                className="size-5 accent-primary"
                 onChange={(e) =>
                   updateUrl((next) => {
                     next.delete('page');
@@ -559,10 +579,6 @@ export function FeedbackWorkbench() {
               />
               仅看我提交的
             </label>
-
-            <Button size="sm" type="submit" variant="secondary">
-              查询
-            </Button>
           </form>
 
           {listQuery.isPending ? (
@@ -575,8 +591,20 @@ export function FeedbackWorkbench() {
               读取优化反馈列表失败。
             </div>
           ) : items.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted">
-              暂无符合条件的优化反馈。
+            <div className="space-y-2 px-4 py-8 text-center sm:py-8">
+              <h2 className="font-semibold">
+                {hasFilters ? '暂无符合条件的优化反馈' : '暂无优化反馈'}
+              </h2>
+              {hasFilters ? null : (
+                <>
+                  <p className="text-muted">
+                    提交评审体验或项目协作中的问题，可在这里跟进处理进度。
+                  </p>
+                  <Button className="mt-1 h-10" onClick={openCreate}>
+                    提交第一条反馈
+                  </Button>
+                </>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -748,34 +776,24 @@ export function FeedbackWorkbench() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
-            <span>
-              共 <strong className="text-foreground">{total}</strong> 条反馈 ·
-              第 {filter.page} / {totalPages} 页
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                disabled={filter.page <= 1}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(filter.page - 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                上一页
-              </Button>
-              <Button
-                disabled={filter.page >= totalPages}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(filter.page + 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+          {total > 0 ? (
+            <ListPagination
+              disabled={listQuery.isPending || listQuery.isError}
+              label="优化反馈分页"
+              onPage={(page) =>
+                updateUrl((next) => next.set('page', String(page)))
+              }
+              onPageSize={(size) =>
+                updateUrl((next) => {
+                  next.set('page_size', String(size));
+                  next.delete('page');
+                })
+              }
+              page={filter.page}
+              pageSize={filter.pageSize}
+              total={total}
+            />
+          ) : null}
         </CardContent>
       </Card>
 
@@ -789,7 +807,7 @@ export function FeedbackWorkbench() {
       {/* 提交优化反馈弹窗（560px，支持拖拽/选择/Ctrl+V 粘贴截图与缩略图预览） */}
       <Dialog onOpenChange={setCreateOpen} open={createOpen}>
         <DialogContent
-          className="top-[min(100px,10dvh)] max-h-[85dvh] max-w-[560px] translate-y-0"
+          className="top-[min(108px,13dvh)] max-h-[calc(100dvh-124px)] w-[calc(100%-1rem)] max-w-[560px] translate-y-0 gap-2 rounded-lg py-5 sm:top-[min(100px,10dvh)] sm:max-h-[85dvh]"
           onPaste={handlePaste}
         >
           <DialogHeader>
@@ -806,7 +824,7 @@ export function FeedbackWorkbench() {
                   目标项目
                 </label>
                 <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                  className="h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
                   id="fb-target"
                   onChange={(e) => setTargetValue(e.target.value)}
                   value={targetValue}
@@ -829,7 +847,7 @@ export function FeedbackWorkbench() {
                   优先级
                 </label>
                 <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                  className="h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
                   id="fb-priority"
                   onChange={(e) =>
                     setPriority(
@@ -840,7 +858,7 @@ export function FeedbackWorkbench() {
                 >
                   {FEEDBACK_PRIORITIES.map((p) => (
                     <option key={p} value={p}>
-                      {p}
+                      {PRIORITY_LABELS[p]}
                     </option>
                   ))}
                 </select>
@@ -851,7 +869,7 @@ export function FeedbackWorkbench() {
                   类型
                 </label>
                 <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                  className="h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
                   id="fb-kind"
                   onChange={(e) =>
                     setKind(e.target.value as (typeof FEEDBACK_KINDS)[number])
@@ -871,7 +889,7 @@ export function FeedbackWorkbench() {
                   所属模块
                 </label>
                 <select
-                  className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                  className="h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
                   id="fb-module"
                   onChange={(e) =>
                     setModuleName(
@@ -894,6 +912,7 @@ export function FeedbackWorkbench() {
                 标题
               </label>
               <Input
+                className="h-10 rounded-md border-input bg-surface"
                 id="fb-title"
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="简明概括遇到的问题或希望优化的点"
@@ -906,29 +925,24 @@ export function FeedbackWorkbench() {
                 详细描述
               </label>
               <textarea
-                className="min-h-28 w-full rounded-lg border border-input bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
+                className="min-h-[106px] w-full rounded-md border border-input bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
                 id="fb-desc"
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="补充复现步骤、当前现象与期望效果…"
+                placeholder="补充复现步骤、当前现象与期望效果"
                 value={description}
               />
             </div>
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium">
-                  截图附件（{attachments.length}/{MAX_ATTACHMENTS}）
-                </span>
-                <span className="text-[11px] text-muted">
-                  支持拖拽、点击上传或 Ctrl/Cmd + V 粘贴
-                </span>
+              <div className="font-medium text-xs">
+                截图附件（最多 {MAX_ATTACHMENTS} 张，支持选择或直接粘贴）
               </div>
 
               <button
-                className={`flex w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed px-4 py-4 text-xs transition-colors ${
+                className={`flex w-full flex-col items-center justify-center min-h-24 gap-1 rounded-lg border border-dashed px-4 py-3 text-sm transition-colors ${
                   dragOver
                     ? 'border-accent bg-accent/5 text-accent'
-                    : 'border-border bg-secondary/20 text-muted hover:border-accent/60 hover:text-foreground'
+                    : 'border-input bg-secondary/50 hover:border-accent/60'
                 }`}
                 disabled={
                   uploadMutation.isPending ||
@@ -948,11 +962,14 @@ export function FeedbackWorkbench() {
                 }}
                 type="button"
               >
-                <ImagePlus className="size-5" />
+                <Upload className="size-4" />
                 <span>
                   {uploadMutation.isPending
                     ? '正在上传截图…'
-                    : '点击选择图片或拖拽图片到此处'}
+                    : '点击选择图片，或直接 Ctrl/Cmd + V 粘贴截图'}
+                </span>
+                <span className="text-xs text-muted">
+                  PNG / JPG / WebP / GIF，单张 ≤ 5MB
                 </span>
               </button>
               <input
@@ -1009,7 +1026,7 @@ export function FeedbackWorkbench() {
               </p>
             ) : null}
 
-            <DialogFooter>
+            <DialogFooter className="pt-0">
               <Button
                 onClick={() => setCreateOpen(false)}
                 type="button"
@@ -1021,7 +1038,7 @@ export function FeedbackWorkbench() {
                 disabled={createMutation.isPending || uploadMutation.isPending}
                 type="submit"
               >
-                {createMutation.isPending ? '提交中…' : '确认提交'}
+                {createMutation.isPending ? '提交中…' : '提交反馈'}
               </Button>
             </DialogFooter>
           </form>

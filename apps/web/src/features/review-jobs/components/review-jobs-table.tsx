@@ -2,8 +2,9 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
-  GitPullRequest,
+  Plus,
   RefreshCw,
+  Search,
   RotateCcw,
   StopCircle,
   Trash2,
@@ -13,7 +14,10 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
+import { ReviewWorkbenchNav } from '@/components/layout/review-workbench-nav';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { CommitAuthorSelect } from '@/components/shared/commit-author-select';
+import { RowActionsMenu } from '@/components/shared/row-actions-menu';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -48,6 +52,7 @@ import {
 } from '../api/queries';
 import type { LegacyJobItem } from '../schema';
 import { MrTriggerSheet } from './mr-trigger-sheet';
+import { TaskIssueSummary } from './task-issue-summary';
 
 const TERMINAL_STATUSES = new Set([
   'complete',
@@ -72,11 +77,11 @@ const STATUS_LABELS: Record<
   string,
   {
     label: string;
-    variant: 'success' | 'destructive' | 'warning' | 'secondary';
+    variant: 'default' | 'destructive' | 'warning' | 'secondary';
   }
 > = {
-  complete: { label: '已完成', variant: 'success' },
-  succeeded: { label: '已完成', variant: 'success' },
+  complete: { label: '已完成', variant: 'default' },
+  succeeded: { label: '已完成', variant: 'default' },
   partial: { label: '部分完成', variant: 'warning' },
   running: { label: '运行中', variant: 'warning' },
   queued: { label: '排队中', variant: 'secondary' },
@@ -115,7 +120,7 @@ const DELIVERY_LABELS: Record<
 };
 
 function formatDurationCompact(sec: unknown): string {
-  if (typeof sec !== 'number' || !Number.isFinite(sec)) return '—';
+  if (typeof sec !== 'number' || !Number.isFinite(sec)) return '未知';
   if (sec < 60) return `${sec.toFixed(1)}s`;
   const m = Math.floor(sec / 60);
   const s = Math.round(sec % 60);
@@ -191,7 +196,7 @@ function buildSearchParams(params: URLSearchParams): TaskSearchQueryParams {
   };
 }
 
-/** 评审任务检索与批量操作表：1:1 对齐 8781 筛选、计数、补触发、批量重审与分页。 */
+/** 评审任务检索、快捷筛选与批量操作。 */
 export function ReviewJobsTable() {
   const router = useRouter();
   const pathname = usePathname();
@@ -236,7 +241,6 @@ export function ReviewJobsTable() {
   const total = data?.total ?? 0;
   const page = data?.page ?? queryParams.page ?? 1;
   const pageSize = data?.page_size ?? queryParams.page_size ?? 25;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const statusCounts = data?.status_counts ?? data?.counts ?? {};
   const feedbackCounts = data?.feedback_counts ?? {};
   const gateBlockedCount = data?.gate_blocked_count ?? 0;
@@ -416,47 +420,104 @@ export function ReviewJobsTable() {
     searchParams.get('view') ?? searchParams.get('status') ?? '';
   const activeFeedback = searchParams.get('feedback_state') ?? '';
 
+  const primaryFilters = (
+    <>
+      <select
+        aria-label="来源筛选"
+        className="h-10 min-w-0 rounded-md border border-input bg-surface px-2.5 text-sm text-foreground outline-none focus:border-accent"
+        onChange={(e) =>
+          updateUrl((next) => {
+            next.delete('page');
+            if (e.target.value) next.set('source', e.target.value);
+            else next.delete('source');
+          })
+        }
+        value={searchParams.get('source') ?? ''}
+      >
+        <option value="">全部来源</option>
+        <option value="premerge">合并前 MR</option>
+        <option value="mr">合并后 MR</option>
+        <option value="push">目标分支 Push</option>
+      </select>
+
+      <select
+        aria-label="项目筛选"
+        className="h-10 min-w-0 rounded-md border border-input bg-surface px-2.5 text-sm text-foreground outline-none focus:border-accent"
+        onChange={(e) =>
+          updateUrl((next) => {
+            next.delete('page');
+            if (e.target.value) next.set('repository_id', e.target.value);
+            else next.delete('repository_id');
+          })
+        }
+        value={searchParams.get('repository_id') ?? ''}
+      >
+        <option value="">全部项目</option>
+        {repositories.map((repo) => (
+          <option key={repo.id} value={String(repo.id)}>
+            {repo.name}
+          </option>
+        ))}
+      </select>
+
+      <CommitAuthorSelect
+        className="h-10 min-w-0 rounded-md text-sm"
+        onChange={(val) =>
+          updateUrl((next) => {
+            next.delete('page');
+            if (val) next.set('commit_author', val);
+            else next.delete('commit_author');
+          })
+        }
+        repositoryId={searchParams.get('repository_id') ?? ''}
+        scope="tasks"
+        value={searchParams.get('commit_author') ?? ''}
+      />
+    </>
+  );
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-2.5 md:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border md:min-h-[70px] md:items-start md:pb-5">
+        <h1 className="text-xl font-bold tracking-tight md:text-2xl">
+          评审任务
+        </h1>
+        <div className="flex flex-wrap items-center gap-1.5">
           {session.canOperate ? (
             <Button
               disabled={batchRetryMutation.isPending}
               onClick={() => setMrSheetOpen(true)}
               size="sm"
+              className="h-10 rounded-md px-4 text-sm"
             >
-              <GitPullRequest className="mr-1.5 size-4" />
+              <Plus className="size-4" />
               补触发 MR
             </Button>
           ) : null}
-          <Button asChild size="sm" variant="outline">
-            <Link href="/findings">按发现查看</Link>
-          </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link href="/events">合并事件记录</Link>
+
+          <Button
+            aria-label="刷新任务"
+            className="h-11 w-11 rounded-md bg-surface md:size-10"
+            disabled={jobsQuery.isFetching || batchRetryMutation.isPending}
+            onClick={() => void jobsQuery.refetch()}
+            size="icon"
+            variant="outline"
+          >
+            <RefreshCw
+              className={`size-4 ${jobsQuery.isFetching ? 'animate-spin' : ''}`}
+            />
           </Button>
         </div>
-
-        <Button
-          disabled={jobsQuery.isFetching || batchRetryMutation.isPending}
-          onClick={() => void jobsQuery.refetch()}
-          size="sm"
-          variant="outline"
-        >
-          <RefreshCw
-            className={`mr-1.5 size-3.5 ${jobsQuery.isFetching ? 'animate-spin' : ''}`}
-          />
-          刷新
-        </Button>
       </div>
 
-      <Card>
-        <CardContent className="space-y-4 pt-5">
+      <ReviewWorkbenchNav current="/jobs" />
+
+      <Card className="rounded-lg p-2.5 md:p-4">
+        <CardContent className="space-y-4">
           {/* 状态与反馈快捷条 */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {STATUS_FILTERS.map((item) => {
+          <div className="relative flex items-center justify-between gap-2 overflow-x-auto rounded-lg bg-secondary px-1 py-1 md:flex-wrap md:overflow-visible md:px-2">
+            <div className="flex shrink-0 items-center gap-0.5 md:gap-1">
+              {STATUS_FILTERS.slice(0, 6).map((item) => {
                 const isActive = activeStatus === item.value;
                 const count = item.value
                   ? statusCounts[item.value]
@@ -464,27 +525,47 @@ export function ReviewJobsTable() {
                 return (
                   <Button
                     aria-pressed={isActive}
+                    className="h-[30px] gap-1.5 rounded-sm px-2 text-sm font-medium"
                     disabled={batchRetryMutation.isPending}
                     key={item.value || 'all'}
                     onClick={() => applyStatus(item.value)}
                     size="sm"
-                    variant={isActive ? 'default' : 'outline'}
+                    variant={isActive ? 'default' : 'ghost'}
                   >
                     {item.label}
-                    <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
+                    <span className="text-xs tabular-nums opacity-85">
                       {count ?? '—'}
                     </span>
                   </Button>
                 );
               })}
 
+              <RowActionsMenu label="更多状态" visibleLabel="更多状态">
+                {(close) =>
+                  STATUS_FILTERS.slice(6).map(({ value, label }) => (
+                    <Button
+                      aria-pressed={activeStatus === value}
+                      disabled={batchRetryMutation.isPending}
+                      key={value}
+                      onClick={() => {
+                        close();
+                        applyStatus(value);
+                      }}
+                      size="sm"
+                      variant={activeStatus === value ? 'default' : 'ghost'}
+                    >
+                      {label} {statusCounts[value] ?? '—'}
+                    </Button>
+                  ))
+                }
+              </RowActionsMenu>
               <Button
                 aria-pressed={activeStatus === 'gate_blocked'}
                 disabled={batchRetryMutation.isPending}
                 onClick={toggleGateBlocked}
                 size="sm"
                 variant={
-                  activeStatus === 'gate_blocked' ? 'destructive' : 'outline'
+                  activeStatus === 'gate_blocked' ? 'destructive' : 'ghost'
                 }
               >
                 门禁阻断
@@ -494,9 +575,8 @@ export function ReviewJobsTable() {
               </Button>
             </div>
 
-            <fieldset className="flex items-center gap-1.5 border-0 p-0">
+            <fieldset className="flex shrink-0 items-center gap-1.5 border-border border-l pl-1">
               <legend className="sr-only">反馈状态快捷筛选</legend>
-              <span className="text-xs text-muted">反馈状态</span>
               {(
                 [
                   ['pending', '待反馈'],
@@ -511,7 +591,7 @@ export function ReviewJobsTable() {
                     key={value}
                     onClick={() => toggleFeedbackState(value)}
                     size="sm"
-                    variant={isActive ? 'default' : 'outline'}
+                    variant={isActive ? 'default' : 'ghost'}
                   >
                     {label}
                     <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
@@ -525,118 +605,87 @@ export function ReviewJobsTable() {
 
           {/* 组合筛选表单 */}
           <form
-            className="flex flex-wrap items-center gap-2"
+            className="flex items-center gap-1.5 lg:gap-2"
             onSubmit={applyTextFilters}
           >
-            <select
-              aria-label="来源筛选"
-              className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs text-foreground outline-none focus:border-accent"
-              onChange={(e) =>
-                updateUrl((next) => {
-                  next.delete('page');
-                  if (e.target.value) next.set('source', e.target.value);
-                  else next.delete('source');
-                })
-              }
-              value={searchParams.get('source') ?? ''}
-            >
-              <option value="">全部来源</option>
-              <option value="premerge">合并前 MR</option>
-              <option value="mr">合并后 MR</option>
-              <option value="push">目标分支 Push</option>
-            </select>
-
-            <select
-              aria-label="项目筛选"
-              className="h-9 max-w-48 rounded-lg border border-input bg-surface px-2.5 text-xs text-foreground outline-none focus:border-accent"
-              onChange={(e) =>
-                updateUrl((next) => {
-                  next.delete('page');
-                  if (e.target.value) next.set('repository_id', e.target.value);
-                  else next.delete('repository_id');
-                })
-              }
-              value={searchParams.get('repository_id') ?? ''}
-            >
-              <option value="">全部项目</option>
-              {repositories.map((repo) => (
-                <option key={repo.id} value={String(repo.id)}>
-                  {repo.name}
-                </option>
-              ))}
-            </select>
-
-            <CommitAuthorSelect
-              onChange={(val) =>
-                updateUrl((next) => {
-                  next.delete('page');
-                  if (val) next.set('commit_author', val);
-                  else next.delete('commit_author');
-                })
-              }
-              repositoryId={searchParams.get('repository_id') ?? ''}
-              scope="tasks"
-              value={searchParams.get('commit_author') ?? ''}
-            />
-
-            <Input
-              aria-label="目标分支"
-              className="h-9 w-28 text-xs"
-              onChange={(e) => setBranchDraft(e.target.value)}
-              placeholder="目标分支"
-              value={branchDraft}
-            />
             <Input
               aria-label="MR 编号或提交 SHA"
-              className="h-9 w-36 text-xs"
+              className="h-10 min-w-0 flex-1 rounded-md bg-surface text-xs md:text-sm lg:flex-[1.25]"
               onChange={(e) => setRefDraft(e.target.value)}
               placeholder="MR 编号或 SHA"
               value={refDraft}
             />
-            <Input
-              aria-label="创建起始日期"
-              className="h-9 w-34 text-xs"
-              onChange={(e) => setSinceDraft(e.target.value)}
-              type="date"
-              value={sinceDraft}
-            />
-            <Input
-              aria-label="创建结束日期"
-              className="h-9 w-34 text-xs"
-              onChange={(e) => setUntilDraft(e.target.value)}
-              type="date"
-              value={untilDraft}
-            />
 
-            <label className="flex items-center gap-1.5 text-xs text-muted">
-              <input
-                checked={searchParams.get('include_superseded') === 'true'}
-                onChange={(e) =>
-                  updateUrl((next) => {
-                    next.delete('page');
-                    if (e.target.checked)
-                      next.set('include_superseded', 'true');
-                    else next.delete('include_superseded');
-                  })
-                }
-                type="checkbox"
-              />
-              含失效版本
-            </label>
+            <div className="hidden min-w-0 flex-[3] grid-cols-3 items-center gap-2 md:grid">
+              {primaryFilters}
+            </div>
 
-            <Button size="sm" type="submit" variant="secondary">
-              查询
+            <details className="relative">
+              <summary className="flex h-10 cursor-pointer list-none items-center whitespace-nowrap rounded-md border border-input bg-surface px-2 text-xs md:px-3 md:text-sm">
+                更多筛选
+              </summary>
+              <fieldset className="absolute top-full -right-14 z-20 mt-1 flex w-[min(440px,80vw)] md:right-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3 shadow">
+                <legend className="sr-only">其他任务条件</legend>
+                <div className="flex w-full flex-wrap gap-2 md:hidden">
+                  {primaryFilters}
+                </div>
+                <Input
+                  aria-label="目标分支"
+                  className="h-9 w-28 text-xs"
+                  onChange={(e) => setBranchDraft(e.target.value)}
+                  placeholder="目标分支"
+                  value={branchDraft}
+                />
+                <Input
+                  aria-label="创建起始日期"
+                  className="h-9 w-34 text-xs"
+                  onChange={(e) => setSinceDraft(e.target.value)}
+                  type="date"
+                  value={sinceDraft}
+                />
+                <Input
+                  aria-label="创建结束日期"
+                  className="h-9 w-34 text-xs"
+                  onChange={(e) => setUntilDraft(e.target.value)}
+                  type="date"
+                  value={untilDraft}
+                />
+
+                <label className="flex items-center gap-1.5 text-xs text-muted">
+                  <input
+                    checked={searchParams.get('include_superseded') === 'true'}
+                    onChange={(e) =>
+                      updateUrl((next) => {
+                        next.delete('page');
+                        if (e.target.checked)
+                          next.set('include_superseded', 'true');
+                        else next.delete('include_superseded');
+                      })
+                    }
+                    type="checkbox"
+                  />
+                  含失效版本
+                </label>
+              </fieldset>
+            </details>
+
+            <Button
+              className="h-10 shrink-0 rounded-md px-2 md:px-4 md:text-sm"
+              size="sm"
+              type="submit"
+            >
+              <Search className="hidden size-4 md:block" /> 查询
             </Button>
-            {currentSearch ? (
-              <Button
-                onClick={resetAllFilters}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                重置
-              </Button>
-            ) : null}
+            <Button
+              aria-label="清空筛选"
+              className="size-10 shrink-0 rounded-md"
+              onClick={resetAllFilters}
+              size="icon"
+              type="button"
+              variant="outline"
+            >
+              <X className="size-4" />
+            </Button>
           </form>
 
           {/* 已启用筛选条件标签条 */}
@@ -800,7 +849,7 @@ export function ReviewJobsTable() {
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
-                  <TableRow>
+                  <TableRow className="bg-secondary/60">
                     {session.canOperate ? (
                       <TableHead className="w-10">
                         <input
@@ -815,14 +864,29 @@ export function ReviewJobsTable() {
                         />
                       </TableHead>
                     ) : null}
-                    <TableHead>任务 / 项目</TableHead>
-                    <TableHead>提交人</TableHead>
-                    <TableHead>评审状态</TableHead>
-                    <TableHead>发现 / 价值反馈</TableHead>
-                    <TableHead>飞书</TableHead>
-                    <TableHead>耗时 / 尝试</TableHead>
-                    <TableHead>创建时间</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
+                    <TableHead className="md:hidden">任务与评审摘要</TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      任务 / 分支
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      提交人
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      评审状态
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      发现 / 价值反馈
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">飞书</TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      耗时 / 尝试
+                    </TableHead>
+                    <TableHead className="hidden md:table-cell">
+                      创建时间
+                    </TableHead>
+                    <TableHead className="hidden text-right md:table-cell">
+                      操作
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -861,17 +925,12 @@ export function ReviewJobsTable() {
                       timingObj?.execution_seconds ??
                       rec.execution_seconds ??
                       rec.duration_seconds;
-                    const findingCount =
-                      job.finding_count ??
-                      job.issue_summary?.finding_count ??
-                      0;
-                    const fbSummary = job.feedback_summary as
-                      | Record<string, number>
-                      | undefined;
-                    const pendingFb =
-                      job.pending_feedback_count ?? fbSummary?.unmarked ?? 0;
-                    const helpfulFb = fbSummary?.helpful ?? 0;
-                    const fpFb = fbSummary?.false_positive ?? 0;
+                    const taskSource =
+                      job.source === 'push'
+                        ? 'Push'
+                        : job.mr_iid
+                          ? `MR !${job.mr_iid}`
+                          : job.target_branch;
                     const recoveryFailed = Number(
                       rec.recovery_delivery_failed_count ?? 0,
                     );
@@ -893,16 +952,101 @@ export function ReviewJobsTable() {
                             />
                           </TableCell>
                         ) : null}
-                        <TableCell>
+                        <TableCell
+                          className="min-w-0 space-y-2.5 py-4 md:hidden"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <Link
+                              className="min-w-0 break-words text-sm font-medium text-accent"
+                              href={detailHref(job.id)}
+                            >
+                              任务 #{job.id} · {repoLabel}
+                            </Link>
+                            <Badge variant={statusMeta.variant}>
+                              {statusMeta.label}
+                            </Badge>
+                            {job.superseded ? (
+                              <Badge variant="outline">已失效</Badge>
+                            ) : null}
+                            {gateMeta ? (
+                              <Badge variant={gateMeta.variant}>
+                                {gateMeta.label}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <p className="text-xs text-muted">
+                            {taskSource ?? '—'}
+                            {job.commit_sha
+                              ? ` · ${job.commit_sha.slice(0, 8)}`
+                              : ''}
+                          </p>
+                          <div className="text-xs">
+                            <TaskIssueSummary job={job} />
+                          </div>
+                          <details className="border-t border-border pt-2 text-xs text-muted">
+                            <summary className="cursor-pointer font-medium">
+                              提交、耗时与通知
+                            </summary>
+                            <dl className="mt-2 grid grid-cols-2 gap-2">
+                              <dt>提交人</dt>
+                              <dd>{job.commit_author || '未记录'}</dd>
+                              <dt>耗时 / 尝试</dt>
+                              <dd>
+                                {formatDurationCompact(durationSec)} /{' '}
+                                {job.attempts ?? 1} 次
+                              </dd>
+                              <dt>飞书</dt>
+                              <dd>{deliveryMeta?.label ?? '未创建'}</dd>
+                              <dt>创建时间</dt>
+                              <dd>
+                                {formatDateTime(
+                                  job.created_at ?? job.finished_at,
+                                )}
+                              </dd>
+                            </dl>
+                          </details>
+                          <div className="flex flex-wrap items-center gap-3 text-sm">
+                            <Link
+                              className="text-accent hover:underline"
+                              href={detailHref(job.id)}
+                            >
+                              查看详情
+                            </Link>
+                            {session.canDelete && isTerminal ? (
+                              <button
+                                className="text-danger hover:underline"
+                                onClick={() => setDeleteTarget(job)}
+                                type="button"
+                              >
+                                删除
+                              </button>
+                            ) : null}
+                            {session.canOperate && isActive ? (
+                              <button
+                                className="text-muted hover:underline"
+                                disabled={
+                                  cancelMutation.isPending ||
+                                  Boolean(job.cancel_requested)
+                                }
+                                onClick={() => cancelMutation.mutate(job.id)}
+                                type="button"
+                              >
+                                {job.cancel_requested ? '停止中' : '停止'}
+                              </button>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="hidden md:table-cell">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Link
-                              className="font-medium text-foreground hover:text-accent hover:underline"
+                              className="font-semibold text-accent hover:underline"
                               href={detailHref(job.id)}
                               onClick={(e) => e.stopPropagation()}
                             >
                               {repoLabel}
                             </Link>
-                            <span className="font-mono text-xs text-accent">
+                            <span className="rounded bg-secondary px-1.5 font-mono text-xs text-muted">
                               #{job.id}
                             </span>
                             {job.superseded ? (
@@ -910,23 +1054,16 @@ export function ReviewJobsTable() {
                             ) : null}
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-                            {job.mr_iid ? <span>!{job.mr_iid}</span> : null}
-                            {job.target_branch ? (
-                              <span className="font-mono">
-                                {job.target_branch}
-                              </span>
-                            ) : null}
+                            {taskSource}
                             {job.commit_sha ? (
-                              <code className="rounded bg-secondary px-1 font-mono text-[10px]">
-                                {job.commit_sha.slice(0, 8)}
-                              </code>
+                              <span>· {job.commit_sha.slice(0, 8)}</span>
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="text-xs text-muted">
+                        <TableCell className="hidden text-xs text-muted md:table-cell">
                           {job.commit_author || '未记录'}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="hidden md:table-cell">
                           <div className="flex flex-col items-start gap-1">
                             <div className="flex flex-wrap items-center gap-1">
                               <Badge variant={statusMeta.variant}>
@@ -949,33 +1086,10 @@ export function ReviewJobsTable() {
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell>
-                          <div className="space-y-0.5 text-xs">
-                            <div className="font-medium text-foreground">
-                              {findingCount} 条发现
-                            </div>
-                            {findingCount > 0 ? (
-                              <div className="flex flex-wrap gap-1.5 text-[11px] text-muted">
-                                {helpfulFb > 0 ? (
-                                  <span className="text-success">
-                                    已采纳 {helpfulFb}
-                                  </span>
-                                ) : null}
-                                {fpFb > 0 ? (
-                                  <span className="text-danger">
-                                    误报 {fpFb}
-                                  </span>
-                                ) : null}
-                                {pendingFb > 0 ? (
-                                  <span className="text-warning">
-                                    待反馈 {pendingFb}
-                                  </span>
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </div>
+                        <TableCell className="hidden text-xs md:table-cell">
+                          <TaskIssueSummary job={job} />
                         </TableCell>
-                        <TableCell className="text-xs">
+                        <TableCell className="hidden text-xs md:table-cell">
                           {deliveryMeta ? (
                             <Badge variant={deliveryMeta.variant}>
                               {deliveryMeta.label}
@@ -989,66 +1103,85 @@ export function ReviewJobsTable() {
                             </div>
                           ) : null}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                        <TableCell className="hidden whitespace-nowrap text-xs text-muted md:table-cell">
                           <div className="font-medium text-foreground">
                             {formatDurationCompact(durationSec)}
                           </div>
                           <div className="text-[11px]">
-                            {job.attempts ?? 1} 次尝试
+                            {job.attempts ?? 1} 次
                           </div>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                        <TableCell className="hidden whitespace-nowrap text-xs text-muted md:table-cell">
                           {formatDateTime(job.created_at ?? job.finished_at)}
                         </TableCell>
                         <TableCell
-                          className="text-right"
+                          className="hidden text-right md:table-cell"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div className="flex justify-end gap-1.5">
-                            <Button asChild size="sm" variant="ghost">
+                            <Button asChild size="sm" variant="link">
                               <Link href={detailHref(job.id)}>详情</Link>
                             </Button>
-                            {session.canOperate && isTerminal ? (
-                              <Button
-                                disabled={retryMutation.isPending}
-                                onClick={() => {
-                                  if (
-                                    window.confirm(
-                                      `重新评审任务 #${job.id}？将再次调用模型并可能产生费用。`,
-                                    )
-                                  ) {
-                                    retryMutation.mutate(job.id);
-                                  }
-                                }}
-                                size="sm"
-                                variant="outline"
-                              >
-                                重审
-                              </Button>
-                            ) : null}
-                            {session.canOperate && isActive ? (
-                              <Button
-                                disabled={
-                                  cancelMutation.isPending ||
-                                  Boolean(job.cancel_requested)
-                                }
-                                onClick={() => cancelMutation.mutate(job.id)}
-                                size="sm"
-                                variant="outline"
-                              >
-                                <StopCircle className="mr-1 size-3.5" />
-                                {job.cancel_requested ? '停止中' : '停止'}
-                              </Button>
-                            ) : null}
-                            {session.canDelete && isTerminal ? (
-                              <Button
-                                aria-label={`删除任务 #${job.id}`}
-                                onClick={() => setDeleteTarget(job)}
-                                size="sm"
-                                variant="ghost"
-                              >
-                                <Trash2 className="size-3.5 text-danger" />
-                              </Button>
+                            {(session.canOperate && (isTerminal || isActive)) ||
+                            (session.canDelete && isTerminal) ? (
+                              <RowActionsMenu label={`任务 ${job.id} 更多操作`}>
+                                {(close) => (
+                                  <>
+                                    {session.canOperate && isTerminal ? (
+                                      <Button
+                                        disabled={retryMutation.isPending}
+                                        onClick={() => {
+                                          close();
+                                          if (
+                                            window.confirm(
+                                              `重新评审任务 #${job.id}？将再次调用模型并可能产生费用。`,
+                                            )
+                                          ) {
+                                            retryMutation.mutate(job.id);
+                                          }
+                                        }}
+                                        size="sm"
+                                        variant="outline"
+                                      >
+                                        重新评审
+                                      </Button>
+                                    ) : null}
+                                    {session.canOperate && isActive ? (
+                                      <Button
+                                        disabled={
+                                          cancelMutation.isPending ||
+                                          Boolean(job.cancel_requested)
+                                        }
+                                        onClick={() => {
+                                          close();
+                                          cancelMutation.mutate(job.id);
+                                        }}
+                                        size="sm"
+                                        variant="outline"
+                                      >
+                                        <StopCircle className="mr-1 size-3.5" />
+                                        {job.cancel_requested
+                                          ? '停止中'
+                                          : '停止'}
+                                      </Button>
+                                    ) : null}
+                                    {session.canDelete && isTerminal ? (
+                                      <Button
+                                        aria-label={`删除任务 #${job.id}`}
+                                        onClick={() => {
+                                          close();
+                                          setDeleteTarget(job);
+                                        }}
+                                        size="sm"
+                                        variant="ghost"
+                                      >
+                                        <Trash2 className="size-3.5 text-danger" />{' '}
+                                        删除
+                                      </Button>
+                                    ) : null}
+                                  </>
+                                )}
+                              </RowActionsMenu>
                             ) : null}
                           </div>
                         </TableCell>
@@ -1060,52 +1193,23 @@ export function ReviewJobsTable() {
             </div>
           )}
 
-          {/* 服务端分页 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted">
-            <div>
-              共 <strong className="text-foreground">{total}</strong> 条任务 ·
-              第 {page} / {totalPages} 页
-            </div>
-            <div className="flex items-center gap-2">
-              <select
-                aria-label="每页条数"
-                className="h-8 rounded-md border border-input bg-surface px-2 text-xs text-foreground"
-                onChange={(e) =>
-                  updateUrl((next) => {
-                    next.set('page_size', e.target.value);
-                    next.delete('page');
-                  })
-                }
-                value={String(pageSize)}
-              >
-                {[10, 20, 25, 50, 100].map((size) => (
-                  <option key={size} value={String(size)}>
-                    {size} 条/页
-                  </option>
-                ))}
-              </select>
-              <Button
-                disabled={page <= 1}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(page - 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                上一页
-              </Button>
-              <Button
-                disabled={page >= totalPages}
-                onClick={() =>
-                  updateUrl((next) => next.set('page', String(page + 1)))
-                }
-                size="sm"
-                variant="outline"
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+          <ListPagination
+            disabled={jobsQuery.isPending || jobsQuery.isError}
+            label="任务分页"
+            onPage={(nextPage) =>
+              updateUrl((next) => next.set('page', String(nextPage)))
+            }
+            onPageSize={(size) =>
+              updateUrl((next) => {
+                next.set('page_size', String(size));
+                next.delete('page');
+              })
+            }
+            page={page}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 20, 25, 50, 100]}
+            total={jobsQuery.data ? total : undefined}
+          />
         </CardContent>
       </Card>
 

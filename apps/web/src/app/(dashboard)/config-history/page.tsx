@@ -6,8 +6,7 @@ export const dynamic = 'force-dynamic';
 
 export default function ConfigHistoryPage() {
   return (
-    <main className="space-y-6">
-      <h1 className="text-2xl font-bold tracking-tight">配置历史</h1>
+    <main>
       <Suspense fallback={<Skeleton className="h-48 w-full" />}>
         <ConfigHistoryView />
       </Suspense>

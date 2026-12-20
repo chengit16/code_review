@@ -186,14 +186,30 @@ export function RepositoryCreateForm({
 
   return (
     <form className="space-y-4" onSubmit={handleSubmit}>
-      <fieldset className="space-y-3" disabled={mutation.isPending}>
+      <fieldset className="space-y-3.5 px-6" disabled={mutation.isPending}>
         <section className="space-y-3 rounded-lg border border-border p-4">
-          <h3 className="text-sm font-semibold">连接与识别仓库</h3>
+          <header className="flex flex-wrap items-center justify-between gap-1">
+            <h3 className="flex items-center gap-2 text-sm font-semibold">
+              <span className="grid size-5 place-items-center rounded-full bg-accent/10 text-xs text-accent">
+                1
+              </span>
+              连接与识别仓库
+            </h3>
+            <span className="text-xs text-muted">
+              识别成功后自动拉取分支列表
+            </span>
+          </header>
           <div className="space-y-1">
-            <label className="text-xs font-medium" htmlFor="new-repo-url">
-              仓库地址
-            </label>
+            <div className="flex items-center gap-0.5">
+              <label className="text-xs font-medium" htmlFor="new-repo-url">
+                仓库地址
+              </label>
+              <span aria-hidden="true" className="text-xs text-danger">
+                *
+              </span>
+            </div>
             <Input
+              className="h-10 rounded-md border-input bg-surface"
               id="new-repo-url"
               type="url"
               required
@@ -207,12 +223,18 @@ export function RepositoryCreateForm({
           </div>
           <div className="space-y-1">
             <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
-              <label className="font-medium" htmlFor="new-repo-token">
-                GitLab Token
-              </label>
+              <div className="flex items-center gap-0.5">
+                <label className="font-medium" htmlFor="new-repo-token">
+                  GitLab Token
+                </label>
+                <span aria-hidden="true" className="text-xs text-danger">
+                  *
+                </span>
+              </div>
               <span className="text-muted">需 read_repository 与 api 权限</span>
             </div>
             <SecretInput
+              className="h-10 rounded-md border-input bg-surface"
               id="new-repo-token"
               secretLabel=" GitLab Token"
               required
@@ -229,7 +251,7 @@ export function RepositoryCreateForm({
               {discovery?.repository.name ??
                 (isDiscovering
                   ? '正在识别仓库…'
-                  : '填写仓库地址与 Token 后自动识别')}
+                  : '填写仓库地址与 Token 后将自动校验并识别项目')}
             </span>
             <Button
               disabled={!canDiscover || isDiscovering}
@@ -252,20 +274,32 @@ export function RepositoryCreateForm({
         </section>
 
         <section className="space-y-3 rounded-lg border border-border p-4">
-          <h3 className="text-sm font-semibold">分支、通知与评审触发</h3>
+          <h3 className="flex items-center gap-2 text-sm font-semibold">
+            <span className="grid size-5 place-items-center rounded-full bg-secondary text-xs text-muted">
+              2
+            </span>
+            分支、通知与评审触发
+          </h3>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">
-              <label
-                className="text-xs font-medium"
-                htmlFor="new-repo-branches"
-              >
-                目标分支
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+                <div className="flex items-center gap-0.5">
+                  <label className="font-medium" htmlFor="new-repo-branches">
+                    目标分支
+                  </label>
+                  <span aria-hidden="true" className="text-xs text-danger">
+                    *
+                  </span>
+                </div>
+                {!discovery ? (
+                  <span className="text-accent">需先完成第 1 步识别</span>
+                ) : null}
+              </div>
               <Input
                 id="new-repo-branches"
                 disabled={!discovery}
                 type="search"
-                placeholder="搜索目标分支"
+                placeholder={`搜索并选择目标分支（最多 ${MAX_BRANCHES} 个）`}
                 value={branchSearch}
                 onChange={(event) => setBranchSearch(event.target.value)}
               />
@@ -342,7 +376,7 @@ export function RepositoryCreateForm({
                 ) : null}
               </div>
               <select
-                className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                className="h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
                 id="new-repo-feishu"
                 onChange={(event) => setFeishuTargetId(event.target.value)}
                 value={feishuTargetId}
@@ -356,13 +390,20 @@ export function RepositoryCreateForm({
               </select>
             </div>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+            <span className="font-semibold" id="new-repo-trigger">
+              评审触发方式
+            </span>
+            <span className="text-muted">同版本合入自动复用合并前任务</span>
+          </div>
           <fieldset
-            className="flex flex-wrap gap-4 text-xs"
-            aria-label="评审触发方式"
+            className="flex flex-wrap gap-5 text-sm"
+            aria-labelledby="new-repo-trigger"
           >
             <label className="flex items-center gap-2">
               <input
                 checked={premergeEnabled}
+                className="size-5 accent-primary"
                 onChange={(event) => setPremergeEnabled(event.target.checked)}
                 type="checkbox"
               />
@@ -371,6 +412,7 @@ export function RepositoryCreateForm({
             <label className="flex items-center gap-2">
               <input
                 checked={enablePushes}
+                className="size-5 accent-primary"
                 onChange={(event) => setEnablePushes(event.target.checked)}
                 type="checkbox"
               />
@@ -381,11 +423,11 @@ export function RepositoryCreateForm({
       </fieldset>
 
       {formError ? (
-        <p className="text-xs text-danger" role="alert">
+        <p className="px-6 text-xs text-danger" role="alert">
           {formError}
         </p>
       ) : null}
-      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-6 py-3">
         <span className="text-xs text-muted" role="status">
           {isReady ? '' : '请先完成仓库识别并选择至少 1 个目标分支'}
         </span>

@@ -1,11 +1,12 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, RotateCcw, X } from 'lucide-react';
+import { X } from 'lucide-react';
+import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
-import { Badge } from '@/components/ui/badge';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -17,14 +18,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
   TableBody,
@@ -87,10 +80,40 @@ interface ConfigChangeEntry {
   secret?: boolean;
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  name: '名称',
+  provider: 'Provider',
+  model: '模型',
+  gitlab_url: 'GitLab 地址',
+  remote_url: '仓库地址',
+  target_branch: '目标分支',
+  target_branches: '目标分支',
+  enabled: '启用',
+};
+
+function revisionId(row: Record<string, unknown> | undefined) {
+  return Number(row?.revision_id ?? row?.id ?? 0);
+}
+
+function changesOf(row: Record<string, unknown> | undefined) {
+  return Array.isArray(row?.changes)
+    ? (row.changes as ConfigChangeEntry[])
+    : [];
+}
+
 function formatTime(value: unknown): string {
   if (typeof value !== 'string' || !value) return '—';
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? value : d.toLocaleString('zh-CN');
+  const d = new Date(
+    value.includes('T') ? value : `${value.replace(' ', 'T')}Z`,
+  );
+  return Number.isNaN(d.getTime())
+    ? value
+    : d.toLocaleString('zh-CN', {
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
 }
 
 function formatFieldValue(value: unknown): string {
@@ -122,9 +145,7 @@ export function ConfigHistoryView() {
   const rawSize = Number(searchParams.get('page_size'));
   const pageSize = [25, 50, 100].includes(rawSize) ? rawSize : 25;
 
-  const [detailRow, setDetailRow] = useState<Record<string, unknown> | null>(
-    null,
-  );
+  const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
   const [restoreTarget, setRestoreTarget] = useState<{
     kind: ConfigKind;
     objectId: number;
@@ -244,7 +265,7 @@ export function ConfigHistoryView() {
     else next.delete(key);
     if (key !== 'page') next.delete('page');
     if (key === 'kind') next.delete('object_id');
-    setDetailRow(null);
+    setSelectedRevision(null);
     setNotice(null);
     const qs = next.toString();
     window.history.pushState(null, '', qs ? `${pathname}?${qs}` : pathname);
@@ -265,7 +286,7 @@ export function ConfigHistoryView() {
   }
 
   function handleReset() {
-    setDetailRow(null);
+    setSelectedRevision(null);
     setNotice(null);
     setDateError(null);
     window.history.pushState(null, '', `${pathname}?kind=${kind}`);
@@ -300,12 +321,26 @@ export function ConfigHistoryView() {
     next.set('page', String(totalPages));
     window.history.replaceState(null, '', `${pathname}?${next.toString()}`);
   }, [historyQuery.isSuccess, page, pathname, searchParams, totalPages]);
-  const kindLabel =
-    KIND_OPTIONS.find((item) => item.value === kind)?.label ?? '项目配置';
+  const detailRow =
+    items.find((row) => revisionId(row) === selectedRevision) ?? items[0];
+  const detailChanges = changesOf(detailRow);
+  const detailObjectId = Number(detailRow?.object_id ?? 0);
+  const canRestore = Boolean(detailRow?.restorable) && session.canEdit;
+  const blockReason = !objectsQuery.isSuccess
+    ? '状态待确认'
+    : !objects.some((object) => object.id === detailObjectId)
+      ? '对象已删除'
+      : '';
 
-  const detailChanges = Array.isArray(detailRow?.changes)
-    ? (detailRow.changes as ConfigChangeEntry[])
-    : [];
+  function objectName(row: Record<string, unknown>) {
+    const id = Number(row.object_id ?? 0);
+    return (
+      objects.find((item) => item.id === id)?.name ??
+      (objectsQuery.isSuccess
+        ? `已删除对象 #${id}`
+        : `对象 #${id} · 名称待确认`)
+    );
+  }
 
   const activeChips: Array<{ key: string; label: string; value: string }> = [
     ...(actionParam
@@ -352,7 +387,13 @@ export function ConfigHistoryView() {
         </div>
       ) : null}
 
-      <Card>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight">配置历史</h1>
+        <Link className="text-sm hover:underline" href="/operations">
+          返回运行监控
+        </Link>
+      </div>
+      <Card className="p-4">
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <select
@@ -465,261 +506,162 @@ export function ConfigHistoryView() {
             </div>
           ) : null}
 
-          {historyQuery.isPending ? (
-            <Skeleton className="h-24 w-full" />
-          ) : historyQuery.isError ? (
-            <p className="py-8 text-center text-sm text-danger" role="alert">
-              无法读取配置历史，请稍后重试。
-            </p>
-          ) : items.length === 0 ? (
-            <p className="py-12 text-center text-sm text-muted">
-              暂无配置版本。
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
+          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,44fr)_minmax(0,56fr)]">
+            <div className="min-w-0 space-y-3">
+              <Table aria-busy={historyQuery.isFetching}>
+                <TableHeader className="bg-secondary/35">
                   <TableRow>
-                    <TableHead>版本 / 动作</TableHead>
-                    <TableHead>对象</TableHead>
+                    <TableHead>版本 / 对象</TableHead>
                     <TableHead>操作人</TableHead>
                     <TableHead>记录时间</TableHead>
-                    <TableHead>变更摘要</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {items.map((row) => {
-                    const revId = Number(row.revision_id ?? row.id ?? 0);
-                    const objId = Number(row.object_id ?? 0);
-                    const act = String(row.action ?? 'updated');
-                    const changes = Array.isArray(row.changes)
-                      ? (row.changes as ConfigChangeEntry[])
-                      : [];
-                    const restorable = row.restorable !== false;
-                    const objMatch = objects.find((o) => o.id === objId);
-                    const objDisplay = objMatch
-                      ? objMatch.name
-                      : objectsQuery.isSuccess
-                        ? `已删除对象 #${objId}`
-                        : `对象 #${objId} · 名称待确认`;
-                    const blockReason = !objectsQuery.isSuccess
-                      ? '状态待确认'
-                      : !objMatch
-                        ? '对象已删除'
-                        : '';
-
+                    const id = revisionId(row);
+                    const action = String(row.action ?? 'updated');
+                    const current = id === revisionId(detailRow);
                     return (
                       <TableRow
-                        className="cursor-pointer hover:bg-secondary/25"
-                        key={revId}
-                        onClick={() => setDetailRow(row)}
+                        className="cursor-pointer"
+                        data-state={current ? 'selected' : undefined}
+                        key={id}
+                        onClick={() => setSelectedRevision(id)}
                       >
-                        <TableCell className="text-xs">
-                          <div className="font-mono font-medium text-foreground">
-                            #{revId}
-                          </div>
-                          <div className="text-[11px] text-muted">
-                            {ACTION_LABELS[act] ?? act}
+                        <TableCell>
+                          <button
+                            aria-pressed={current}
+                            className="rounded text-left text-xs font-medium text-accent focus-visible:outline-2"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedRevision(id);
+                            }}
+                            type="button"
+                          >
+                            #{id} {objectName(row)}
+                          </button>
+                          <div className="mt-0.5 text-xs text-muted">
+                            {ACTION_LABELS[action] ?? action} ·{' '}
+                            {changesOf(row).length} 个字段
                           </div>
                         </TableCell>
                         <TableCell className="text-xs">
-                          <div className="font-medium text-foreground">
-                            {objDisplay}
-                          </div>
-                          <div className="text-[11px] text-muted">
-                            {kindLabel}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs text-foreground">
                           {String(row.actor ?? '系统')}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted">
+                        <TableCell className="whitespace-nowrap text-xs">
                           {formatTime(row.created_at)}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          <Button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDetailRow(row);
-                            }}
-                            size="sm"
-                            type="button"
-                            variant="link"
-                          >
-                            <Eye className="mr-1 size-3.5" />
-                            {changes.length} 个字段 · 查看差异
-                          </Button>
-                        </TableCell>
-                        <TableCell
-                          className="text-right text-xs"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {!restorable ? (
-                            <span className="text-muted">—</span>
-                          ) : session.canEdit ? (
-                            <div className="inline-flex flex-col items-end">
-                              <Button
-                                aria-label={`恢复版本 ${revId}`}
-                                disabled={
-                                  restoreMutation.isPending ||
-                                  Boolean(blockReason)
-                                }
-                                onClick={() =>
-                                  setRestoreTarget({
-                                    kind,
-                                    objectId: objId,
-                                    revisionId: revId,
-                                  })
-                                }
-                                size="sm"
-                                type="button"
-                                variant="outline"
-                              >
-                                <RotateCcw className="mr-1 size-3" />
-                                恢复
-                              </Button>
-                              {blockReason ? (
-                                <span className="mt-0.5 text-[11px] text-muted">
-                                  {blockReason}
-                                </span>
-                              ) : null}
-                            </div>
-                          ) : (
-                            <span className="text-muted">—</span>
-                          )}
                         </TableCell>
                       </TableRow>
                     );
                   })}
+                  {items.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        className="py-8 text-center text-sm text-muted"
+                        colSpan={3}
+                      >
+                        {historyQuery.isPending
+                          ? '正在读取配置历史…'
+                          : historyQuery.isError
+                            ? '无法读取配置历史'
+                            : '暂无配置版本。'}
+                      </TableCell>
+                    </TableRow>
+                  ) : null}
                 </TableBody>
               </Table>
-            </div>
-          )}
-
-          <nav
-            aria-label="配置历史分页"
-            className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3 text-xs text-muted"
-          >
-            <span aria-live="polite">
-              {historyQuery.isSuccess
-                ? `共 ${total} 条 · 第 ${Math.min(page, totalPages)} / ${totalPages} 页`
-                : '总量待确认'}
-            </span>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1.5">
-                每页
-                <select
-                  aria-label="每页条数"
-                  className="h-8 rounded-md border border-input bg-surface px-2 text-xs"
-                  disabled={paginationDisabled}
-                  onChange={(event) =>
-                    updateParam('page_size', event.target.value)
-                  }
-                  value={String(pageSize)}
+              {historyQuery.isError ? (
+                <Button
+                  onClick={() => void historyQuery.refetch()}
+                  size="sm"
+                  variant="outline"
                 >
-                  {[25, 50, 100].map((size) => (
-                    <option key={size} value={String(size)}>
-                      {size} 条
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <Button
-                disabled={paginationDisabled || page <= 1}
-                onClick={() => updateParam('page', String(page - 1))}
-                size="sm"
-                variant="outline"
-              >
-                上一页
-              </Button>
-              <Button
-                disabled={paginationDisabled || page >= totalPages}
-                onClick={() => updateParam('page', String(page + 1))}
-                size="sm"
-                variant="outline"
-              >
-                下一页
-              </Button>
+                  重试
+                </Button>
+              ) : null}
+              <ListPagination
+                disabled={paginationDisabled}
+                label="配置历史分页"
+                onPage={(value) => updateParam('page', String(value))}
+                onPageSize={(value) => updateParam('page_size', String(value))}
+                page={page}
+                pageSize={pageSize}
+                total={historyQuery.isSuccess ? total : undefined}
+              />
             </div>
-            <ConfigHistoryPageJump
-              disabled={paginationDisabled || totalPages <= 1}
-              key={`${page}-${totalPages}`}
-              onPage={(value) => updateParam('page', String(value))}
-              page={page}
-              totalPages={totalPages}
-            />
-          </nav>
+            <section
+              aria-labelledby="config-revision-title"
+              className="min-w-0 space-y-4 rounded-lg border border-border p-4"
+            >
+              <h2 className="text-sm font-semibold" id="config-revision-title">
+                {detailRow
+                  ? `版本 #${revisionId(detailRow)} · ${objectName(detailRow)}`
+                  : '变更差异'}
+              </h2>
+              {detailChanges.length ? (
+                <Table>
+                  <TableHeader className="bg-secondary/35">
+                    <TableRow>
+                      <TableHead>字段</TableHead>
+                      <TableHead>变更前</TableHead>
+                      <TableHead>变更后</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detailChanges.map((change) => (
+                      <TableRow key={change.field}>
+                        <TableCell className="text-xs">
+                          {FIELD_LABELS[change.field] ?? change.field}
+                        </TableCell>
+                        {change.secret ? (
+                          <TableCell className="text-xs text-muted" colSpan={2}>
+                            凭据已变更，明文不回显
+                          </TableCell>
+                        ) : (
+                          <>
+                            <TableCell className="whitespace-pre-wrap break-all text-xs">
+                              {formatFieldValue(change.before)}
+                            </TableCell>
+                            <TableCell className="whitespace-pre-wrap break-all text-xs">
+                              {formatFieldValue(change.after)}
+                            </TableCell>
+                          </>
+                        )}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              ) : (
+                <p className="py-5 text-center text-xs text-muted">
+                  {detailRow ? '该版本暂无字段差异' : '暂无可查看的版本'}
+                </p>
+              )}
+              {canRestore && detailRow ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-muted">
+                    {blockReason || '恢复会生成新版本，随后需重新验证连接。'}
+                  </span>
+                  <Button
+                    disabled={restoreMutation.isPending || Boolean(blockReason)}
+                    onClick={() =>
+                      setRestoreTarget({
+                        kind,
+                        objectId: detailObjectId,
+                        revisionId: revisionId(detailRow),
+                      })
+                    }
+                    size="sm"
+                    type="button"
+                    variant="outline"
+                  >
+                    核对并恢复
+                  </Button>
+                </div>
+              ) : null}
+            </section>
+          </div>
         </CardContent>
       </Card>
-
-      {/* 结构化逐字段变更 Diff 抽屉 */}
-      <Sheet
-        onOpenChange={(open) => {
-          if (!open) setDetailRow(null);
-        }}
-        open={Boolean(detailRow)}
-      >
-        <SheetContent className="max-w-xl overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>
-              版本 #{String(detailRow?.revision_id ?? detailRow?.id ?? '')} ·
-              对象 #{String(detailRow?.object_id ?? '')}
-            </SheetTitle>
-            <SheetDescription>
-              操作人：{String(detailRow?.actor ?? '系统')} ·{' '}
-              {formatTime(detailRow?.created_at)}
-              （敏感凭据仅显示已变更提示，不回显明文）
-            </SheetDescription>
-          </SheetHeader>
-
-          <div className="mt-4 space-y-3 text-xs">
-            {detailChanges.length === 0 ? (
-              <p className="py-6 text-center text-muted">
-                该版本未记录字段级变更明细。
-              </p>
-            ) : (
-              detailChanges.map((change) => (
-                <section
-                  className="space-y-1.5 rounded-lg border border-border bg-secondary/15 p-3"
-                  key={change.field}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-mono font-semibold text-foreground">
-                      {change.field}
-                    </h3>
-                    {change.secret ? (
-                      <Badge variant="warning">凭据脱敏</Badge>
-                    ) : null}
-                  </div>
-                  {change.secret ? (
-                    <p className="text-muted">凭据已变更，明文不回显</p>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      <div className="rounded border border-border bg-surface p-2">
-                        <div className="mb-0.5 text-[11px] text-muted">
-                          变更前
-                        </div>
-                        <p className="whitespace-pre-wrap break-all font-mono text-[11px] text-foreground">
-                          {formatFieldValue(change.before)}
-                        </p>
-                      </div>
-                      <div className="rounded border border-accent/30 bg-accent/5 p-2">
-                        <div className="mb-0.5 text-[11px] text-accent">
-                          变更后
-                        </div>
-                        <p className="whitespace-pre-wrap break-all font-mono text-[11px] text-foreground">
-                          {formatFieldValue(change.after)}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                </section>
-              ))
-            )}
-          </div>
-        </SheetContent>
-      </Sheet>
 
       {/* 安全恢复确认弹窗 */}
       <Dialog
@@ -757,56 +699,5 @@ export function ConfigHistoryView() {
         </DialogContent>
       </Dialog>
     </div>
-  );
-}
-
-function ConfigHistoryPageJump({
-  disabled,
-  page,
-  totalPages,
-  onPage,
-}: {
-  disabled: boolean;
-  page: number;
-  totalPages: number;
-  onPage: (page: number) => void;
-}) {
-  const id = useId();
-  const [target, setTarget] = useState(String(Math.min(page, totalPages)));
-  return (
-    <form
-      className="flex items-center gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const next = Number(target);
-        if (
-          !disabled &&
-          Number.isInteger(next) &&
-          next >= 1 &&
-          next <= totalPages
-        )
-          onPage(next);
-      }}
-    >
-      <label className="flex items-center gap-1.5" htmlFor={id}>
-        跳至
-        <Input
-          aria-label="跳转页码"
-          className="h-8 w-16 text-xs"
-          disabled={disabled}
-          id={id}
-          max={totalPages}
-          min={1}
-          onChange={(event) => setTarget(event.target.value)}
-          required
-          type="number"
-          value={target}
-        />
-        页
-      </label>
-      <Button disabled={disabled} size="sm" type="submit" variant="outline">
-        跳转
-      </Button>
-    </form>
   );
 }

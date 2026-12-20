@@ -87,3 +87,32 @@ export function TableCell({
     <td className={cn('px-3 py-2.5 align-middle', className)} {...props} />
   );
 }
+
+/** 窄屏列表中，将列标题显示在对应值旁。 */
+export function StackedTableCell({
+  children,
+  label,
+  className,
+  ...props
+}: TdHTMLAttributes<HTMLTableCellElement> & { label?: string }) {
+  return (
+    <TableCell
+      className={cn(
+        'block px-2 py-2 md:table-cell md:px-3 md:py-2.5',
+        className,
+      )}
+      {...props}
+    >
+      <div
+        className={cn(
+          label && 'grid grid-cols-[76px_minmax(0,1fr)] gap-2 md:block',
+        )}
+      >
+        {label ? (
+          <span className="text-xs text-muted md:hidden">{label}</span>
+        ) : null}
+        <div className="min-w-0">{children}</div>
+      </div>
+    </TableCell>
+  );
+}

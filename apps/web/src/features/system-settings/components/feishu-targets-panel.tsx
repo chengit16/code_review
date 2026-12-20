@@ -1,11 +1,13 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Pencil, Plus, Send, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Send } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -16,7 +18,15 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { SecretInput } from '@/components/ui/secret-input';
-import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { parseProblemDetails } from '@/lib/api';
 import {
   useCreateNotificationTargetMutation,
   useDeleteNotificationTargetMutation,
@@ -24,13 +34,24 @@ import {
   useUpdateNotificationTargetMutation,
 } from '../api/mutations';
 import {
+  notificationTargetProjectsQuery,
   notificationTargetsQuery,
   settingsConnectionChecksQuery,
 } from '../api/queries';
 
-/** 飞书通知目标管理面板：1:1 对齐 8781 卡片网格、搜索、关联项目列表、连通状态与编辑弹窗内测试发送。 */
-export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
+function hasSigningSecret(item: Record<string, unknown>) {
+  return Boolean(item.has_signing_secret ?? item.signing_secret_configured);
+}
+
+export function FeishuTargetsPanel({
+  actionHost,
+  canEdit,
+}: {
+  actionHost?: HTMLDivElement | null;
+  canEdit: boolean;
+}) {
   const query = useQuery(notificationTargetsQuery());
+  const projectsQuery = useQuery(notificationTargetProjectsQuery());
   const checksQuery = useQuery(settingsConnectionChecksQuery());
   const createTarget = useCreateNotificationTargetMutation();
   const updateTarget = useUpdateNotificationTargetMutation();
@@ -38,6 +59,12 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
   const testTarget = useTestFeishuTargetMutation();
 
   const [keyword, setKeyword] = useState('');
+  const [searchDraft, setSearchDraft] = useState('');
+  const [signature, setSignature] = useState<'all' | 'signed' | 'unsigned'>(
+    'all',
+  );
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [modalOpen, setModalOpen] = useState(false);
   const [testConfirmTarget, setTestConfirmTarget] = useState<{
     id: number;
@@ -58,15 +85,28 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const allTargets = query.data ?? [];
-  const targets = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
-    if (!kw) return allTargets;
-    return allTargets.filter((item) =>
-      String(item.name ?? '')
-        .toLowerCase()
-        .includes(kw),
-    );
-  }, [allTargets, keyword]);
+  const signedCount = allTargets.filter(hasSigningSecret).length;
+  const projects = projectsQuery.data ?? [];
+  const targets = allTargets.filter((target) => {
+    const signed = hasSigningSecret(target);
+    if (signature !== 'all' && signed !== (signature === 'signed'))
+      return false;
+    const names = projects
+      .filter((project) => project.targetId === target.id)
+      .map((project) => project.name);
+    return [target.name, ...names]
+      .join(' ')
+      .toLowerCase()
+      .includes(keyword.trim().toLowerCase());
+  });
+  const currentPage = Math.min(
+    page,
+    Math.max(1, Math.ceil(targets.length / pageSize)),
+  );
+  const rows = targets.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
 
   const latestCheckByTarget = useMemo(() => {
     const map = new Map<number, Record<string, unknown>>();
@@ -165,26 +205,60 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
     }
   }
 
+  const createAction = canEdit ? (
+    <Button className="h-10 px-4" onClick={openCreate} size="sm">
+      <Plus className="size-4" />
+      新增飞书配置
+    </Button>
+  ) : null;
+
   return (
-    <Card>
+    <Card className="border-0 bg-transparent p-0">
+      {actionHost ? createPortal(createAction, actionHost) : null}
       <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-        <CardTitle className="text-base">
-          飞书通知机器人（{allTargets.length}）
-        </CardTitle>
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
-            aria-label="筛选飞书机器人"
-            className="h-8 w-44 text-xs"
-            onChange={(e) => setKeyword(e.target.value)}
-            placeholder="搜索配置名称…"
-            value={keyword}
-          />
-          {canEdit ? (
-            <Button onClick={openCreate} size="sm">
-              <Plus className="mr-1 size-3.5" />
-              新增机器人
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ['all', '全部', allTargets.length],
+              ['signed', '已配签名', signedCount],
+              ['unsigned', '未配签名', allTargets.length - signedCount],
+            ] as const
+          ).map(([value, label, count]) => (
+            <Button
+              aria-pressed={value === signature}
+              key={value}
+              onClick={() => {
+                setSignature(value);
+                setPage(1);
+              }}
+              size="sm"
+              variant={value === signature ? 'default' : 'outline'}
+            >
+              {label} <span className="opacity-75">{count}</span>
             </Button>
-          ) : null}
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <form
+            className="flex w-full items-center gap-2 sm:w-auto"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setKeyword(searchDraft);
+              setPage(1);
+            }}
+          >
+            <Input
+              aria-label="搜索飞书配置"
+              className="h-10 min-w-0 flex-1 rounded-md border-input bg-surface text-sm sm:w-56"
+              onChange={(event) => setSearchDraft(event.target.value)}
+              placeholder="搜索通道名或关联项目"
+              value={searchDraft}
+            />
+            <Button size="sm" type="submit" variant="outline">
+              搜索
+            </Button>
+          </form>
+          {actionHost === undefined ? createAction : null}
         </div>
       </CardHeader>
 
@@ -203,134 +277,259 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
           </div>
         ) : null}
 
-        {query.isPending ? (
-          <Skeleton className="h-28 w-full" />
-        ) : targets.length === 0 ? (
-          <p className="py-8 text-center text-xs text-muted">
-            暂无符合条件的飞书机器人配置。
+        {query.isError ? (
+          <p className="text-sm text-danger" role="alert">
+            {parseProblemDetails(query.error).message}
           </p>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {targets.map((item) => {
-              const id = Number(item.id);
-              const targetName = String(item.name ?? `飞书 #${id}`);
-              const hasSecret = Boolean(
-                item.has_signing_secret ?? item.signing_secret_configured,
-              );
-              const repoCount = Number(item.repository_count ?? 0);
-              const repoNames = Array.isArray(item.repository_names)
-                ? (item.repository_names as string[])
-                : [];
-              const latestCheck = latestCheckByTarget.get(id);
-              const chkStatus = String(latestCheck?.status ?? '');
-              const chkPassed =
-                chkStatus === 'passed' ||
-                chkStatus === 'ok' ||
-                chkStatus === 'succeeded';
-
-              return (
-                <div
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-border bg-surface p-4 text-xs"
-                  key={id}
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="text-sm font-semibold text-foreground">
-                        {targetName}
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        <Badge variant={hasSecret ? 'success' : 'secondary'}>
-                          {hasSecret ? '已配置签名' : '未启用签名'}
-                        </Badge>
-                        {latestCheck ? (
-                          <Badge
-                            variant={
-                              chkPassed
-                                ? 'success'
-                                : chkStatus === 'failed'
-                                  ? 'destructive'
-                                  : 'outline'
-                            }
-                          >
-                            {chkPassed
-                              ? '连通通过'
-                              : chkStatus === 'failed'
-                                ? '发送失败'
-                                : chkStatus}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="space-y-1.5 rounded-lg bg-secondary/25 px-2.5 py-2 text-[11px] text-muted">
-                      <div className="flex justify-between gap-2">
-                        <span>关联项目数</span>
-                        <span className="font-medium text-foreground">
-                          {repoCount}
-                        </span>
-                      </div>
-                      {repoNames.length > 0 ? (
-                        <div className="flex flex-wrap gap-1 pt-0.5">
-                          {repoNames.slice(0, 4).map((rn) => (
-                            <Badge key={rn} variant="outline">
-                              {rn}
-                            </Badge>
-                          ))}
-                          {repoNames.length > 4 ? (
-                            <span>+{repoNames.length - 4}</span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-1.5 border-t border-border pt-2.5">
-                    <Button
-                      disabled={testTarget.isPending}
-                      onClick={() =>
-                        setTestConfirmTarget({ id, name: targetName })
-                      }
-                      size="sm"
-                      variant="outline"
-                    >
-                      <Send className="mr-1 size-3" />
-                      发送测试
-                    </Button>
-                    {canEdit ? (
-                      <div className="flex items-center gap-1">
-                        <Button
-                          aria-label={`编辑飞书 ${targetName}`}
-                          onClick={() => openEdit(item)}
-                          size="sm"
-                          variant="ghost"
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                        <Button
-                          aria-label={`删除飞书 ${targetName}`}
-                          disabled={deleteTarget.isPending}
-                          onClick={() =>
-                            setDeleteConfirmTarget({ id, name: targetName })
-                          }
-                          size="sm"
-                          variant="ghost"
-                        >
-                          <Trash2 className="size-3.5 text-danger" />
-                        </Button>
-                      </div>
-                    ) : null}
+        ) : null}
+        <section
+          className="space-y-3 md:hidden"
+          aria-label="飞书通知卡片"
+          aria-busy={query.isFetching}
+        >
+          {rows.map((target) => {
+            const id = Number(target.id);
+            const name = String(target.name ?? `飞书 #${id}`);
+            const signed = hasSigningSecret(target);
+            const linked = projects.filter(
+              (project) => project.targetId === id,
+            );
+            const status = String(latestCheckByTarget.get(id)?.status ?? '');
+            return (
+              <article
+                className="space-y-3 rounded-lg border border-border bg-surface p-3.5"
+                key={id}
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h2 className="break-words font-semibold">{name}</h2>
+                  <div className="flex gap-1">
+                    <Badge variant={signed ? 'success' : 'secondary'}>
+                      {signed ? '已配签名' : '未配签名'}
+                    </Badge>
+                    <Badge>
+                      {linked.length || Number(target.repository_count ?? 0)}{' '}
+                      个项目
+                    </Badge>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+                <dl className="space-y-2 rounded-lg bg-secondary/60 p-3 text-xs">
+                  <div>
+                    <dt className="text-muted">关联项目</dt>
+                    <dd className="mt-1">
+                      {linked.length
+                        ? linked.map((project) => project.name).join('、')
+                        : projectsQuery.isSuccess
+                          ? '尚未关联项目'
+                          : '关联项目待确认'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted">最近连接测试</dt>
+                    <dd className="mt-1">
+                      {['passed', 'ok', 'succeeded'].includes(status)
+                        ? '连通通过'
+                        : status === 'failed'
+                          ? '发送失败'
+                          : status || '尚未测试'}
+                    </dd>
+                  </div>
+                </dl>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                  <Button
+                    className="h-10"
+                    disabled={testTarget.isPending}
+                    onClick={() => setTestConfirmTarget({ id, name })}
+                    variant="outline"
+                  >
+                    <Send className="size-4" /> 测试通知
+                  </Button>
+                  {canEdit ? (
+                    <div className="flex gap-3">
+                      <button
+                        className="text-sm text-accent hover:underline"
+                        onClick={() => openEdit(target)}
+                        type="button"
+                      >
+                        编辑
+                      </button>
+                      <button
+                        className="text-sm text-danger hover:underline"
+                        disabled={deleteTarget.isPending}
+                        onClick={() => setDeleteConfirmTarget({ id, name })}
+                        type="button"
+                      >
+                        删除
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+          {!rows.length ? (
+            <p className="rounded-lg bg-surface py-8 text-center text-sm text-muted">
+              {query.isPending ? '正在读取飞书配置…' : '暂无符合条件的飞书配置'}
+            </p>
+          ) : null}
+        </section>
+        <div className="hidden md:block">
+          <Table aria-busy={query.isFetching} className="bg-surface min-w-160">
+            <TableHeader className="bg-secondary/35">
+              <TableRow>
+                <TableHead>飞书通道</TableHead>
+                <TableHead>签名</TableHead>
+                <TableHead>关联项目</TableHead>
+                <TableHead>最近连接测试</TableHead>
+                <TableHead>操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((target) => {
+                const id = Number(target.id);
+                const name = String(target.name ?? `飞书 #${id}`);
+                const hasSecret = hasSigningSecret(target);
+                const linked = projects.filter(
+                  (project) => project.targetId === id,
+                );
+                const status = String(
+                  latestCheckByTarget.get(id)?.status ?? '',
+                );
+                const tested = ['passed', 'ok', 'succeeded'].includes(status);
+
+                return (
+                  <TableRow key={id}>
+                    <TableCell className="font-semibold">{name}</TableCell>
+                    <TableCell>
+                      <Badge variant={hasSecret ? 'success' : 'secondary'}>
+                        {hasSecret ? '已配签名' : '未配签名'}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {linked.length ? (
+                        <div className="space-y-1">
+                          {linked.slice(0, 3).map((project) => (
+                            <p key={String(project.id)}>{project.name}</p>
+                          ))}
+                          {linked.length > 3 ? (
+                            <details>
+                              <summary className="cursor-pointer">
+                                其余 {linked.length - 3} 个项目
+                              </summary>
+                              {linked.slice(3).map((project) => (
+                                <p key={String(project.id)}>{project.name}</p>
+                              ))}
+                            </details>
+                          ) : null}
+                        </div>
+                      ) : Number(target.repository_count) > 0 ? (
+                        `${String(target.repository_count)} 个项目`
+                      ) : projectsQuery.isSuccess ? (
+                        '尚未关联项目'
+                      ) : (
+                        '关联项目待确认'
+                      )}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {status ? (
+                        <Badge
+                          variant={
+                            tested
+                              ? 'success'
+                              : status === 'failed'
+                                ? 'destructive'
+                                : 'outline'
+                          }
+                        >
+                          {tested
+                            ? '连通通过'
+                            : status === 'failed'
+                              ? '发送失败'
+                              : status}
+                        </Badge>
+                      ) : (
+                        <span className="text-muted">尚未测试</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Button
+                          disabled={testTarget.isPending}
+                          onClick={() => setTestConfirmTarget({ id, name })}
+                          size="sm"
+                          variant="outline"
+                        >
+                          <Send className="size-3.5" />
+                          测试通知
+                        </Button>
+                        {canEdit ? (
+                          <>
+                            <Button
+                              aria-label={`编辑飞书 ${name}`}
+                              onClick={() => openEdit(target)}
+                              size="sm"
+                              variant="ghost"
+                            >
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <details>
+                              <summary
+                                aria-label={`${name} 更多操作`}
+                                className="cursor-pointer list-none rounded px-2 py-1 hover:bg-secondary"
+                              >
+                                ⋯
+                              </summary>
+                              <Button
+                                disabled={deleteTarget.isPending}
+                                onClick={() =>
+                                  setDeleteConfirmTarget({ id, name })
+                                }
+                                size="sm"
+                                variant="ghost"
+                              >
+                                删除
+                              </Button>
+                            </details>
+                          </>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {!rows.length ? (
+                <TableRow>
+                  <TableCell
+                    className="py-8 text-center text-xs text-muted"
+                    colSpan={5}
+                  >
+                    {query.isPending
+                      ? '正在读取飞书配置…'
+                      : '暂无符合条件的飞书配置'}
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+        </div>
+        <ListPagination
+          compact
+          disabled={!query.isSuccess}
+          label="飞书配置分页"
+          onPage={setPage}
+          onPageSize={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          page={currentPage}
+          pageSize={pageSize}
+          total={query.isSuccess ? targets.length : undefined}
+        />
       </CardContent>
 
       {/* 新增/编辑弹窗（内置发送测试入口） */}
       <Dialog onOpenChange={setModalOpen} open={modalOpen}>
-        <DialogContent className="max-w-[650px]">
-          <DialogHeader>
+        <DialogContent className="min-h-[min(402px,calc(100dvh-20px))] max-h-[calc(100dvh-20px)] max-w-[650px] gap-0 rounded-lg p-0">
+          <DialogHeader className="border-b border-border px-6 py-6 pr-14">
             <DialogTitle>
               {editingId === null ? '新增飞书配置' : `编辑 ${name}`}
             </DialogTitle>
@@ -338,23 +537,29 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
               配置用于接收评审通知的飞书通道。
             </DialogDescription>
           </DialogHeader>
-          <form className="space-y-3 text-xs" onSubmit={handleSave}>
-            <div className="space-y-1">
+          <form
+            className="space-y-4 px-6 pt-3 pb-6 text-sm"
+            onSubmit={handleSave}
+          >
+            <div className="space-y-1.5">
               <label className="font-medium" htmlFor="fs-name">
                 配置名称
               </label>
               <Input
+                className="h-10 rounded-md border-input bg-surface"
                 id="fs-name"
                 onChange={(e) => setName(e.target.value)}
+                placeholder="例如：研发群通知"
                 required
                 value={name}
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="font-medium" htmlFor="fs-url">
                 Webhook URL{editingId !== null ? '（留空沿用已保存地址）' : ''}
               </label>
               <SecretInput
+                className="h-10 rounded-md border-input bg-surface"
                 id="fs-url"
                 secretLabel=" Webhook URL"
                 onChange={(e) => setWebhookUrl(e.target.value)}
@@ -367,12 +572,13 @@ export function FeishuTargetsPanel({ canEdit }: { canEdit: boolean }) {
                 value={webhookUrl}
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="font-medium" htmlFor="fs-secret">
-                签名密钥（可选）
+                签名密钥
               </label>
               <SecretInput
                 disabled={clearSecret}
+                className="h-10 rounded-md border-input bg-surface"
                 id="fs-secret"
                 secretLabel="签名密钥"
                 onChange={(e) => setSigningSecret(e.target.value)}

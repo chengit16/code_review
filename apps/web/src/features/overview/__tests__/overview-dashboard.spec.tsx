@@ -132,10 +132,12 @@ describe('OverviewDashboard', () => {
   it('渲染 1:1 项目总览、核心比率环比、按项目查看与反馈趋势', async () => {
     renderWithQuery(<OverviewDashboard />);
 
-    expect(await screen.findByText('API: ok')).toBeInTheDocument();
-    expect(screen.getByText('Worker: 运行中')).toBeInTheDocument();
+    expect(
+      await screen.findByText('运行中', { exact: true }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Worker')).toBeInTheDocument();
     expect(await screen.findByText('评审完成率')).toBeInTheDocument();
-    expect(screen.getAllByText('90%').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('90.0%').length).toBeGreaterThan(0);
     expect(screen.getByText('按项目查看')).toBeInTheDocument();
     expect(screen.getAllByText('seakoi/core-api').length).toBeGreaterThan(0);
   });

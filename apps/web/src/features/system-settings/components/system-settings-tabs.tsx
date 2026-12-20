@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AccessAuthPanel } from './access-auth-panel';
@@ -18,12 +18,13 @@ const VALID_TABS = new Set<SettingsTab>([
   'users',
 ]);
 
-/** 系统设置 4 标签容器：1:1 对齐 8781，支持 URL ?tab= 同步及历史 ?tab=rules/agent 自动跳转。 */
+/** 系统设置支持 URL 标签同步和旧地址跳转。 */
 export function SystemSettingsTabs() {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const session = useWorkspaceSession();
+  const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
 
   const rawTab = searchParams.get('tab') ?? 'model';
 
@@ -48,18 +49,30 @@ export function SystemSettingsTabs() {
 
   return (
     <Tabs onValueChange={handleTabChange} value={activeTab}>
-      <TabsList aria-label="系统设置分类" className="flex-wrap">
-        <TabsTrigger value="model">评审模型</TabsTrigger>
-        <TabsTrigger value="feishu">飞书通知</TabsTrigger>
-        <TabsTrigger value="feedback">优化反馈联动</TabsTrigger>
-        <TabsTrigger value="users">访问权限</TabsTrigger>
+      <div className="mb-5 flex min-h-[70px] flex-col items-start justify-between gap-3 border-b border-border pb-5 sm:flex-row">
+        <h1 className="text-2xl font-bold tracking-tight">系统设置</h1>
+        <div ref={setActionHost} />
+      </div>
+      <TabsList aria-label="系统设置分类" variant="underline">
+        <TabsTrigger variant="underline" value="model">
+          评审模型
+        </TabsTrigger>
+        <TabsTrigger variant="underline" value="feishu">
+          飞书通知
+        </TabsTrigger>
+        <TabsTrigger variant="underline" value="feedback">
+          优化反馈联动
+        </TabsTrigger>
+        <TabsTrigger variant="underline" value="users">
+          访问权限
+        </TabsTrigger>
       </TabsList>
 
       <TabsContent className="pt-3" value="model">
-        <ModelProfilesPanel canEdit={session.canEdit} />
+        <ModelProfilesPanel actionHost={actionHost} canEdit={session.canEdit} />
       </TabsContent>
       <TabsContent className="pt-3" value="feishu">
-        <FeishuTargetsPanel canEdit={session.canEdit} />
+        <FeishuTargetsPanel actionHost={actionHost} canEdit={session.canEdit} />
       </TabsContent>
       <TabsContent className="pt-3" value="feedback">
         <FeedbackConfigPanel canEdit={session.canEdit} />

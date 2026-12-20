@@ -5,10 +5,9 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
-  Link2,
+  Info,
+  Pencil,
   Plus,
-  RefreshCw,
-  Settings2,
   Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -16,6 +15,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { CopyButton } from '@/components/shared/copy-button';
+import { RowActionsMenu } from '@/components/shared/row-actions-menu';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -36,10 +36,11 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 import {
+  StackedTableCell,
   Table,
   TableBody,
-  TableCell,
   TableHead,
   TableHeader,
   TableRow,
@@ -63,7 +64,7 @@ import { RepositoryAccessToken } from './repository-access-token';
 import { RepositoryCreateForm } from './repository-create-form';
 
 const READINESS = {
-  ready: { label: '已就绪', variant: 'success' },
+  ready: { label: '已验证', variant: 'success' },
   needs_check: { label: '待重新测试', variant: 'warning' },
   paused: { label: '已暂停', variant: 'secondary' },
   unknown: { label: '待确认 / 未知', variant: 'secondary' },
@@ -77,7 +78,7 @@ function readinessStatus(value: unknown): keyof typeof READINESS {
 
 const PAGE_SIZES = [25, 50, 100];
 
-/** 仓库接入列表：待检提示条、可折叠 Webhook 指引、三态计数筛选、7 列表格、接入信息抽屉与 820px 五标签配置弹窗。 */
+/** 仓库接入列表：待检提示条、可折叠 Webhook 指引、三态计数筛选、6 列表格、接入信息抽屉与 820px 五标签配置弹窗。 */
 export function RepositoriesTable() {
   const router = useRouter();
   const pathname = usePathname();
@@ -247,27 +248,19 @@ export function RepositoriesTable() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-col items-start justify-between gap-3 border-b border-border pb-5 sm:flex-row">
         <h1 className="text-2xl font-bold tracking-tight">项目配置</h1>
 
         <div className="flex items-center gap-2">
+          <Button asChild size="sm" variant="ghost">
+            <Link href="/onboarding">接入清单</Link>
+          </Button>
           {session.canEdit ? (
             <Button onClick={() => setCreateOpen(true)} size="sm">
-              <Plus className="mr-1.5 size-4" />
-              新增仓库
+              <Plus className="size-4" />
+              添加仓库
             </Button>
           ) : null}
-          <Button
-            disabled={listQuery.isFetching}
-            onClick={() => void listQuery.refetch()}
-            size="sm"
-            variant="outline"
-          >
-            <RefreshCw
-              className={`mr-1.5 size-3.5 ${listQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-            刷新
-          </Button>
         </div>
       </div>
       {/* 待诊断提示横幅 */}
@@ -293,14 +286,14 @@ export function RepositoriesTable() {
       {/* 可折叠 GitLab Webhook 配置指引 */}
       <div className="rounded-xl border border-border bg-surface px-4 py-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col items-start gap-2 md:flex-row md:items-center">
             <span className="font-medium text-foreground">GitLab 回调地址</span>
-            <code className="rounded bg-secondary px-2 py-0.5 font-mono text-[11px] text-foreground">
+            <code className="max-w-full break-all rounded bg-secondary px-2 py-0.5 font-mono text-[11px] text-foreground">
               {webhookCallbackUrl}
             </code>
-            <CopyButton label="复制地址" value={webhookCallbackUrl} />
           </div>
           <div className="flex items-center gap-2">
+            <CopyButton label="复制地址" value={webhookCallbackUrl} />
             <Button
               aria-expanded={guideOpen}
               onClick={() => setGuideOpen((prev) => !prev)}
@@ -313,10 +306,7 @@ export function RepositoriesTable() {
               ) : (
                 <ChevronDown className="mr-1 size-3.5" />
               )}
-              Webhook 配置指引
-            </Button>
-            <Button asChild size="sm" variant="link">
-              <Link href="/onboarding">项目接入清单 →</Link>
+              配置指引
             </Button>
           </div>
         </div>
@@ -347,10 +337,10 @@ export function RepositoriesTable() {
         </div>
       ) : null}
 
-      <Card>
-        <CardContent className="space-y-4 pt-5">
+      <Card className="rounded-lg p-3 md:p-4">
+        <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg bg-secondary/60 p-1">
               {(
                 [
                   ['all', '全部', items.length],
@@ -364,7 +354,8 @@ export function RepositoriesTable() {
                   onClick={() => updateListParam('repo_status', val)}
                   size="sm"
                   type="button"
-                  variant={statusFilter === val ? 'default' : 'outline'}
+                  className="h-10"
+                  variant={statusFilter === val ? 'default' : 'ghost'}
                 >
                   {label}
                   <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
@@ -375,7 +366,7 @@ export function RepositoriesTable() {
             </div>
 
             <form
-              className="flex flex-wrap items-center gap-2"
+              className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 md:flex md:w-auto"
               onSubmit={(event) => {
                 event.preventDefault();
                 updateListParam('repo_q', keywordDraft.trim());
@@ -383,7 +374,7 @@ export function RepositoriesTable() {
             >
               <Input
                 aria-label="搜索仓库"
-                className="h-9 w-52 text-xs"
+                className="h-10 w-full rounded-md border-input bg-surface text-sm md:w-52"
                 onChange={(event) => setKeywordDraft(event.target.value)}
                 placeholder="搜索仓库名、路径或 ID"
                 value={keywordDraft}
@@ -393,7 +384,7 @@ export function RepositoriesTable() {
               </Button>
               <select
                 aria-label="接入状态筛选"
-                className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+                className="col-span-2 h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm md:w-auto"
                 onChange={(event) =>
                   updateListParam('repo_readiness', event.target.value)
                 }
@@ -408,7 +399,7 @@ export function RepositoriesTable() {
               </select>
               <select
                 aria-label="飞书配置筛选"
-                className="h-9 rounded-lg border border-input bg-surface px-2.5 text-xs"
+                className="col-span-2 h-10 w-full rounded-md border border-input bg-surface px-2.5 text-sm md:w-auto"
                 onChange={(event) =>
                   updateListParam('repo_target', event.target.value)
                 }
@@ -447,19 +438,18 @@ export function RepositoriesTable() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>项目 / 路径</TableHead>
-                    <TableHead>目标分支</TableHead>
+              <Table className="block md:table">
+                <TableHeader className="hidden md:table-header-group">
+                  <TableRow className="bg-secondary">
+                    <TableHead>仓库 / 目标分支</TableHead>
                     <TableHead>评审触发</TableHead>
+                    <TableHead>连接验证</TableHead>
                     <TableHead>飞书配置</TableHead>
-                    <TableHead>就绪度</TableHead>
-                    <TableHead>启用</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
+                    <TableHead>Webhook 接收</TableHead>
+                    <TableHead>操作</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="block md:table-row-group">
                   {pageItems.map((repo) => {
                     const ready = readinessMap.get(repo.id);
                     const readiness = READINESS[readinessStatus(ready?.status)];
@@ -483,46 +473,44 @@ export function RepositoriesTable() {
                         : null);
 
                     return (
-                      <TableRow key={repo.id}>
-                        <TableCell>
+                      <TableRow
+                        className="block py-2 md:table-row md:py-0"
+                        key={repo.id}
+                      >
+                        <StackedTableCell label="仓库 / 目标分支">
                           <div className="font-medium text-foreground">
                             {repo.name}
                           </div>
-                          <div className="font-mono text-[11px] text-muted">
-                            {pathDisplay}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
+                          <div
+                            className="mt-2 flex flex-wrap gap-1"
+                            title={pathDisplay}
+                          >
                             {branches.map((b) => (
                               <Badge key={b} variant="outline">
                                 {b}
                               </Badge>
                             ))}
                           </div>
-                        </TableCell>
-                        <TableCell>
+                        </StackedTableCell>
+                        <StackedTableCell label="评审触发">
                           <div className="flex flex-wrap gap-1">
-                            {repo.enable_merge_requests !== false ? (
-                              <Badge variant="secondary">MR</Badge>
+                            {repo.enable_merge_requests ? (
+                              <Badge variant="secondary">合并后 MR</Badge>
                             ) : null}
                             {repo.enable_default_branch_pushes ? (
-                              <Badge variant="secondary">Push</Badge>
+                              <Badge variant="secondary">目标分支 Push</Badge>
                             ) : null}
-                            {(repo as Record<string, unknown>)
-                              .premerge_enabled ? (
-                              <Badge variant="outline">预审</Badge>
+                            {repo.premerge_enabled ? (
+                              <Badge variant="outline">合并前 MR</Badge>
+                            ) : null}
+                            {!repo.enable_merge_requests &&
+                            !repo.enable_default_branch_pushes &&
+                            !repo.premerge_enabled ? (
+                              <Badge variant="secondary">未启用</Badge>
                             ) : null}
                           </div>
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {feishuLabel ? (
-                            <Badge variant="secondary">{feishuLabel}</Badge>
-                          ) : (
-                            <span className="text-muted">未配置</span>
-                          )}
-                        </TableCell>
-                        <TableCell>
+                        </StackedTableCell>
+                        <StackedTableCell label="连接验证">
                           <button
                             onClick={() => openRepoConfig(repo.id, 'diagnosis')}
                             type="button"
@@ -531,53 +519,78 @@ export function RepositoriesTable() {
                               {readiness.label}
                             </Badge>
                           </button>
-                        </TableCell>
-                        <TableCell>
+                        </StackedTableCell>
+                        <StackedTableCell label="飞书配置" className="text-xs">
+                          {feishuLabel ? (
+                            <Badge variant="secondary">{feishuLabel}</Badge>
+                          ) : (
+                            <span className="text-muted">未配置</span>
+                          )}
+                        </StackedTableCell>
+                        <StackedTableCell>
                           <button
-                            className="inline-flex items-center gap-1.5"
+                            aria-checked={isEnabled}
+                            aria-label={`${repo.name} 接收 webhook`}
+                            className="inline-flex items-center gap-2 whitespace-nowrap text-xs"
                             disabled={!session.canEdit || updateRepo.isPending}
                             onClick={() => void handleToggleEnabled(repo)}
+                            role="switch"
                             type="button"
                           >
-                            <Badge
-                              variant={isEnabled ? 'success' : 'secondary'}
+                            <span
+                              className={cn(
+                                'flex h-[22px] w-11 items-center rounded-full px-0.5',
+                                isEnabled
+                                  ? 'justify-end bg-primary'
+                                  : 'bg-muted/40',
+                              )}
+                              aria-hidden="true"
                             >
-                              {isEnabled ? '已启用' : '已停用'}
-                            </Badge>
+                              <span className="size-[18px] rounded-full bg-white shadow-sm" />
+                            </span>
+                            {isEnabled ? '已启用' : '已暂停'}
                           </button>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div className="flex justify-end gap-1">
+                        </StackedTableCell>
+                        <StackedTableCell label="操作">
+                          <div className="flex items-center gap-1">
                             <Button
+                              aria-label={`编辑 ${repo.name}`}
                               onClick={() =>
                                 openRepoConfig(repo.id, 'connection')
                               }
-                              size="sm"
-                              variant="outline"
-                            >
-                              <Settings2 className="mr-1 size-3.5" />
-                              编辑
-                            </Button>
-                            <Button
-                              onClick={() => setAccessRepo(repo)}
-                              size="sm"
+                              size="icon"
                               variant="ghost"
                             >
-                              <Link2 className="mr-1 size-3.5" />
-                              接入信息
+                              <Pencil className="size-3.5" />
+                            </Button>
+                            <Button
+                              aria-label="接入信息"
+                              onClick={() => setAccessRepo(repo)}
+                              size="icon"
+                              variant="ghost"
+                            >
+                              <Info className="size-3.5" />
                             </Button>
                             {session.canEdit ? (
-                              <Button
-                                aria-label={`删除仓库 ${repo.name}`}
-                                onClick={() => setDeleteTarget(repo)}
-                                size="sm"
-                                variant="ghost"
-                              >
-                                <Trash2 className="size-3.5 text-danger" />
-                              </Button>
+                              <RowActionsMenu label={`${repo.name} 更多操作`}>
+                                {(close) => (
+                                  <Button
+                                    aria-label={`删除仓库 ${repo.name}`}
+                                    onClick={() => {
+                                      close();
+                                      setDeleteTarget(repo);
+                                    }}
+                                    size="sm"
+                                    variant="ghost"
+                                  >
+                                    <Trash2 className="size-3.5 text-danger" />
+                                    删除
+                                  </Button>
+                                )}
+                              </RowActionsMenu>
                             ) : null}
                           </div>
-                        </TableCell>
+                        </StackedTableCell>
                       </TableRow>
                     );
                   })}
@@ -637,6 +650,9 @@ export function RepositoriesTable() {
       {/* 820px 居中 5 标签配置弹窗 */}
       <RepositoryConfigSheet
         canEdit={session.canEdit}
+        connectionVerified={Boolean(
+          activeRepo && readinessMap.get(activeRepo.id)?.status === 'ready',
+        )}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) closeRepoConfig();
         }}
@@ -700,9 +716,9 @@ export function RepositoriesTable() {
         }}
         open={createOpen}
       >
-        <DialogContent className="max-h-[88vh] max-w-[650px] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>新增 GitLab 项目</DialogTitle>
+        <DialogContent className="max-h-[calc(100dvh-40px)] max-w-[650px] gap-4 overflow-y-auto rounded-lg p-0 sm:min-h-[min(651px,85dvh)]">
+          <DialogHeader className="border-b border-border px-6 py-6 pr-14">
+            <DialogTitle>添加 GitLab 仓库</DialogTitle>
             <DialogDescription className="sr-only">
               识别 GitLab 仓库后选择要接入评审的目标分支。
             </DialogDescription>

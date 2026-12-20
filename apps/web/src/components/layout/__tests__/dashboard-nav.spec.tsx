@@ -15,7 +15,8 @@ describe('isSidebarItemActive 侧边栏子路由归属', () => {
     expect(isSidebarItemActive('/agent', '/agent')).toBe(true);
     expect(isSidebarItemActive('/agent', '/agent-reviews')).toBe(true);
     expect(isSidebarItemActive('/agent', '/agent-schemes')).toBe(true);
-    expect(isSidebarItemActive('/operations', '/events')).toBe(true);
+    expect(isSidebarItemActive('/jobs', '/events')).toBe(true);
+    expect(isSidebarItemActive('/operations', '/events')).toBe(false);
     expect(isSidebarItemActive('/operations', '/config-history')).toBe(true);
     expect(isSidebarItemActive('/settings', '/users')).toBe(true);
     expect(isSidebarItemActive('/jobs', '/repositories')).toBe(false);

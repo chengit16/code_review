@@ -6,8 +6,7 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronUp,
-  History,
-  Play,
+  Search,
   Plus,
   RotateCcw,
   Save,
@@ -30,6 +29,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { parseProblemDetails } from '@/lib/api';
 import type { ReviewRuleEntry } from '@/lib/legacy-api-client';
 import {
   useDeleteReviewRulesMutation,
@@ -55,7 +55,7 @@ function parseLines(raw: string): string[] {
     .filter(Boolean);
 }
 
-/** 独立评审规则编辑器：1:1 对齐 8781 自上而下双栏（规则 + 280px 路径范围）、规则上下排序、粘性保存条、全局预览选仓与折叠历史。 */
+/** 评审规则编辑区、文件预览和版本历史。 */
 export function ReviewRulesEditor() {
   const router = useRouter();
   const pathname = usePathname();
@@ -76,8 +76,7 @@ export function ReviewRulesEditor() {
   const [excludeText, setExcludeText] = useState('');
   const [previewRepoId, setPreviewRepoId] = useState('');
   const [previewPath, setPreviewPath] = useState('');
-  const [previewOpen, setPreviewOpen] = useState(true);
-  const [historyOpen, setHistoryOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -268,7 +267,7 @@ export function ReviewRulesEditor() {
         repositoryId === null ? '全局评审规则已保存' : '项目专属评审规则已保存',
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '保存评审规则失败');
+      setErrorMsg(parseProblemDetails(err).message);
     }
   }
 
@@ -281,7 +280,7 @@ export function ReviewRulesEditor() {
       setDeleteConfirmOpen(false);
       setNotice('规则已清空并回退上级规则');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '删除规则失败');
+      setErrorMsg(parseProblemDetails(err).message);
     }
   }
 
@@ -298,7 +297,7 @@ export function ReviewRulesEditor() {
       setRestoreConfirmId(null);
       setNotice(`已恢复到版本 #${restoreConfirmId}`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '恢复版本失败');
+      setErrorMsg(parseProblemDetails(err).message);
     }
   }
 
@@ -313,33 +312,28 @@ export function ReviewRulesEditor() {
       });
       setNotice(`已触发 ${previewPath.trim()} 的规则匹配预览`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '触发规则预览失败');
+      setErrorMsg(parseProblemDetails(err).message);
     }
   }
 
   const revisions = revisionsQuery.data ?? [];
+  const hasConfig = activeDoc !== null && Object.keys(activeDoc).length > 0;
+  const scopeName =
+    repositoryId === null
+      ? '全局规则'
+      : (repositories.find((repo) => repo.id === repositoryId)?.name ??
+        `项目 #${repositoryId}`);
   const previews = previewsQuery.data ?? [];
 
   return (
     <div className="space-y-4">
-      {/* 优先级说明与范围切换 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs">
-        <div className="space-y-0.5">
-          <div className="font-medium text-foreground">
-            四级规则生效优先级：1. 项目页面规则 → 2. 仓库 rule.json → 3.
-            全局页面规则 → 4. OCR 内置规则
-          </div>
-          <p className="text-muted">
-            单条规则按上下顺序依次匹配，可使用上下移按钮调整优先级；勾选「合并内置规则」可在自定义规则基础上保留默认安全检查。
-          </p>
-        </div>
-
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-xs">
         <div className="flex items-center gap-2">
           <label className="text-xs font-medium" htmlFor="rule-scope-select">
-            编辑范围
+            配置范围
           </label>
           <select
-            className="h-9 rounded-lg border border-input bg-surface px-3 text-xs"
+            className="h-10 min-w-52 rounded-md border border-input bg-surface px-3 text-sm"
             id="rule-scope-select"
             onChange={(e) => {
               const nextVal = e.target.value;
@@ -351,7 +345,7 @@ export function ReviewRulesEditor() {
             }}
             value={scope}
           >
-            <option value="global">全局默认规则</option>
+            <option value="global">全局规则</option>
             {repositories.map((repo) => (
               <option key={repo.id} value={String(repo.id)}>
                 项目：{repo.name}
@@ -359,6 +353,9 @@ export function ReviewRulesEditor() {
             ))}
           </select>
         </div>
+        <Badge variant={hasConfig ? 'default' : 'secondary'}>
+          {hasConfig ? '已配置' : '未配置'}
+        </Badge>
       </div>
 
       {notice ? (
@@ -378,14 +375,18 @@ export function ReviewRulesEditor() {
       {overviewQuery.isPending ? (
         <Skeleton className="h-64 w-full" />
       ) : (
-        <div className="space-y-4">
-          {/* 主编辑区：左 1fr 路径规则列表 + 右 280px Include/Exclude */}
-          <form className="space-y-4" onSubmit={handleSave}>
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1fr_280px]">
-              <Card>
+        <div className="space-y-6">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+            <form
+              className="min-w-0 space-y-4"
+              id="review-rules-editor"
+              onSubmit={handleSave}
+            >
+              <section>
                 <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
                   <CardTitle className="text-sm">
-                    路径审查规则（{rules.length} 条）
+                    规则条目{' '}
+                    <span className="ml-2 font-normal">{rules.length}</span>
                   </CardTitle>
                   {session.canEdit ? (
                     <Button
@@ -395,46 +396,23 @@ export function ReviewRulesEditor() {
                       variant="outline"
                     >
                       <Plus className="mr-1 size-3.5" />
-                      新增规则
+                      添加规则
                     </Button>
                   ) : null}
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
                   {rules.length === 0 ? (
                     <p className="py-6 text-center text-muted">
-                      当前范围暂无自定义规则，点击「新增规则」添加。
+                      当前范围暂无自定义规则，点击「添加规则」添加。
                     </p>
                   ) : (
                     rules.map((entry, idx) => (
                       <div
-                        className="space-y-2 rounded-lg border border-border bg-secondary/15 p-3"
+                        className="space-y-3 rounded-lg border border-border bg-surface p-4"
                         key={entry.uid}
                       >
                         <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant="outline">#{idx + 1}</Badge>
-                          <Input
-                            aria-label="规则路径匹配"
-                            className="h-8 flex-1 font-mono text-xs"
-                            disabled={!session.canEdit}
-                            onChange={(e) =>
-                              updateRuleRow(entry.uid, { path: e.target.value })
-                            }
-                            placeholder="路径 Glob，如 apps/api/**/*.ts"
-                            value={entry.path}
-                          />
-                          <label className="flex items-center gap-1.5 text-xs">
-                            <input
-                              checked={entry.merge_system_rule !== false}
-                              disabled={!session.canEdit}
-                              onChange={(e) =>
-                                updateRuleRow(entry.uid, {
-                                  merge_system_rule: e.target.checked,
-                                })
-                              }
-                              type="checkbox"
-                            />
-                            合并内置规则
-                          </label>
+                          <strong className="mr-auto">规则 {idx + 1}</strong>
                           {session.canEdit ? (
                             <div className="flex items-center gap-0.5">
                               <Button
@@ -469,36 +447,69 @@ export function ReviewRulesEditor() {
                             </div>
                           ) : null}
                         </div>
-                        <textarea
-                          aria-label="规则内容"
-                          className="min-h-28 w-full rounded-lg border border-input bg-surface px-3 py-2 text-xs leading-relaxed text-foreground outline-none focus:border-accent"
-                          disabled={!session.canEdit}
-                          onChange={(e) =>
-                            updateRuleRow(entry.uid, { rule: e.target.value })
-                          }
-                          placeholder="描述该路径下的审查重点、规范约束或豁免说明…"
-                          value={entry.rule}
-                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label htmlFor={`rule-path-${entry.uid}`}>
+                            文件路径模式
+                          </label>
+                          <Input
+                            id={`rule-path-${entry.uid}`}
+                            className="h-10 flex-1 rounded-md border-input bg-surface font-mono text-xs"
+                            disabled={!session.canEdit}
+                            onChange={(e) =>
+                              updateRuleRow(entry.uid, { path: e.target.value })
+                            }
+                            placeholder="路径 Glob，如 apps/api/**/*.ts"
+                            value={entry.path}
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <label htmlFor={`rule-content-${entry.uid}`}>
+                            评审内容
+                          </label>
+                          <textarea
+                            id={`rule-content-${entry.uid}`}
+                            className="min-h-40 w-full rounded-md border border-input bg-surface px-3 py-2 text-xs leading-relaxed text-foreground outline-none focus:border-accent"
+                            disabled={!session.canEdit}
+                            onChange={(e) =>
+                              updateRuleRow(entry.uid, { rule: e.target.value })
+                            }
+                            placeholder="描述该路径下的审查重点、规范约束或豁免说明…"
+                            value={entry.rule}
+                          />
+                        </div>
+                        <label className="flex items-center gap-1.5 text-xs">
+                          <input
+                            checked={entry.merge_system_rule !== false}
+                            disabled={!session.canEdit}
+                            onChange={(e) =>
+                              updateRuleRow(entry.uid, {
+                                merge_system_rule: e.target.checked,
+                              })
+                            }
+                            type="checkbox"
+                          />
+                          同时保留 OCR 内置语言规则
+                        </label>
                       </div>
                     ))
                   )}
                 </CardContent>
-              </Card>
-
-              <div className="space-y-4">
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">
-                      Include 生效白名单
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-1.5 text-xs">
-                    <p className="text-[11px] text-muted">
-                      每行一条 Glob，留空表示全部源码文件参与评审。
-                    </p>
+              </section>
+              <Card className="rounded-lg p-4">
+                <CardHeader className="pb-4">
+                  <CardTitle>路径过滤</CardTitle>
+                  <p className="text-xs text-muted">每行一个路径模式</p>
+                </CardHeader>
+                <CardContent className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <label
+                      className="text-xs font-medium"
+                      htmlFor="rule-include"
+                    >
+                      额外纳入的路径
+                    </label>
                     <textarea
-                      aria-label="Include 白名单"
-                      className="min-h-32 w-full rounded-lg border border-input bg-surface px-3 py-2 font-mono text-xs outline-none focus:border-accent"
+                      className="min-h-24 w-full rounded-md border border-input bg-surface px-3 py-2 font-mono text-xs outline-none focus:border-accent"
                       disabled={!session.canEdit}
                       id="rule-include"
                       onChange={(e) => {
@@ -508,20 +519,16 @@ export function ReviewRulesEditor() {
                       placeholder="src/**/*"
                       value={includeText}
                     />
-                  </CardContent>
-                </Card>
-
-                <Card>
-                  <CardHeader className="pb-2">
-                    <CardTitle className="text-sm">Exclude 忽略清单</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-1.5 text-xs">
-                    <p className="text-[11px] text-muted">
-                      每行一条 Glob，命中文件将跳过评审。
-                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <label
+                      className="text-xs font-medium"
+                      htmlFor="rule-exclude"
+                    >
+                      排除的路径
+                    </label>
                     <textarea
-                      aria-label="Exclude 忽略清单"
-                      className="min-h-32 w-full rounded-lg border border-input bg-surface px-3 py-2 font-mono text-xs outline-none focus:border-accent"
+                      className="min-h-28 w-full rounded-md border border-input bg-surface px-3 py-2 font-mono text-xs outline-none focus:border-accent"
                       disabled={!session.canEdit}
                       id="rule-exclude"
                       onChange={(e) => {
@@ -531,279 +538,277 @@ export function ReviewRulesEditor() {
                       placeholder="**/*.generated.ts"
                       value={excludeText}
                     />
-                  </CardContent>
-                </Card>
-              </div>
-            </div>
-
-            {/* 粘性保存操作栏 */}
-            {session.canEdit ? (
-              <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface/95 px-4 py-2.5 shadow-sm backdrop-blur">
-                <div className="flex items-center gap-2 text-xs">
-                  {dirty ? (
-                    <Badge variant="warning">存在未保存的规则改动</Badge>
-                  ) : (
-                    <span className="text-muted">规则与线上已同步</span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    disabled={deleteMutation.isPending}
-                    onClick={() => setDeleteConfirmOpen(true)}
-                    size="sm"
-                    type="button"
-                    variant="outline"
-                  >
-                    清空并回退上级规则
-                  </Button>
-                  <Button
-                    disabled={saveMutation.isPending}
-                    size="sm"
-                    type="submit"
-                  >
-                    <Save className="mr-1.5 size-3.5" />
-                    {saveMutation.isPending ? '保存中…' : '保存规则'}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-          </form>
-
-          {/* 可折叠：规则生效预览（全局范围支持任选目标项目验证） */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-              <CardTitle className="text-sm">规则生效预览</CardTitle>
-              <Button
-                onClick={() => setPreviewOpen((prev) => !prev)}
-                size="sm"
-                type="button"
-                variant="ghost"
-              >
-                {previewOpen ? (
-                  <ChevronUp className="size-4" />
-                ) : (
-                  <ChevronDown className="size-4" />
-                )}
-              </Button>
-            </CardHeader>
-            {previewOpen ? (
-              <CardContent className="space-y-3 text-xs">
-                <form
-                  className="flex flex-wrap items-center gap-2"
-                  onSubmit={handlePreview}
-                >
-                  {repositoryId === null ? (
-                    <select
-                      aria-label="选择预览目标项目"
-                      className="h-8 rounded-lg border border-input bg-surface px-2.5 text-xs"
-                      onChange={(e) => setPreviewRepoId(e.target.value)}
-                      value={String(effectivePreviewRepoId ?? '')}
-                    >
-                      {repositories.length === 0 ? (
-                        <option value="">暂无已接入项目</option>
-                      ) : null}
-                      {repositories.map((repo) => (
-                        <option key={repo.id} value={String(repo.id)}>
-                          试跑项目：{repo.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : null}
-                  <Input
-                    aria-label="预览文件路径"
-                    className="h-8 max-w-sm flex-1 text-xs"
-                    onChange={(e) => setPreviewPath(e.target.value)}
-                    placeholder="输入文件路径，如 src/app.ts"
-                    value={previewPath}
-                  />
-                  <Button
-                    disabled={
-                      previewMutation.isPending ||
-                      !previewPath.trim() ||
-                      !effectivePreviewRepoId
-                    }
-                    size="sm"
-                    type="submit"
-                    variant="secondary"
-                  >
-                    <Play className="mr-1 size-3" />
-                    触发匹配预览
-                  </Button>
-                </form>
-
-                {previews.length === 0 ? (
-                  <p className="text-muted">暂无预览记录。</p>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                    {previews.slice(0, 6).map((pv) => (
-                      <div
-                        className="space-y-1 rounded-lg border border-border px-3 py-2"
-                        key={String(pv.id ?? pv.file_path)}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-1">
-                          <code className="font-mono text-[11px]">
-                            {String(pv.file_path ?? '')}
-                          </code>
-                          <Badge variant="outline">
-                            {String(pv.status ?? 'pending')}
-                          </Badge>
-                        </div>
-                        {pv.commit_sha ? (
-                          <div className="font-mono text-[10px] text-muted">
-                            SHA: {String(pv.commit_sha).slice(0, 12)}
-                          </div>
-                        ) : null}
-                        {pv.error ? (
-                          <p className="text-danger">{String(pv.error)}</p>
-                        ) : null}
-                        {pv.output ? (
-                          <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded bg-secondary/40 p-2 font-mono text-[11px]">
-                            {String(pv.output)}
-                          </pre>
-                        ) : pv.summary ? (
-                          <p className="text-muted">{String(pv.summary)}</p>
-                        ) : null}
-                      </div>
-                    ))}
                   </div>
-                )}
-              </CardContent>
-            ) : null}
-          </Card>
-
-          {/* 可折叠：修订历史（最多 50 条） */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-              <div className="flex items-center gap-2">
-                <History className="size-4 text-muted" />
-                <CardTitle className="text-sm">
-                  修订历史（{revisions.length}）
-                </CardTitle>
-              </div>
-              <Button
-                onClick={() => setHistoryOpen((prev) => !prev)}
-                size="sm"
-                type="button"
-                variant="ghost"
+                </CardContent>
+              </Card>
+            </form>
+            <aside className="min-w-0 space-y-5 pt-3">
+              <section
+                aria-labelledby="rule-preview-heading"
+                className="space-y-4"
               >
-                {historyOpen ? (
-                  <ChevronUp className="size-4" />
-                ) : (
-                  <ChevronDown className="size-4" />
-                )}
-              </Button>
-            </CardHeader>
-            {historyOpen ? (
-              <CardContent className="space-y-2 text-xs">
-                {revisions.length === 0 ? (
-                  <p className="text-muted">暂无历史修订版本。</p>
-                ) : (
-                  revisions.slice(0, 50).map((rev) => {
-                    const revId = Number(rev.id ?? rev.revision_id ?? 0);
-                    const actionRaw = String(rev.action ?? 'saved');
-                    const actionText =
-                      actionRaw === 'deleted'
-                        ? '已清空'
-                        : actionRaw === 'restored'
-                          ? `已恢复自 #${String(rev.restored_from ?? '')}`
-                          : '已保存';
-                    const contentObj =
-                      rev.content && typeof rev.content === 'object'
-                        ? (rev.content as Record<string, unknown>)
-                        : null;
-                    const revRules = Array.isArray(contentObj?.rules)
-                      ? (contentObj.rules as Array<Record<string, unknown>>)
-                      : [];
-                    const revIncludes = Array.isArray(contentObj?.include)
-                      ? (contentObj.include as string[])
-                      : [];
-                    const revExcludes = Array.isArray(contentObj?.exclude)
-                      ? (contentObj.exclude as string[])
-                      : [];
+                <h2
+                  className="flex items-center gap-2 font-semibold"
+                  id="rule-preview-heading"
+                >
+                  <Search className="size-4" /> 规则生效预览
+                </h2>
+                <CardContent className="space-y-3 text-xs">
+                  <form className="grid gap-3" onSubmit={handlePreview}>
+                    {repositoryId === null ? (
+                      <label className="grid gap-1.5 text-sm font-medium">
+                        目标项目
+                        <select
+                          className="h-11 w-full max-w-64 rounded-md border border-input bg-surface px-2.5 font-normal"
+                          onChange={(e) => setPreviewRepoId(e.target.value)}
+                          value={String(effectivePreviewRepoId ?? '')}
+                        >
+                          {repositories.length === 0 ? (
+                            <option value="">暂无已接入项目</option>
+                          ) : null}
+                          {repositories.map((repo) => (
+                            <option key={repo.id} value={String(repo.id)}>
+                              {repo.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : null}
+                    <label
+                      className="grid gap-1.5 text-sm font-medium"
+                      htmlFor="rule-preview-path"
+                    >
+                      仓库内文件路径
+                      <Input
+                        className="h-11 rounded-md border-input bg-surface font-normal"
+                        id="rule-preview-path"
+                        onChange={(e) => setPreviewPath(e.target.value)}
+                        placeholder="src/main.py"
+                        value={previewPath}
+                      />
+                    </label>
+                    <Button
+                      disabled={
+                        previewMutation.isPending ||
+                        !previewPath.trim() ||
+                        !effectivePreviewRepoId
+                      }
+                      size="sm"
+                      type="submit"
+                      variant="secondary"
+                    >
+                      <Search className="size-4" />
+                      检查命中规则
+                    </Button>
+                  </form>
 
-                    return (
-                      <div
-                        className="space-y-1.5 rounded-lg border border-border px-3 py-2"
-                        key={revId}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium text-foreground">
-                              版本 #{revId}
-                            </span>
-                            <Badge variant="outline">{actionText}</Badge>
-                            {rev.actor ? (
-                              <span className="text-muted">
-                                {String(rev.actor)}
-                              </span>
-                            ) : null}
-                            <span className="text-[11px] text-muted">
-                              {String(rev.created_at ?? '')}
-                            </span>
+                  {previews.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                      {previews.slice(0, 6).map((pv) => (
+                        <div
+                          className="space-y-1 rounded-lg border border-border px-3 py-2"
+                          key={String(pv.id ?? pv.file_path)}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-1">
+                            <code className="font-mono text-[11px]">
+                              {String(pv.file_path ?? '')}
+                            </code>
+                            <Badge variant="outline">
+                              {String(pv.status ?? 'pending')}
+                            </Badge>
                           </div>
-                          {session.canEdit && revId > 0 ? (
-                            <Button
-                              disabled={restoreMutation.isPending}
-                              onClick={() => setRestoreConfirmId(revId)}
-                              size="sm"
-                              variant="outline"
-                            >
-                              <RotateCcw className="mr-1 size-3" />
-                              恢复此版本
-                            </Button>
+                          {pv.commit_sha ? (
+                            <div className="font-mono text-[10px] text-muted">
+                              SHA: {String(pv.commit_sha).slice(0, 12)}
+                            </div>
+                          ) : null}
+                          {pv.error ? (
+                            <p className="text-danger">{String(pv.error)}</p>
+                          ) : null}
+                          {pv.output ? (
+                            <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded bg-secondary/40 p-2 font-mono text-[11px]">
+                              {String(pv.output)}
+                            </pre>
+                          ) : pv.summary ? (
+                            <p className="text-muted">{String(pv.summary)}</p>
                           ) : null}
                         </div>
-                        {contentObj ? (
-                          <details className="text-[11px] text-muted">
-                            <summary className="cursor-pointer hover:text-foreground">
-                              查看快照（{revRules.length} 条规则 · Include{' '}
-                              {revIncludes.length} · Exclude{' '}
-                              {revExcludes.length}）
-                            </summary>
-                            <div className="mt-1.5 space-y-1.5 rounded-md bg-secondary/30 p-2.5 text-foreground">
-                              {revIncludes.length > 0 ? (
-                                <div>
-                                  <span className="font-semibold">
-                                    Include：
+                      ))}
+                    </div>
+                  ) : null}
+                </CardContent>
+              </section>
+              <Card className="rounded-lg p-4 text-xs">
+                <CardTitle className="pb-2 text-sm">规则优先级</CardTitle>
+                <ol className="list-decimal space-y-1.5 pl-5 text-muted">
+                  <li>项目页面规则</li>
+                  <li>仓库 rule.json</li>
+                  <li>全局页面规则</li>
+                  <li>OCR 内置规则</li>
+                </ol>
+              </Card>
+              <Card className="rounded-lg p-4">
+                <button
+                  aria-expanded={historyOpen}
+                  className="flex w-full items-center gap-2 text-left text-sm"
+                  onClick={() => setHistoryOpen((value) => !value)}
+                  type="button"
+                >
+                  {historyOpen ? (
+                    <ChevronUp className="size-4" />
+                  ) : (
+                    <ChevronDown className="size-4 -rotate-90" />
+                  )}
+                  版本历史 · 最近 50 次变更
+                </button>
+                {historyOpen ? (
+                  <CardContent className="mt-3 space-y-2 text-xs">
+                    {revisions.length === 0 ? (
+                      <p className="text-muted">暂无历史修订版本。</p>
+                    ) : (
+                      revisions.slice(0, 50).map((rev) => {
+                        const revId = Number(rev.id ?? rev.revision_id ?? 0);
+                        const actionRaw = String(rev.action ?? 'saved');
+                        const actionText =
+                          actionRaw === 'deleted'
+                            ? '已清空'
+                            : actionRaw === 'restored'
+                              ? `已恢复自 #${String(rev.restored_from ?? '')}`
+                              : '已保存';
+                        const contentObj =
+                          rev.content && typeof rev.content === 'object'
+                            ? (rev.content as Record<string, unknown>)
+                            : null;
+                        const revRules = Array.isArray(contentObj?.rules)
+                          ? (contentObj.rules as Array<Record<string, unknown>>)
+                          : [];
+                        const revIncludes = Array.isArray(contentObj?.include)
+                          ? (contentObj.include as string[])
+                          : [];
+                        const revExcludes = Array.isArray(contentObj?.exclude)
+                          ? (contentObj.exclude as string[])
+                          : [];
+
+                        return (
+                          <div
+                            className="space-y-1.5 rounded-lg border border-border px-3 py-2"
+                            key={revId}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium text-foreground">
+                                  版本 #{revId}
+                                </span>
+                                <Badge variant="outline">{actionText}</Badge>
+                                {rev.actor ? (
+                                  <span className="text-muted">
+                                    {String(rev.actor)}
                                   </span>
-                                  <code className="font-mono">
-                                    {revIncludes.join(', ')}
-                                  </code>
-                                </div>
-                              ) : null}
-                              {revExcludes.length > 0 ? (
-                                <div>
-                                  <span className="font-semibold">
-                                    Exclude：
-                                  </span>
-                                  <code className="font-mono">
-                                    {revExcludes.join(', ')}
-                                  </code>
-                                </div>
-                              ) : null}
-                              {revRules.map((item, rIdx) => (
-                                <div
-                                  className="rounded border border-border bg-surface px-2 py-1"
-                                  key={`${revId}-${String(item.path ?? rIdx)}`}
+                                ) : null}
+                                <span className="text-[11px] text-muted">
+                                  {String(rev.created_at ?? '')}
+                                </span>
+                              </div>
+                              {session.canEdit && revId > 0 ? (
+                                <Button
+                                  disabled={restoreMutation.isPending}
+                                  onClick={() => setRestoreConfirmId(revId)}
+                                  size="sm"
+                                  variant="outline"
                                 >
-                                  <div className="font-mono font-medium">
-                                    {String(item.path ?? '**/*')}
-                                  </div>
-                                  <div className="whitespace-pre-wrap text-muted">
-                                    {String(item.rule ?? '')}
-                                  </div>
-                                </div>
-                              ))}
+                                  <RotateCcw className="mr-1 size-3" />
+                                  恢复此版本
+                                </Button>
+                              ) : null}
                             </div>
-                          </details>
-                        ) : null}
-                      </div>
-                    );
-                  })
+                            {contentObj ? (
+                              <details className="text-[11px] text-muted">
+                                <summary className="cursor-pointer hover:text-foreground">
+                                  查看快照（{revRules.length} 条规则 · Include{' '}
+                                  {revIncludes.length} · Exclude{' '}
+                                  {revExcludes.length}）
+                                </summary>
+                                <div className="mt-1.5 space-y-1.5 rounded-md bg-secondary/30 p-2.5 text-foreground">
+                                  {revIncludes.length > 0 ? (
+                                    <div>
+                                      <span className="font-semibold">
+                                        Include：
+                                      </span>
+                                      <code className="font-mono">
+                                        {revIncludes.join(', ')}
+                                      </code>
+                                    </div>
+                                  ) : null}
+                                  {revExcludes.length > 0 ? (
+                                    <div>
+                                      <span className="font-semibold">
+                                        Exclude：
+                                      </span>
+                                      <code className="font-mono">
+                                        {revExcludes.join(', ')}
+                                      </code>
+                                    </div>
+                                  ) : null}
+                                  {revRules.map((item, rIdx) => (
+                                    <div
+                                      className="rounded border border-border bg-surface px-2 py-1"
+                                      key={`${revId}-${String(item.path ?? rIdx)}`}
+                                    >
+                                      <div className="font-mono font-medium">
+                                        {String(item.path ?? '**/*')}
+                                      </div>
+                                      <div className="whitespace-pre-wrap text-muted">
+                                        {String(item.rule ?? '')}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </details>
+                            ) : null}
+                          </div>
+                        );
+                      })
+                    )}
+                  </CardContent>
+                ) : null}
+              </Card>
+            </aside>
+          </div>
+          {session.canEdit ? (
+            <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input bg-surface px-4 py-2.5">
+              <div className="flex items-center gap-2 text-xs">
+                <strong>{scopeName}</strong>
+                <span className="text-muted">{rules.length} 条规则</span>
+                {dirty ? (
+                  <Badge variant="warning">存在未保存的规则改动</Badge>
+                ) : (
+                  <span className="text-muted">当前配置已保存</span>
                 )}
-              </CardContent>
-            ) : null}
-          </Card>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  disabled={deleteMutation.isPending || !hasConfig}
+                  onClick={() => setDeleteConfirmOpen(true)}
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                  className="text-danger"
+                >
+                  <Trash2 className="size-4" />
+                  删除配置
+                </Button>
+                <Button
+                  disabled={saveMutation.isPending || !dirty}
+                  form="review-rules-editor"
+                  size="sm"
+                  type="submit"
+                >
+                  <Save className="mr-1.5 size-3.5" />
+                  {saveMutation.isPending ? '保存中…' : '保存规则'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       )}
 

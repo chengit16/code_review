@@ -6,14 +6,14 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Plus,
+  Inbox,
+  Search,
   ShieldCheck,
   ShieldOff,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -51,6 +51,7 @@ export function AgentCapabilitiesTab({ canEdit }: { canEdit: boolean }) {
   const revokeTool = useRevokeMcpToolMutation();
 
   const [skillKeyword, setSkillKeyword] = useState('');
+  const [skillSearchDraft, setSkillSearchDraft] = useState('');
   const [expandedSkillIds, setExpandedSkillIds] = useState<number[]>([]);
   const [expandedHistoryGroups, setExpandedHistoryGroups] = useState<string[]>(
     [],
@@ -254,33 +255,66 @@ export function AgentCapabilitiesTab({ canEdit }: { canEdit: boolean }) {
       ) : null}
 
       {/* Skill 名称分组版本卡片库 */}
-      <Card>
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-          <CardTitle className="text-base">
-            Skill 能力版本库（{skillGroups.length} 组 · {skills.length} 版本）
-          </CardTitle>
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              aria-label="搜索 Skill"
-              className="h-8 w-44 text-xs"
-              onChange={(e) => setSkillKeyword(e.target.value)}
-              placeholder="搜索名称、路径或正文…"
-              value={skillKeyword}
-            />
+      <section aria-labelledby="agent-skill-heading" className="space-y-3">
+        <h2 className="text-sm font-semibold" id="agent-skill-heading">
+          Skill
+        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm text-muted">
+            {new Set(skills.map((skill) => skill.name ?? skill.id)).size} 项
+            Skill（共 {skills.length} 个版本）
+          </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <form
+              className="flex min-w-0"
+              onSubmit={(event) => {
+                event.preventDefault();
+                setSkillKeyword(skillSearchDraft.trim());
+              }}
+            >
+              <Input
+                aria-label="搜索 Skill"
+                className="h-10 w-48 min-w-0 rounded-r-none rounded-l-md bg-surface text-sm sm:w-56"
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setSkillSearchDraft(value);
+                  if (!value) setSkillKeyword('');
+                }}
+                placeholder="搜索名称、匹配式或检查步骤…"
+                type="search"
+                value={skillSearchDraft}
+              />
+              <Button
+                aria-label="搜索"
+                className="-ml-px size-10 rounded-l-none rounded-r-md bg-surface"
+                size="icon"
+                type="submit"
+                variant="outline"
+              >
+                <Search className="size-4" />
+              </Button>
+            </form>
             {canEdit ? (
-              <Button onClick={() => openCloneSkill()} size="sm">
-                <Plus className="mr-1 size-3.5" />
-                新增 Skill
+              <Button
+                onClick={() => openCloneSkill()}
+                className="rounded-md"
+                size="lg"
+              >
+                新建 Skill
               </Button>
             ) : null}
           </div>
-        </CardHeader>
-        <CardContent>
+        </div>
+        <div>
           {catalogQuery.isPending ? (
             <Skeleton className="h-24 w-full" />
+          ) : catalogQuery.isError ? (
+            <p className="text-sm text-danger" role="alert">
+              读取 Skill 与 MCP 服务失败，请重试。
+            </p>
           ) : skillGroups.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">
-              暂无符合条件的 Skill 记录。
+            <p className="rounded-lg border border-accent/45 bg-accent/10 px-3 py-2.5 text-sm">
+              {skillKeyword ? '暂无符合条件的 Skill 记录' : '尚未发布 Skill'}
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -403,27 +437,44 @@ export function AgentCapabilitiesTab({ canEdit }: { canEdit: boolean }) {
               })}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* MCP 工具服务卡片（已发现工具 + 按项目授权矩阵） */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
-          <CardTitle className="text-base">
-            MCP 工具服务（{services.length}）
-          </CardTitle>
+      <section
+        aria-labelledby="agent-mcp-heading"
+        className="space-y-3 border-t border-border pt-4"
+      >
+        <h2 className="text-sm font-semibold" id="agent-mcp-heading">
+          MCP 服务
+        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm text-muted">
+            {services.length} 个已登记服务
+          </span>
           {canEdit ? (
-            <Button onClick={() => setMcpOpen(true)} size="sm">
-              <Plus className="mr-1 size-3.5" />
+            <Button
+              className="rounded-md"
+              onClick={() => setMcpOpen(true)}
+              size="lg"
+            >
               登记 MCP 服务
             </Button>
           ) : null}
-        </CardHeader>
-        <CardContent>
-          {services.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted">
-              暂无已登记的 MCP 工具服务。
-            </p>
+        </div>
+        <div>
+          {catalogQuery.isPending ? (
+            <Skeleton className="h-24 w-full" />
+          ) : catalogQuery.isError ? null : services.length === 0 ? (
+            <div className="space-y-3 py-8 text-center text-sm text-muted">
+              <Inbox
+                aria-hidden="true"
+                className="mx-auto size-12 text-border"
+                strokeWidth={1}
+              />
+              <p className="font-semibold">尚未登记 MCP 服务</p>
+              <p>登记后可测试连接、发现只读工具，再为仓库授权。</p>
+            </div>
           ) : (
             <div className="space-y-3">
               {services.map((svc) => {
@@ -636,8 +687,8 @@ export function AgentCapabilitiesTab({ canEdit }: { canEdit: boolean }) {
               })}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
       {/* 新增/克隆 Skill 弹窗 */}
       <Dialog onOpenChange={setSkillOpen} open={skillOpen}>

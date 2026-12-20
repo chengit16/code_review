@@ -1,7 +1,13 @@
 // @vitest-environment happy-dom
 import '@testing-library/jest-dom/vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FeedbackWorkbench } from '../components/feedback-workbench';
@@ -75,7 +81,11 @@ describe('FeedbackWorkbench', () => {
 
     expect(await screen.findByText('希望减少空行误报')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '提交反馈' }));
-    fireEvent.click(screen.getByRole('button', { name: '确认提交' }));
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: '提交反馈',
+      }),
+    );
     expect(screen.getByRole('alert')).toHaveTextContent(
       '反馈标题至少 2 个字符',
     );

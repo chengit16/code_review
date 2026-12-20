@@ -42,12 +42,20 @@ export const legacyJobItemSchema = z
         available: flexBool,
         total: z.number().nullish(),
         unmarked: z.number().nullish(),
+        helpful: z.number().nullish(),
+        false_positive: z.number().nullish(),
+        ignored: z.number().nullish(),
       })
       .passthrough()
       .nullish(),
     issue_summary: z
       .object({
+        available: flexBool,
         finding_count: z.number().nullish(),
+        coverage_complete: flexBool,
+        coverage_limited: flexBool,
+        no_findings: flexBool,
+        highest_severity: z.string().nullish(),
         open_count: z.number().nullish(),
       })
       .passthrough()
@@ -59,6 +67,20 @@ export const legacyJobItemSchema = z
   .passthrough();
 
 export type LegacyJobItem = z.infer<typeof legacyJobItemSchema>;
+
+export const initialCumulativeUsageSchema = z.object({
+  known_costs: z
+    .array(z.object({ currency: z.enum(['CNY', 'USD']), total: z.string() }))
+    .optional(),
+  known_tokens: z
+    .object({
+      input_tokens: z.number(),
+      output_tokens: z.number(),
+      total_tokens: z.number(),
+    })
+    .nullish(),
+  cost_complete: z.boolean(),
+});
 
 export const legacyJobListSchema = z.array(legacyJobItemSchema);
 

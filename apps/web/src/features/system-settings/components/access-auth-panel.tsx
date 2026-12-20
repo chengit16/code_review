@@ -359,7 +359,6 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                   <TableRow>
                     <TableHead>用户名</TableHead>
                     <TableHead>角色</TableHead>
-                    <TableHead>来源</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead>创建时间</TableHead>
                     <TableHead className="text-right">操作</TableHead>
@@ -378,12 +377,14 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                       <TableRow key={id}>
                         <TableCell className="font-medium text-foreground">
                           {uname}
+                          {authSource === 'ldap' ? (
+                            <span className="ml-2 text-xs text-muted">
+                              OpenLDAP
+                            </span>
+                          ) : null}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline">{urole}</Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted">
-                          {authSource === 'ldap' ? 'OpenLDAP' : '本地账号'}
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -606,20 +607,24 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
 
       {/* 新增账号弹窗 */}
       <Dialog onOpenChange={setCreateModalOpen} open={createModalOpen}>
-        <DialogContent className="max-w-[650px]">
-          <DialogHeader>
+        <DialogContent className="min-h-[min(420px,calc(100dvh-20px))] max-h-[calc(100dvh-20px)] max-w-[650px] gap-0 rounded-lg p-0">
+          <DialogHeader className="border-b border-border px-6 py-6 pr-14">
             <DialogTitle>添加账号</DialogTitle>
-            <DialogDescription>
-              用户名需为 3~64 位字母数字及 ._-，初始密码长度至少 12 位。
+            <DialogDescription className="sr-only">
+              用户名需为 3~64 位字母数字及 ._-，密码长度至少 12 位。
             </DialogDescription>
           </DialogHeader>
-          <form className="space-y-3 text-xs" onSubmit={handleCreateUser}>
-            <div className="space-y-1">
+          <form
+            className="space-y-4 px-6 pt-3 pb-6 text-sm"
+            onSubmit={handleCreateUser}
+          >
+            <div className="space-y-1.5">
               <label className="font-medium" htmlFor="new-user-name">
                 用户名
               </label>
               <Input
                 autoComplete="username"
+                className="h-10 rounded-md border-input bg-surface"
                 id="new-user-name"
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="例如：zhangsan"
@@ -627,12 +632,12 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                 value={username}
               />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="font-medium" htmlFor="new-user-role">
                 角色
               </label>
               <select
-                className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                className="h-11 w-full rounded-md border border-input bg-surface px-2.5 text-sm"
                 id="new-user-role"
                 onChange={(e) =>
                   setRole(e.target.value as 'admin' | 'reviewer' | 'reader')
@@ -646,9 +651,9 @@ export function AccessAuthPanel({ canEdit }: { canEdit: boolean }) {
                 ))}
               </select>
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="font-medium" htmlFor="new-user-pwd">
-                初始密码
+                密码
               </label>
               <Input
                 autoComplete="new-password"
