@@ -46,10 +46,10 @@ export function JobTimeFacts({ job, compact = false }: {
   const recoveryCount = job.recovery_execution_count ?? 0;
   return <div className="execution-facts">
     <span>{secondsText(timing?.cumulative_execution_seconds)}{timing && !timing.execution_complete ? "（不完整）" : ""}</span>
-    {job.attempts > 1 || recoveryCount > 0 ? <div className="execution-retry-tags">
+    {(job.attempts > 1 || recoveryCount > 0) && <div className="execution-retry-tags">
       {job.attempts > 1 && <Tag color="orange">重试 {job.attempts} 次</Tag>}
       {recoveryCount > 0 && <Tag color="blue">补审 {recoveryCount} 次</Tag>}
-    </div> : <small>{job.attempts} 次</small>}
+    </div>}
   </div>;
 }
 

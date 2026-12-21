@@ -60,9 +60,17 @@
 .audit-evidence dd, .event-evidence dd { margin: 0; overflow-wrap: anywhere; }
 .audit-evidence dt, .event-evidence dt { color: var(--color-muted); }
 .jobs-filter-main {
-  grid-template-columns: minmax(128px, 1.25fr) repeat(3, minmax(0, 1fr)) auto auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
-.jobs-ref-input { grid-column: 1; grid-row: 1; }
+.jobs-filter-main .jobs-ref-input { width: 224px; flex: 0 1 224px; }
+.jobs-filter-main .jobs-project-filter { width: 170px; flex: 0 1 170px; }
+.jobs-filter-main .jobs-source-filter { width: 140px; flex: 0 1 140px; }
+.jobs-filter-main .jobs-author-filter { width: 158px; flex: 0 1 158px; }
+.jobs-filter-main .jobs-more-filters { flex: none; }
+.jobs-filter-main .jobs-filter-actions { margin-left: auto; flex: none; }
 .jobs-source-meta {
   color: var(--color-muted);
   font-size: 12px;

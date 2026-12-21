@@ -90,7 +90,7 @@ function JobsContent({ token, canEdit, canDelete }: { token: string; canEdit: bo
             return <Button key={value} size="small" type="text" className={`jobs-shortcut-btn${active ? " is-active" : ""}${value === "pending" && Number(count) > 0 ? " is-highlight" : ""}`} aria-pressed={active} title={value === "pending" ? "仍有发现未反馈的任务，包含部分已反馈" : "当前发现已全部反馈的任务"} disabled={batchPending} onClick={() => quickFeedback(value)}>{label} <span className="jobs-status-count">{count ?? "—"}</span></Button>;
           })}
           <span className="jobs-shortcut-sep" aria-hidden="true">|</span>
-          <Button size="small" type="text" className={`jobs-shortcut-btn${params.get("view") === "gate_blocked" ? " is-active is-danger" : ""}`} aria-pressed={params.get("view") === "gate_blocked"} disabled={batchPending} onClick={quickGateBlocked}>门禁阻断 <span className="jobs-status-count">{jobs.isSuccess ? jobs.data.gate_blocked_count ?? 0 : "—"}</span></Button>
+          <Button size="small" type="text" className={`jobs-shortcut-btn${params.get("view") === "gate_blocked" ? " is-active is-danger" : Number(jobs.data?.gate_blocked_count) > 0 ? " is-danger-highlight" : ""}`} aria-pressed={params.get("view") === "gate_blocked"} disabled={batchPending} onClick={quickGateBlocked}>门禁阻断 <span className="jobs-status-count">{jobs.isSuccess ? jobs.data.gate_blocked_count ?? 0 : "—"}</span></Button>
         </div>
       </div>
       <TaskFilters token={token} params={params} repositories={repositories.data ?? []} repositoriesKnown={repositories.isSuccess} disabled={batchPending} onApply={applyFilters} />

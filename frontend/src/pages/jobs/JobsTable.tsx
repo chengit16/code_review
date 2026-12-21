@@ -38,7 +38,7 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
   const cell = (label: string) => ({ className: "jobs-fact-cell", "data-label": label });
   const desktop: TableColumnsType<ReviewJob> = [
     {
-      title: "任务 / 目标分支", key: "source", onCell: () => cell("任务 / 目标分支"),
+      title: "任务 / 目标分支", key: "source", width: 290, onCell: () => cell("任务 / 目标分支"),
       render: (_, job) => <div className="jobs-source">
         <div className="jobs-source-heading">
           <Link aria-label={`查看任务 ${job.id}`} title={`${job.repository_name} #${job.id}`} to={detailPath(job.id)}>
@@ -50,11 +50,11 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
         <TaskSource job={job} />
       </div>,
     },
-    { title: "提交人", dataIndex: "commit_author", width: 108, ellipsis: { showTitle: true }, onCell: () => cell("提交人"), render: (value: string | null) => value?.trim() || <span className="jobs-muted-text">未记录</span> },
-    { title: "评审状态", key: "result", width: 106, onCell: () => cell("评审状态"), render: (_, job) => <ReviewState job={job} /> },
-    { title: "发现与反馈", key: "issues", width: 162, onCell: () => cell("发现与反馈"), render: (_, job) => <IssueSummary job={job} /> },
+    { title: "提交人", dataIndex: "commit_author", width: 112, ellipsis: { showTitle: true }, onCell: () => cell("提交人"), render: (value: string | null) => value?.trim() || <span className="jobs-muted-text">未记录</span> },
+    { title: "评审状态", key: "result", width: 132, onCell: () => cell("评审状态"), render: (_, job) => <ReviewState job={job} /> },
+    { title: "发现与反馈", key: "issues", onCell: () => cell("发现与反馈"), render: (_, job) => <IssueSummary job={job} /> },
     { title: "飞书", key: "notification", width: 92, onCell: () => cell("飞书"), render: (_, job) => <Notification job={job} /> },
-    { title: "创建 / 执行", key: "created", width: 126, onCell: () => cell("创建 / 执行"), render: (_, job) => <div className="jobs-time-stack">
+    { title: "创建 / 执行", key: "created", width: 132, onCell: () => cell("创建 / 执行"), render: (_, job) => <div className="jobs-time-stack">
       <time className="jobs-created-time" title={formatTime(job.created_at)}>{shortCreatedAt(job.created_at)}</time>
       <JobTimeFacts job={job} compact />
     </div> },
@@ -71,6 +71,7 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
   const actions: TableColumnsType<ReviewJob> = canEdit && !compact ? [{ title: "操作", key: "actions", width: canDelete ? 94 : 68,
     fixed: "right", render: (_, job) => <div className="row-actions jobs-row-actions"><Link to={detailPath(job.id)} onClick={(event) => event.stopPropagation()}>详情</Link>{canDelete && <Popover trigger="click" placement="bottomRight" content={deleteAction(job)}><Button size="small" type="text" icon={<Ellipsis size={16} />} aria-label={`任务 ${job.id} 更多操作`} onClick={(event) => event.stopPropagation()} /></Popover>}</div> }] : [];
   return <section aria-label="评审任务列表" className="jobs-table"><Table<ReviewJob> rowKey="id" columns={[...selection, ...(compact ? mobile : desktop), ...actions]}
+    rowClassName={(job) => (job.gate_decision?.startsWith("blocked_") ? "jobs-row-blocked" : "")}
     onRow={(job) => detailRowProps(() => navigate(detailPath(job.id)), `查看任务 ${job.id}`)}
     dataSource={items} loading={loading} pagination={false} size="small" tableLayout="fixed" scroll={compact ? undefined : { x: 900 }}
     locale={{ emptyText: loading ? "正在读取任务…" : failed ? "任务读取失败，请重新读取，不能据此判断没有任务。" : "当前筛选下没有任务，可清空筛选或检查项目接入。" }} /></section>;
@@ -90,8 +91,12 @@ function TaskSource({ job }: { job: ReviewJob }) {
 
 function Notification({ job }: { job: ReviewJob }) {
   if (!job.delivery_status) return <span className="jobs-muted-text">未创建</span>;
-  const isDot = job.delivery_status === "pending" || job.delivery_status === "sending";
-  return <div className="jobs-compact-cell">{isDot ? <span className="jobs-dot-status is-info"><Status value={job.delivery_status} /></span> : <Status value={job.delivery_status} />}{Boolean(job.recovery_delivery_failed_count) && <small className="table-sub">补充通知失败 {job.recovery_delivery_failed_count} 条</small>}</div>;
+  const dotClass = job.delivery_status === "sent"
+    ? "jobs-dot-status is-success"
+    : job.delivery_status === "pending" || job.delivery_status === "sending"
+      ? "jobs-dot-status is-info"
+      : null;
+  return <div className="jobs-compact-cell">{dotClass ? <span className={dotClass}><Status value={job.delivery_status} /></span> : <Status value={job.delivery_status} />}{Boolean(job.recovery_delivery_failed_count) && <small className="table-sub">补充通知失败 {job.recovery_delivery_failed_count} 条</small>}</div>;
 }
 
 const GATE_BADGES: Record<string, { label: string; color: string }> = {
@@ -104,11 +109,25 @@ const GATE_BADGES: Record<string, { label: string; color: string }> = {
 
 function ReviewState({ job }: { job: ReviewJob }) {
   const gateBadge = job.gate_decision ? GATE_BADGES[job.gate_decision] : undefined;
+  const isBlocked = Boolean(job.gate_decision?.startsWith("blocked_"));
   const stateValue = job.list_status ?? job.effective_status ?? job.status;
-  const isQuietDot = stateValue === "queued" || stateValue === "running";
+  const dotTone = stateValue === "complete"
+    ? "is-success"
+    : stateValue === "running"
+      ? "is-info"
+      : stateValue === "queued" || stateValue === "skipped" || stateValue === "cancelled"
+        ? "is-muted"
+        : null;
   return <div className="jobs-compact-cell">
-    {isQuietDot ? <span className={`jobs-dot-status${stateValue === "running" ? " is-info" : ""}`}><Status value={stateValue} /></span> : <Status value={stateValue} />}
-    {gateBadge && <Tag color={gateBadge.color} className="jobs-gate-tag">{gateBadge.label}</Tag>}
+    {isBlocked ? <>
+      <Tag color="red" className="jobs-gate-blocked-tag">{gateBadge?.label ?? "门禁阻断"}</Tag>
+      <span className="jobs-state-sub-muted"><Status value={stateValue} /></span>
+    </> : <>
+      {dotTone ? <span className={`jobs-dot-status ${dotTone}`}><Status value={stateValue} /></span> : <Status value={stateValue} />}
+      {job.gate_decision === "pass"
+        ? <span className="jobs-gate-pass-muted">门禁放行</span>
+        : gateBadge && <Tag color={gateBadge.color} className="jobs-gate-tag">{gateBadge.label}</Tag>}
+    </>}
     {job.active_recovery_id ? <small>补审{job.active_recovery_status === "queued" ? "排队中" : "运行中"}</small> : job.effective_conclusion && <small>补审 v{job.effective_conclusion.revision}</small>}
     {(job.effective_status ?? job.status) === "partial" && <small>覆盖不完整</small>}
   </div>;

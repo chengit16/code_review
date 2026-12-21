@@ -21,11 +21,11 @@ const job: ReviewJob = {
 
 it("列表只展示反馈进度，忽略跨任务问题状态，撤销后退回待反馈", () => {
   const view = render(<IssueSummary job={job} />);
-  expect(screen.getByText("待反馈 · 剩 8 条")).toBeVisible();
+  expect(screen.getByText("待反馈 8")).toBeVisible();
   expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();
   expect(screen.queryByText(/待处理|已处理.*个问题/)).not.toBeInTheDocument();
   view.rerender(<IssueSummary job={{ ...job, feedback_summary: { ...feedback, helpful: 1, unmarked: 7 } }} />);
-  expect(screen.getByText("反馈中 1/8 · 剩 7 条")).toBeVisible();
+  expect(screen.getByText("反馈中 1/8")).toBeVisible();
   const evaluated = { ...feedback, helpful: 5, false_positive: 1, ignored: 2, unmarked: 0 };
   view.rerender(<IssueSummary job={{ ...job, feedback_summary: evaluated }} />);
   expect(screen.getByText("反馈完成 8/8")).toBeVisible();
@@ -34,7 +34,7 @@ it("列表只展示反馈进度，忽略跨任务问题状态，撤销后退回�
   expect(screen.getByText("反馈完成 8/8")).toBeVisible();
   expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();
   view.rerender(<IssueSummary job={job} />);
-  expect(screen.getByText("待反馈 · 剩 8 条")).toBeVisible();
+  expect(screen.getByText("待反馈 8")).toBeVisible();
 });
 
 it("补审新增发现时按新有效集合重新展示剩余反馈", () => {
@@ -42,7 +42,7 @@ it("补审新增发现时按新有效集合重新展示剩余反馈", () => {
   expect(screen.getByText("反馈完成 8/8")).toBeVisible();
   view.rerender(<IssueSummary job={{ ...job, issue_summary: { ...issues, finding_count: 9, open_count: 9 },
     feedback_summary: { ...feedback, total: 9, helpful: 8, unmarked: 1 } }} />);
-  expect(screen.getByText("反馈中 8/9 · 剩 1 条")).toBeVisible();
+  expect(screen.getByText("反馈中 8/9")).toBeVisible();
 });
 
 it.each([
@@ -51,7 +51,8 @@ it.each([
   { ...feedback, helpful: 1 }, { ...feedback, ignored: Number.NaN },
 ])("反馈数据缺失或不一致时不补零、不展示反馈待核实：%j", (value) => {
   render(<IssueSummary job={{ ...job, feedback_summary: value }} />);
-  expect(screen.getByText("8 条发现 · 最高高危")).toBeVisible();
+  expect(screen.getByText("8 条发现")).toBeVisible();
+  expect(screen.getByText("最高高危")).toBeVisible();
   expect(screen.queryByText("反馈待核实")).not.toBeInTheDocument();
   expect(screen.queryByText(/反馈完成|有帮助/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText(/^反馈进度|^问题处置/)).not.toBeInTheDocument();
@@ -59,7 +60,7 @@ it.each([
 
 it("问题关联未知不影响独立反馈进度，且不展示仅当前已发现范围副标题", () => {
   const view = render(<IssueSummary job={{ ...job, issue_summary: { ...issues, complete: false, open_count: 3, unknown_count: 5 } }} />);
-  expect(screen.getByText("待反馈 · 剩 8 条")).toBeVisible();
+  expect(screen.getByText("待反馈 8")).toBeVisible();
   expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();
   view.rerender(<IssueSummary job={{ ...job, status: "partial",
     issue_summary: { ...issues, coverage_complete: false },
