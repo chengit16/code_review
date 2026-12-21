@@ -6,11 +6,17 @@ import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AgentCapabilitiesTab } from './agent-capabilities-tab';
 import { AgentEvolutionTab } from './agent-evolution-tab';
+import { AgentMastraTab } from './agent-mastra-tab';
 import { AgentSchemesTab } from './agent-schemes-tab';
 
-type AgentTab = 'schemes' | 'capabilities' | 'evolution';
+type AgentTab = 'schemes' | 'capabilities' | 'evolution' | 'mastra';
 
-const VALID_TABS = new Set<AgentTab>(['schemes', 'capabilities', 'evolution']);
+const VALID_TABS = new Set<AgentTab>([
+  'schemes',
+  'capabilities',
+  'evolution',
+  'mastra',
+]);
 
 export function AgentCenterTabs() {
   const pathname = usePathname();
@@ -58,6 +64,9 @@ export function AgentCenterTabs() {
         <TabsTrigger variant="underline" value="evolution">
           追平度与进化
         </TabsTrigger>
+        <TabsTrigger variant="underline" value="mastra">
+          Mastra v2 引擎
+        </TabsTrigger>
       </TabsList>
 
       <TabsContent className="mt-4" value="schemes">
@@ -68,6 +77,9 @@ export function AgentCenterTabs() {
       </TabsContent>
       <TabsContent className="mt-4" value="evolution">
         <AgentEvolutionTab canEdit={session.canEdit} />
+      </TabsContent>
+      <TabsContent className="mt-4" value="mastra">
+        <AgentMastraTab />
       </TabsContent>
     </Tabs>
   );

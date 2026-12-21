@@ -96,7 +96,7 @@ function renderWithQuery(ui: ReactNode) {
 }
 
 describe('AgentCenterTabs', () => {
-  it('渲染 8781 的三个工作台标签和版本化评审方案', async () => {
+  it('渲染自建 Agent 四个工作台标签和版本化评审方案', async () => {
     renderWithQuery(<AgentCenterTabs />);
 
     expect(await screen.findByText(/安全审查基线 v1/)).toBeInTheDocument();
@@ -105,6 +105,9 @@ describe('AgentCenterTabs', () => {
     expect(
       screen.getByRole('tab', { name: '追平度与进化' }),
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('tab')).toHaveLength(3);
+    expect(
+      screen.getByRole('tab', { name: 'Mastra v2 引擎' }),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(4);
   });
 });

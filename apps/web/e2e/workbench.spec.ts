@@ -1154,7 +1154,9 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByLabel('操作类型')).toHaveValue('gate');
   });
 
-  test('自建 Agent 按 8781 只展示三个工作台标签', async ({ page }) => {
+  test('自建 Agent 展示完整四个工作台标签并保留影子策略交互', async ({
+    page,
+  }) => {
     await installWorkbenchMocks(page);
     await page.route('**/legacy-api/api/agent/shadow-settings', (route) =>
       route.fulfill(jsonResponse({ auto_shadow_enabled: false, version: 1 })),
@@ -1164,6 +1166,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
       '评审方案',
       '能力库',
       '追平度与进化',
+      'Mastra v2 引擎',
     ]);
     await expect(
       page.getByLabel('每日影子 Token 上限', { exact: false }),
@@ -1714,7 +1717,10 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByText('暂无符合条件的 Skill 记录')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'MCP 服务' })).toBeVisible();
     await page.goto('/agent?tab=mastra');
-    await expect(page).toHaveURL(/\/agent\/mastra$/);
+    await expect(page).toHaveURL(/\/agent\?tab=mastra$/);
+    await expect(
+      page.getByRole('tab', { name: 'Mastra v2 引擎' }),
+    ).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('默认安全审查方案')).toBeVisible();
 
     await page.goto('/review-rules');
