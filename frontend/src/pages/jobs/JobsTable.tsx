@@ -116,28 +116,25 @@ function ReviewState({ job }: { job: ReviewJob }) {
     ? "is-success"
     : stateValue === "running"
       ? "is-info"
-      : stateValue === "queued" || stateValue === "skipped" || stateValue === "cancelled"
-        ? "is-muted"
-        : null;
-  const partialNotes = [
+      : stateValue === "partial"
+        ? "is-warning"
+        : stateValue === "failed"
+          ? "is-danger"
+          : "is-muted";
+  const secondaryNotes = [
     job.gate_decision === "pass" ? "门禁放行" : "",
     isPartial ? "覆盖不完整" : "",
   ].filter(Boolean);
   return <div className="jobs-compact-cell">
     {isBlocked ? <>
-      <Tag color="red" className="jobs-gate-blocked-tag">{gateBadge?.label ?? "门禁阻断"}</Tag>
-      <span className="jobs-state-sub-muted"><Status value={stateValue} /></span>
-    </> : dotTone ? <>
-      <span className={`jobs-dot-status ${dotTone}`}><Status value={stateValue} /></span>
-      {job.gate_decision === "pass"
-        ? <span className="jobs-gate-pass-muted">门禁放行</span>
-        : gateBadge && <Tag color={gateBadge.color} className="jobs-gate-tag">{gateBadge.label}</Tag>}
+      <span className="jobs-dot-status is-danger">{gateBadge?.label ?? "门禁阻断"}</span>
+      <span className="jobs-state-sub-muted jobs-state-sub-aligned"><Status value={stateValue} /></span>
     </> : <>
-      <Status value={stateValue} />
-      {partialNotes.length > 0 && <span className="jobs-state-sub-muted">{partialNotes.join(" · ")}</span>}
-      {gateBadge && job.gate_decision !== "pass" && <Tag color={gateBadge.color} className="jobs-gate-tag">{gateBadge.label}</Tag>}
+      <span className={`jobs-dot-status ${dotTone}`}><Status value={stateValue} /></span>
+      {secondaryNotes.length > 0 && <span className="jobs-gate-pass-muted">{secondaryNotes.join(" · ")}</span>}
+      {gateBadge && job.gate_decision !== "pass" && <Tag color={gateBadge.color} className="jobs-gate-tag jobs-state-sub-aligned">{gateBadge.label}</Tag>}
     </>}
-    {job.active_recovery_id ? <small>补审{job.active_recovery_status === "queued" ? "排队中" : "运行中"}</small> : job.effective_conclusion && <small>补审 v{job.effective_conclusion.revision}</small>}
+    {job.active_recovery_id ? <small className="jobs-state-sub-aligned">补审{job.active_recovery_status === "queued" ? "排队中" : "运行中"}</small> : job.effective_conclusion && <small className="jobs-state-sub-aligned">补审 v{job.effective_conclusion.revision}</small>}
   </div>;
 }
 
