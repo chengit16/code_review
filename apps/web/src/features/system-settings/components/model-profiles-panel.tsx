@@ -1,9 +1,13 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { FlaskConical, Pencil, Plus, Search } from 'lucide-react';
-import { Fragment, useMemo, useState } from 'react';
+import { Activity, Pencil, Plus, Search, Star, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  type ConnectionCheckRecord,
+  ConnectionCheckStatus,
+} from '@/components/shared/connection-check-status';
 import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,8 +20,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  TableIconActions,
+  TableIconButton,
+  TableIconDivider,
+} from '@/components/ui/icon-action';
 import { Input } from '@/components/ui/input';
 import { SecretInput } from '@/components/ui/secret-input';
+import { SegmentedNav } from '@/components/ui/segmented-nav';
 import {
   Table,
   TableBody,
@@ -27,6 +37,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { parseProblemDetails } from '@/lib/api';
+import { cn } from '@/lib/utils';
 import {
   useActivateModelProfileMutation,
   useCreateModelProfileMutation,
@@ -79,10 +90,8 @@ export function ModelProfilesPanel({
   const testConnection = useTestModelConnectionMutation();
 
   const [keyword, setKeyword] = useState('');
-  const [searchDraft, setSearchDraft] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'default' | 'standby'
   >('all');
@@ -296,72 +305,65 @@ export function ModelProfilesPanel({
     </Button>
   ) : null;
 
-  return (
-    <Card className="border-0 bg-transparent p-0">
-      {actionHost ? createPortal(createAction, actionHost) : null}
-      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
-            {(
-              [
-                ['all', '全部', allProfiles.length],
-                ['default', '全局默认', defaultCount],
-                ['standby', '非默认', standbyCount],
-              ] as const
-            ).map(([val, label, count]) => (
-              <Button
-                key={val}
-                aria-pressed={statusFilter === val}
-                onClick={() => {
-                  setStatusFilter(val);
-                  setPage(1);
-                }}
-                size="sm"
-                type="button"
-                variant={statusFilter === val ? 'default' : 'outline'}
-              >
-                {label}
-                <span className="ml-1 rounded bg-black/10 px-1 text-[10px]">
-                  {count}
-                </span>
-              </Button>
-            ))}
-          </div>
-        </div>
+  function handleActivate(id: number, profileName: string) {
+    if (
+      !window.confirm(
+        `将“${profileName}”设为全局默认模型？继承全局默认配置的项目将使用此模型。`,
+      )
+    ) {
+      return;
+    }
+    activateProfile.mutate(id);
+  }
 
-        <div className="flex flex-wrap items-center gap-2">
-          <form
-            className="flex w-full items-center gap-2 sm:w-auto"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setKeyword(searchDraft);
-              setPage(1);
-            }}
-          >
+  return (
+    <Card className="rounded-xl border-card-border p-4 sm:px-[18px]">
+      {actionHost ? createPortal(createAction, actionHost) : null}
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 px-0 pt-0 pb-3.5">
+        <SegmentedNav
+          ariaLabel="评审模型范围筛选"
+          items={[
+            { value: 'all', label: '全部', count: allProfiles.length },
+            { value: 'default', label: '全局默认', count: defaultCount },
+            { value: 'standby', label: '非默认', count: standbyCount },
+          ]}
+          onChange={(val) => {
+            setStatusFilter(val as 'all' | 'default' | 'standby');
+            setPage(1);
+          }}
+          value={statusFilter}
+        />
+
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <div className="relative w-full sm:w-[268px]">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-subtle"
+            />
             <Input
               aria-label="搜索模型配置"
-              className="h-10 min-w-0 flex-1 rounded-md border-input bg-surface text-sm sm:w-56"
-              onChange={(event) => setSearchDraft(event.target.value)}
+              className="h-9 w-full rounded-[7px] border-input bg-surface pl-8 text-[13px]"
+              onChange={(event) => {
+                setKeyword(event.target.value);
+                setPage(1);
+              }}
               placeholder="搜索模型名称、标识或端点"
-              value={searchDraft}
+              value={keyword}
             />
-            <Button size="sm" type="submit" variant="outline">
-              搜索
-            </Button>
-          </form>
+          </div>
           {actionHost === undefined ? createAction : null}
         </div>
       </CardHeader>
 
-      <CardContent className="space-y-3">
+      <CardContent className="space-y-3 p-0">
         {notice ? (
-          <div className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+          <div className="rounded-lg border border-success-border bg-success-soft px-3 py-2 text-xs text-success">
             {notice}
           </div>
         ) : null}
         {errorMsg ? (
           <div
-            className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+            className="rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger"
             role="alert"
           >
             {errorMsg}
@@ -380,106 +382,107 @@ export function ModelProfilesPanel({
         >
           {rows.map((item) => {
             const id = Number(item.id);
-            const name = String(item.name ?? `模型 #${id}`);
+            const profileName = String(item.name || '未命名模型');
             const isActive = isActiveProfile(item);
-            const input = item.input_price_per_million;
-            const output = item.output_price_per_million;
-            const status = String(latestCheckByProfile.get(id)?.status ?? '');
-            const isPassed = ['passed', 'ok', 'succeeded'].includes(status);
+            const isDraft = !item.model || item.has_api_key === false;
+            const check = latestCheckByProfile.get(id) as
+              | ConnectionCheckRecord
+              | undefined;
+            const rawUsage = usageMap[String(id)];
+            const usageCount = Array.isArray(rawUsage)
+              ? rawUsage.length
+              : Number(rawUsage ?? 0);
             return (
               <article
-                className={`space-y-3 rounded-lg border p-3.5 ${isActive ? 'border-accent/55 bg-accent/5' : 'border-border bg-surface'}`}
+                className={cn(
+                  'space-y-3 rounded-lg border p-3.5',
+                  isActive
+                    ? 'border-[#d6e4ff] bg-[#f5f9ff]'
+                    : 'border-border bg-surface',
+                )}
                 key={id}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h2 className="break-words font-semibold">{name}</h2>
-                    <code className="break-all text-xs text-muted">
-                      {String(item.model || '未填写模型标识')}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h2 className="break-words font-semibold">
+                        {profileName}
+                      </h2>
+                      {isDraft ? (
+                        <Badge className="text-[11px]" variant="warning">
+                          草稿待补全
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <code className="inline-block max-w-full truncate rounded-[5px] border border-[#e8eaed] bg-[#f5f6f8] px-2 py-0.5 text-xs text-[#374151]">
+                      {String(item.model || '尚未填写模型标识')}
                     </code>
                   </div>
-                  <Badge variant={isActive ? 'default' : 'secondary'}>
-                    {isActive ? '全局默认' : '非默认'}
-                  </Badge>
+                  {isActive ? (
+                    <Badge variant="default">全局默认</Badge>
+                  ) : (
+                    <span className="text-xs text-muted">非默认</span>
+                  )}
                 </div>
-                <dl className="grid grid-cols-2 gap-x-2 gap-y-2 rounded-lg bg-secondary/65 p-3 text-xs">
-                  <div>
-                    <dt className="text-muted">Provider</dt>
-                    <dd className="mt-1 break-words">
-                      {String(item.provider ?? '—')}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted">输入 / 输出单价</dt>
-                    <dd className="mt-1 font-medium">
-                      {input == null && output == null
-                        ? '未配置单价'
-                        : `${String(item.price_currency ?? 'CNY')} ${String(input ?? '—')} / ${String(output ?? '—')}`}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted">项目指定</dt>
-                    <dd className="mt-1">
-                      {usageQuery.isSuccess
-                        ? `${String(usageMap[String(id)] ?? 0)} 个项目`
-                        : '待确认'}
-                    </dd>
-                  </div>
-                </dl>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
-                  <span className="min-w-0 break-all">
-                    {String(item.base_url || 'Provider 内置端点')}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-muted tabular-nums">
+                    项目指定：
+                    {usageQuery.isSuccess ? `${usageCount} 个项目` : '待确认'}
                   </span>
-                  <span>
-                    {isPassed
-                      ? '连通通过'
-                      : status === 'failed'
-                        ? '连通失败'
-                        : status || '尚未测试'}
-                  </span>
+                  <ConnectionCheckStatus check={check} dotUntested hideTime />
                 </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-                  <Button
-                    className="h-10"
-                    disabled={
-                      testConnection.isPending ||
-                      !item.model ||
-                      item.has_api_key === false
-                    }
-                    onClick={() => setTestConfirmId(id)}
-                    variant="outline"
-                  >
-                    <FlaskConical className="size-4" /> 测试连接
-                  </Button>
-                  {canEdit ? (
-                    <div className="flex items-center gap-2">
-                      <button
-                        className="text-sm text-accent hover:underline"
-                        onClick={() => openEdit(item)}
-                        type="button"
-                      >
-                        编辑
-                      </button>
-                      {!isActive ? (
-                        <button
-                          className="text-sm text-accent hover:underline"
-                          disabled={activateProfile.isPending}
-                          onClick={() => activateProfile.mutate(id)}
-                          type="button"
-                        >
-                          设为默认
-                        </button>
-                      ) : null}
-                      <button
-                        className="text-sm text-danger hover:underline disabled:text-muted/60"
-                        disabled={isActive || deleteProfile.isPending}
-                        onClick={() => setDeleteTarget({ id, name })}
-                        type="button"
-                      >
-                        删除
-                      </button>
-                    </div>
-                  ) : null}
+                <div className="flex items-center justify-start border-t border-border pt-2.5">
+                  <TableIconActions>
+                    <TableIconButton
+                      disabled={testConnection.isPending || isDraft}
+                      hint="测试连接"
+                      icon={<Activity className="size-[15px]" />}
+                      label={`测试连接 ${profileName}`}
+                      onClick={() => setTestConfirmId(id)}
+                    />
+                    {canEdit ? (
+                      <>
+                        <TableIconButton
+                          hint="编辑模型"
+                          icon={<Pencil className="size-[15px]" />}
+                          label={`编辑 ${profileName}`}
+                          onClick={() => openEdit(item)}
+                        />
+                        <TableIconButton
+                          active={isActive}
+                          disabled={isActive || activateProfile.isPending}
+                          hint={isActive ? '当前为全局默认' : '设为默认'}
+                          icon={
+                            <Star
+                              className="size-[15px]"
+                              fill={isActive ? 'currentColor' : 'none'}
+                            />
+                          }
+                          label={
+                            isActive
+                              ? `${profileName} 当前为全局默认`
+                              : `将 ${profileName} 设为默认`
+                          }
+                          onClick={() => handleActivate(id, profileName)}
+                        />
+                        <TableIconDivider />
+                        <TableIconButton
+                          disabled={isActive || deleteProfile.isPending}
+                          hint={
+                            isActive
+                              ? '全局默认模型不可删除，请先切换其他默认模型'
+                              : '删除模型'
+                          }
+                          icon={<Trash2 className="size-[15px]" />}
+                          label={`删除 ${profileName}`}
+                          onClick={() =>
+                            setDeleteTarget({ id, name: profileName })
+                          }
+                          tone="danger"
+                        />
+                      </>
+                    ) : null}
+                  </TableIconActions>
                 </div>
               </article>
             );
@@ -492,182 +495,161 @@ export function ModelProfilesPanel({
             </p>
           ) : null}
         </section>
-        <div className="hidden md:block">
+
+        <div className="hidden overflow-x-auto md:block">
           <Table
             aria-busy={modelsQuery.isFetching}
-            className="bg-surface min-w-190"
+            className="min-w-[760px] table-fixed bg-surface"
           >
-            <TableHeader className="bg-secondary/35">
+            <TableHeader>
               <TableRow>
-                <TableHead>模型 / 标识</TableHead>
-                <TableHead>使用范围</TableHead>
-                <TableHead>输入 / 输出单价</TableHead>
-                <TableHead>项目指定</TableHead>
-                <TableHead>连接测试</TableHead>
-                <TableHead>操作</TableHead>
+                <TableHead className="w-[20%]">名称</TableHead>
+                <TableHead className="w-[24%]">模型</TableHead>
+                <TableHead className="w-[15%]">使用范围</TableHead>
+                <TableHead className="w-[14%]">项目指定</TableHead>
+                <TableHead className="w-[15%]">连接测试</TableHead>
+                <TableHead className="w-[156px] text-left">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map((item) => {
                 const id = Number(item.id);
                 const isActive = isActiveProfile(item);
-                const isExpanded = id === expandedId;
-                const name = String(item.name ?? `模型 #${id}`);
-                const input = item.input_price_per_million;
-                const output = item.output_price_per_million;
-                const checkStatus = String(
-                  latestCheckByProfile.get(id)?.status ?? '',
-                );
-                const checkPassed = ['passed', 'ok', 'succeeded'].includes(
-                  checkStatus,
-                );
+                const profileName = String(item.name || '未命名模型');
+                const isDraft = !item.model || item.has_api_key === false;
+                const check = latestCheckByProfile.get(id) as
+                  | ConnectionCheckRecord
+                  | undefined;
+                const rawUsage = usageMap[String(id)];
+                const usageCount = Array.isArray(rawUsage)
+                  ? rawUsage.length
+                  : Number(rawUsage ?? 0);
 
                 return (
-                  <Fragment key={id}>
-                    <TableRow>
-                      <TableCell>
-                        <div className="flex items-start gap-2">
-                          <Button
-                            aria-expanded={isExpanded}
-                            aria-label={
-                              isExpanded ? '收起模型详情' : '展开模型详情'
-                            }
-                            className="h-6 px-1.5"
-                            onClick={() =>
-                              setExpandedId(isExpanded ? null : id)
-                            }
-                            size="sm"
-                            variant="outline"
-                          >
-                            <span aria-hidden="true">
-                              {isExpanded ? '−' : '+'}
-                            </span>
-                          </Button>
-                          <div>
-                            <div className="font-semibold">{name}</div>
-                            <div className="font-mono text-xs text-muted">
-                              {String(item.model || '未填写模型标识')}
-                            </div>
-                          </div>
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={isActive ? 'success' : 'secondary'}>
-                          {isActive ? '全局默认' : '非默认'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {input == null && output == null
-                          ? '未配置单价'
-                          : `${String(item.price_currency ?? 'CNY')} ${String(input ?? '—')} / ${String(output ?? '—')}`}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {usageQuery.isSuccess
-                          ? `${String(usageMap[String(id)] ?? 0)} 个项目`
-                          : '待确认'}
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        {checkStatus ? (
-                          <Badge
-                            variant={
-                              checkPassed
-                                ? 'success'
-                                : checkStatus === 'failed'
-                                  ? 'destructive'
-                                  : 'outline'
-                            }
-                          >
-                            {checkPassed
-                              ? '连通通过'
-                              : checkStatus === 'failed'
-                                ? '连通失败'
-                                : checkStatus}
+                  <TableRow
+                    className={cn(
+                      isActive &&
+                        'bg-[#f5f9ff] hover:bg-[#edf5ff] [&>td:first-child]:shadow-[inset_3px_0_0_#1677ff]',
+                    )}
+                    key={id}
+                  >
+                    <TableCell>
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <strong
+                          className="truncate text-[13.5px] font-semibold text-foreground"
+                          title={profileName}
+                        >
+                          {profileName}
+                        </strong>
+                        {isDraft ? (
+                          <Badge className="text-[11px]" variant="warning">
+                            草稿待补全
                           </Badge>
-                        ) : (
-                          <span className="text-muted">尚未测试</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1">
-                          {canEdit ? (
-                            <Button
-                              aria-label={`编辑模型 ${name}`}
+                        ) : null}
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {item.model ? (
+                        <code
+                          className={cn(
+                            'inline-block max-w-full truncate rounded-[5px] border px-2 py-0.5 font-mono text-[12.5px] text-[#374151]',
+                            isActive
+                              ? 'border-[#d6e4ff] bg-surface'
+                              : 'border-[#e8eaed] bg-[#f5f6f8]',
+                          )}
+                          title={String(item.model)}
+                        >
+                          {String(item.model)}
+                        </code>
+                      ) : (
+                        <span className="text-xs text-subtle">
+                          尚未填写模型标识
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      {isActive ? (
+                        <Badge variant="default">全局默认</Badge>
+                      ) : (
+                        <span className="text-[13px] text-muted">非默认</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-[13px] tabular-nums">
+                      {usageQuery.isSuccess ? (
+                        <span
+                          className={
+                            usageCount > 0
+                              ? 'font-medium text-foreground'
+                              : 'text-subtle'
+                          }
+                        >
+                          {usageCount} 个项目
+                        </span>
+                      ) : (
+                        <span className="text-subtle">待确认</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <ConnectionCheckStatus
+                        check={check}
+                        dotUntested
+                        hideTime
+                      />
+                    </TableCell>
+                    <TableCell className="text-left">
+                      <TableIconActions>
+                        <TableIconButton
+                          disabled={testConnection.isPending || isDraft}
+                          hint="测试连接"
+                          icon={<Activity className="size-[15px]" />}
+                          label={`测试连接 ${profileName}`}
+                          onClick={() => setTestConfirmId(id)}
+                        />
+                        {canEdit ? (
+                          <>
+                            <TableIconButton
+                              hint="编辑模型"
+                              icon={<Pencil className="size-[15px]" />}
+                              label={`编辑 ${profileName}`}
                               onClick={() => openEdit(item)}
-                              size="sm"
-                              variant="ghost"
-                            >
-                              <Pencil className="size-3.5" />
-                            </Button>
-                          ) : null}
-                          <Button
-                            disabled={
-                              testConnection.isPending ||
-                              !item.model ||
-                              item.has_api_key === false
-                            }
-                            onClick={() => setTestConfirmId(id)}
-                            size="sm"
-                            variant="outline"
-                          >
-                            <FlaskConical className="size-3.5" />
-                            测试连接
-                          </Button>
-                          {canEdit && !isActive ? (
-                            <details className="relative">
-                              <summary
-                                aria-label={`${name} 更多操作`}
-                                className="cursor-pointer list-none rounded px-2 py-1 hover:bg-secondary"
-                              >
-                                ⋯
-                              </summary>
-                              <div className="flex flex-wrap gap-1">
-                                <Button
-                                  disabled={activateProfile.isPending}
-                                  onClick={() => activateProfile.mutate(id)}
-                                  size="sm"
-                                  variant="ghost"
-                                >
-                                  设为默认
-                                </Button>
-                                <Button
-                                  disabled={deleteProfile.isPending}
-                                  onClick={() => setDeleteTarget({ id, name })}
-                                  size="sm"
-                                  variant="ghost"
-                                >
-                                  删除
-                                </Button>
-                              </div>
-                            </details>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                    {isExpanded ? (
-                      <TableRow className="bg-secondary/20">
-                        <TableCell colSpan={6}>
-                          <dl className="flex flex-wrap gap-x-6 gap-y-2 pl-8 text-xs">
-                            <div>
-                              <dt className="text-muted">Provider</dt>
-                              <dd>{String(item.provider ?? '—')}</dd>
-                            </div>
-                            <div>
-                              <dt className="text-muted">服务端点</dt>
-                              <dd>
-                                {String(item.base_url || 'Provider 内置端点')}
-                              </dd>
-                            </div>
-                            {item.reasoning_effort ? (
-                              <div>
-                                <dt className="text-muted">推理强度</dt>
-                                <dd>{String(item.reasoning_effort)}</dd>
-                              </div>
-                            ) : null}
-                          </dl>
-                        </TableCell>
-                      </TableRow>
-                    ) : null}
-                  </Fragment>
+                            />
+                            <TableIconButton
+                              active={isActive}
+                              disabled={isActive || activateProfile.isPending}
+                              hint={isActive ? '当前为全局默认' : '设为默认'}
+                              icon={
+                                <Star
+                                  className="size-[15px]"
+                                  fill={isActive ? 'currentColor' : 'none'}
+                                />
+                              }
+                              label={
+                                isActive
+                                  ? `${profileName} 当前为全局默认`
+                                  : `将 ${profileName} 设为默认`
+                              }
+                              onClick={() => handleActivate(id, profileName)}
+                            />
+                            <TableIconDivider />
+                            <TableIconButton
+                              disabled={isActive || deleteProfile.isPending}
+                              hint={
+                                isActive
+                                  ? '全局默认模型不可删除，请先切换其他默认模型'
+                                  : '删除模型'
+                              }
+                              icon={<Trash2 className="size-[15px]" />}
+                              label={`删除 ${profileName}`}
+                              onClick={() =>
+                                setDeleteTarget({ id, name: profileName })
+                              }
+                              tone="danger"
+                            />
+                          </>
+                        ) : null}
+                      </TableIconActions>
+                    </TableCell>
+                  </TableRow>
                 );
               })}
               {!rows.length ? (

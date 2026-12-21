@@ -27,7 +27,8 @@ import { mrBackfillsListQuery } from '../api/queries';
 export interface MrTriggerSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  repositories: Array<{ id: number; name: string }>;
+  repositories: Array<{ id: number; name: string; enabled?: boolean | number }>;
+  canBatchById?: boolean;
   disabled?: boolean;
 }
 
@@ -62,8 +63,12 @@ export function MrTriggerSheet({
   open,
   onOpenChange,
   repositories,
+  canBatchById = true,
   disabled = false,
 }: MrTriggerSheetProps) {
+  const [activeTab, setActiveTab] = useState<'by-id' | 'by-range'>(
+    canBatchById ? 'by-id' : 'by-range',
+  );
   const [repositoryId, setRepositoryId] = useState<string>('');
   const [mrInput, setMrInput] = useState('');
   const [defaultRange] = useState(() => getDefaultDateRange());
@@ -72,6 +77,12 @@ export function MrTriggerSheet({
   const [confirmBackfillOpen, setConfirmBackfillOpen] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const enabledRepositories = repositories.filter(
+    (repo) => repo.enabled === undefined || Boolean(repo.enabled),
+  );
+  const selectableRepos =
+    activeTab === 'by-id' ? enabledRepositories : repositories;
 
   const batchEnqueue = useBatchEnqueueMrs();
   const backfillEnqueue = useEnqueueMrBackfill();
@@ -166,7 +177,7 @@ export function MrTriggerSheet({
 
   return (
     <Sheet onOpenChange={onOpenChange} open={open}>
-      <SheetContent className="max-w-xl overflow-y-auto">
+      <SheetContent className="grid h-full max-w-xl grid-rows-[auto_minmax(0,1fr)_auto] gap-4 overflow-hidden">
         <SheetHeader>
           <SheetTitle>补触发已合并 MR</SheetTitle>
           <SheetDescription>
@@ -174,7 +185,7 @@ export function MrTriggerSheet({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="space-y-4">
+        <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
           <div className="space-y-1.5">
             <label
               className="block text-xs font-medium text-foreground"
@@ -190,7 +201,7 @@ export function MrTriggerSheet({
               value={repositoryId}
             >
               <option value="">请选择项目</option>
-              {repositories.map((repo) => (
+              {selectableRepos.map((repo) => (
                 <option key={repo.id} value={String(repo.id)}>
                   {repo.name}
                 </option>
@@ -200,7 +211,7 @@ export function MrTriggerSheet({
 
           {errorMessage ? (
             <div
-              className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+              className="rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger"
               role="alert"
             >
               {errorMessage}
@@ -208,61 +219,67 @@ export function MrTriggerSheet({
           ) : null}
 
           {feedbackMessage ? (
-            <div className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+            <div className="rounded-lg border border-success-border bg-success-soft px-3 py-2 text-xs text-success">
               {feedbackMessage}
             </div>
           ) : null}
 
-          <Tabs defaultValue="by-id">
-            <TabsList className="w-full">
-              <TabsTrigger className="flex-1" value="by-id">
-                按 MR 编号批量补触发
-              </TabsTrigger>
-              <TabsTrigger className="flex-1" value="by-range">
-                按时间范围补审
-              </TabsTrigger>
-            </TabsList>
+          <Tabs
+            onValueChange={(next) =>
+              setActiveTab(next === 'by-range' ? 'by-range' : 'by-id')
+            }
+            value={canBatchById ? activeTab : 'by-range'}
+          >
+            {canBatchById ? (
+              <TabsList className="w-full">
+                <TabsTrigger className="flex-1" value="by-id">
+                  按 MR 编号
+                </TabsTrigger>
+                <TabsTrigger className="flex-1" value="by-range">
+                  按时间范围
+                </TabsTrigger>
+              </TabsList>
+            ) : null}
 
-            <TabsContent className="space-y-3 pt-2" value="by-id">
-              <form className="space-y-3" onSubmit={handleBatchSubmit}>
-                <div className="space-y-1.5">
-                  <label
-                    className="block text-xs font-medium text-foreground"
-                    htmlFor="mr-iids-textarea"
-                  >
-                    MR 编号（支持逗号、空格或换行分隔）
-                  </label>
-                  <textarea
-                    className="min-h-24 w-full rounded-lg border border-input bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
-                    disabled={disabled || batchEnqueue.isPending}
-                    id="mr-iids-textarea"
-                    onChange={(e) => setMrInput(e.target.value)}
-                    placeholder="例如：101, 102, 108"
-                    value={mrInput}
-                  />
-                  <p className="text-xs text-muted">
-                    已解析 {parsedIds.length} 个 MR 编号
-                    {parsedIds.length > 0
-                      ? `：!${parsedIds.slice(0, 8).join(', !')}${parsedIds.length > 8 ? '…' : ''}`
-                      : ''}
-                  </p>
-                </div>
-                <Button
-                  disabled={
-                    disabled ||
-                    batchEnqueue.isPending ||
-                    !repoIdNum ||
-                    parsedIds.length === 0
-                  }
-                  type="submit"
+            {canBatchById ? (
+              <TabsContent className="space-y-3 pt-2" value="by-id">
+                <form
+                  className="space-y-3"
+                  id="mr-batch-trigger-form"
+                  onSubmit={handleBatchSubmit}
                 >
-                  {batchEnqueue.isPending ? '提交中…' : '提交批量补触发'}
-                </Button>
-              </form>
-            </TabsContent>
+                  <div className="space-y-1.5">
+                    <label
+                      className="block text-xs font-medium text-foreground"
+                      htmlFor="mr-iids-textarea"
+                    >
+                      MR 编号（支持逗号、空格或换行分隔）
+                    </label>
+                    <textarea
+                      className="min-h-24 w-full rounded-lg border border-input bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
+                      disabled={disabled || batchEnqueue.isPending}
+                      id="mr-iids-textarea"
+                      onChange={(e) => setMrInput(e.target.value)}
+                      placeholder="例如：101, 102, 108"
+                      value={mrInput}
+                    />
+                    <p className="text-xs text-muted">
+                      已解析 {parsedIds.length} 个 MR 编号
+                      {parsedIds.length > 0
+                        ? `：!${parsedIds.slice(0, 8).join(', !')}${parsedIds.length > 8 ? '…' : ''}`
+                        : ''}
+                    </p>
+                  </div>
+                </form>
+              </TabsContent>
+            ) : null}
 
             <TabsContent className="space-y-4 pt-2" value="by-range">
-              <form className="space-y-3" onSubmit={handleBackfillSubmit}>
+              <form
+                className="space-y-3"
+                id="mr-backfill-trigger-form"
+                onSubmit={handleBackfillSubmit}
+              >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <label
@@ -295,18 +312,6 @@ export function MrTriggerSheet({
                     />
                   </div>
                 </div>
-                <Button
-                  disabled={
-                    disabled ||
-                    backfillEnqueue.isPending ||
-                    !repoIdNum ||
-                    !sinceDate ||
-                    !untilDate
-                  }
-                  type="submit"
-                >
-                  {backfillEnqueue.isPending ? '创建中…' : '创建区间补审任务'}
-                </Button>
               </form>
 
               <div className="space-y-2 border-t border-border pt-3">
@@ -390,6 +395,47 @@ export function MrTriggerSheet({
               </div>
             </TabsContent>
           </Tabs>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+          <Button
+            onClick={() => onOpenChange(false)}
+            size="default"
+            type="button"
+            variant="outline"
+          >
+            取消
+          </Button>
+          {canBatchById && activeTab === 'by-id' ? (
+            <Button
+              disabled={
+                disabled ||
+                batchEnqueue.isPending ||
+                !repoIdNum ||
+                parsedIds.length === 0
+              }
+              form="mr-batch-trigger-form"
+              size="default"
+              type="submit"
+            >
+              {batchEnqueue.isPending ? '提交中…' : '补触发 MR'}
+            </Button>
+          ) : (
+            <Button
+              disabled={
+                disabled ||
+                backfillEnqueue.isPending ||
+                !repoIdNum ||
+                !sinceDate ||
+                !untilDate
+              }
+              form="mr-backfill-trigger-form"
+              size="default"
+              type="submit"
+            >
+              {backfillEnqueue.isPending ? '创建中…' : '创建区间补审任务'}
+            </Button>
+          )}
         </div>
       </SheetContent>
 

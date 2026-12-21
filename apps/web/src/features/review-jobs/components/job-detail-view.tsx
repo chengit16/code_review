@@ -7,6 +7,8 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  RefreshCw,
+  RotateCw,
   StopCircle,
   Trash2,
 } from 'lucide-react';
@@ -30,6 +32,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  IconAction,
+  TableIconActions,
+  TableIconButton,
+} from '@/components/ui/icon-action';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -41,6 +48,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { legacyFetchNoStoreJson } from '@/lib/legacy-api';
+import { cn } from '@/lib/utils';
 import { reviewJobsKeys } from '../api/keys';
 import {
   useCancelReviewJob,
@@ -149,6 +157,7 @@ interface JobFindingItem {
   line?: number;
   start_line?: number;
   severity?: string;
+  category?: string;
   title?: string;
   content?: string;
   excerpt?: string;
@@ -156,11 +165,19 @@ interface JobFindingItem {
   body?: string;
   suggestion?: string;
   code_snippet?: string;
-  issue_id?: number;
-  issue_status?: string;
   verdict?: string | null;
   feedback?: string | null;
   feedback_reason?: string | null;
+}
+
+function deriveGitlabProjectBase(
+  mrUrl: string | null,
+  commitUrl: string | null,
+): string | null {
+  const source = mrUrl || commitUrl;
+  if (!source) return null;
+  const idx = source.indexOf('/-/');
+  return idx > 0 ? source.slice(0, idx) : null;
 }
 
 function formatTime(value?: unknown): string {
@@ -210,6 +227,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   } | null>(null);
   const [fpReason, setFpReason] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [resendOpen, setResendOpen] = useState(false);
   const [compareOtherJobId, setCompareOtherJobId] = useState('');
   const [compareCrossJob, setCompareCrossJob] = useState(false);
   const [compareBaseAttempt, setCompareBaseAttempt] = useState('1');
@@ -247,24 +265,40 @@ export function JobDetailView({ jobId }: { jobId: number }) {
     }
   }
 
+  const targetFindingId = searchParams.get('finding_id') ?? '';
+  const reviewBack = searchParams.get('review_back') ?? '';
+
   const listParams = useMemo(() => {
     const next = new URLSearchParams(searchParams.toString());
     next.delete('finding_state');
+    next.delete('finding_id');
+    next.delete('review_back');
     next.delete('agent_comparison');
     return next;
   }, [searchParams]);
 
-  const backHref = listParams.size ? `/jobs?${listParams.toString()}` : '/jobs';
+  const backToOverview =
+    reviewBack.startsWith('/') && !reviewBack.startsWith('/jobs');
+  const backHref = backToOverview
+    ? reviewBack
+    : listParams.size
+      ? `/jobs?${listParams.toString()}`
+      : '/jobs';
 
   const neighborFilter = useMemo<TaskNeighborsQueryParams>(() => {
     const repoId = listParams.get('repository_id');
+    const eventId = listParams.get('event_id');
     const status = listParams.get('status');
     const view = listParams.get('view');
     const source = listParams.get('source');
     const feedbackState = listParams.get('feedback_state');
+    const commitAuthor = listParams.get('commit_author');
     return {
       ...(repoId && /^\d+$/.test(repoId)
         ? { repository_id: Number(repoId) }
+        : {}),
+      ...(eventId && /^\d+$/.test(eventId)
+        ? { event_id: Number(eventId) }
         : {}),
       ...(status
         ? { status: status as TaskNeighborsQueryParams['status'] }
@@ -279,7 +313,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
               feedbackState as TaskNeighborsQueryParams['feedback_state'],
           }
         : {}),
-    };
+      ...(commitAuthor ? { commit_author: commitAuthor } : {}),
+    } as TaskNeighborsQueryParams;
   }, [listParams]);
 
   const detailQuery = useQuery(reviewJobDetailQuery(jobId));
@@ -358,21 +393,26 @@ export function JobDetailView({ jobId }: { jobId: number }) {
     string,
     string
   >;
-  const issueIdsMap = (job?.issue_ids ?? {}) as Record<string, number>;
   const gate = (job?.gitlab_gate ?? null) as GitlabGateInfo | null;
   const delivery = (job?.delivery ?? null) as Record<string, unknown> | null;
   const deliveryStatus = String(delivery?.status ?? '未创建');
   const deliveryLabel = DELIVERY_LABELS[deliveryStatus] ?? deliveryStatus;
   const timing = (job?.timing ?? null) as Record<string, unknown> | null;
   const preview = (resultObj.preview ?? null) as {
+    reviewable_count?: number;
+    excluded_count?: number;
     files?: Array<{
       path: string;
       will_review?: boolean;
       exclude_reason?: string;
     }>;
   } | null;
-  const publications = Array.isArray(job?.gitlab_publications)
-    ? (job.gitlab_publications as Array<Record<string, unknown>>)
+  const rawPublications = job?.publications ?? job?.gitlab_publications;
+  const publications = Array.isArray(rawPublications)
+    ? (rawPublications as Array<Record<string, unknown>>)
+    : [];
+  const eventLinks = Array.isArray(job?.event_links)
+    ? (job.event_links as Array<Record<string, unknown>>)
     : [];
   const attemptRecords = Array.isArray(job?.attempt_history)
     ? (job.attempt_history as Array<Record<string, unknown>>)
@@ -447,7 +487,6 @@ export function JobDetailView({ jobId }: { jobId: number }) {
           item.verdict ?? item.feedback ?? feedbackMap[String(index)] ?? null;
         const currentReason =
           item.feedback_reason ?? feedbackReasonsMap[String(index)] ?? null;
-        const issueId = item.issue_id ?? issueIdsMap[String(index)];
         return {
           ...item,
           line,
@@ -456,7 +495,6 @@ export function JobDetailView({ jobId }: { jobId: number }) {
           findingId,
           currentFeedback,
           currentReason,
-          issueId,
         };
       })
       .filter((item) => {
@@ -493,10 +531,32 @@ export function JobDetailView({ jobId }: { jobId: number }) {
     fileFilter,
     findings,
     handlingFilter,
-    issueIdsMap,
     jobId,
     severityFilter,
   ]);
+
+  const highlightedFindingMatched =
+    Boolean(targetFindingId) &&
+    findings.some((item, index) => {
+      const id =
+        item.finding_id ??
+        item.id ??
+        `j${jobId}:a${effectiveSourceAttempt}:c${index}`;
+      return id === targetFindingId;
+    });
+
+  useEffect(() => {
+    if (
+      !targetFindingId ||
+      !highlightedFindingMatched ||
+      activeTab !== 'result'
+    )
+      return;
+    const node = document.getElementById(`finding-${targetFindingId}`);
+    if (node) {
+      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeTab, highlightedFindingMatched, targetFindingId]);
 
   async function checkGateTransition(previousDecision: string | undefined) {
     if (!previousDecision || !BLOCKING_GATE_DECISIONS.has(previousDecision)) {
@@ -645,14 +705,15 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const isActive = rawStatus === 'queued' || rawStatus === 'running';
   const mrUrl = typeof job?.mr_url === 'string' ? job.mr_url : null;
   const commitUrl = typeof job?.commit_url === 'string' ? job.commit_url : null;
+  const projectBaseUrl = deriveGitlabProjectBase(mrUrl, commitUrl);
+  const commitSha =
+    typeof job?.commit_sha === 'string' && job.commit_sha
+      ? job.commit_sha
+      : null;
   const statusMeta = JOB_STATUS_LABELS[status.toLowerCase()] ?? {
     label: status,
     variant: 'secondary' as const,
   };
-  const hasExecutionAttention =
-    rawStatus === 'failed' ||
-    rawStatus === 'partial' ||
-    delivery?.status === 'failed';
   const manifestObj = (resultObj.manifest ?? null) as Record<
     string,
     unknown
@@ -661,6 +722,33 @@ export function JobDetailView({ jobId }: { jobId: number }) {
     string,
     unknown
   > | null;
+  const coverageFailedCount = Array.isArray(coverageObj?.failed)
+    ? coverageObj.failed.length
+    : 0;
+  const coverageCompletedCount =
+    (Array.isArray(coverageObj?.completed) ? coverageObj.completed.length : 0) +
+    (Array.isArray(coverageObj?.reused) ? coverageObj.reused.length : 0);
+  const coverageSelectedCount = Array.isArray(coverageObj?.selected)
+    ? coverageObj.selected.length
+    : 0;
+  const executionDotTone: 'danger' | 'warning' | null =
+    delivery?.status === 'failed'
+      ? 'danger'
+      : rawStatus === 'failed' ||
+          rawStatus === 'partial' ||
+          job?.active_recovery_id != null ||
+          coverageFailedCount > 0
+        ? 'warning'
+        : null;
+  const highestFindingSeverity = (() => {
+    const order = ['critical', 'high', 'medium', 'low'];
+    for (const level of order) {
+      if (findings.some((f) => (f.severity ?? '').toLowerCase() === level)) {
+        return level;
+      }
+    }
+    return null;
+  })();
   const usageObj = (resultObj.usage ??
     manifestObj?.usage ??
     job?.usage ??
@@ -689,6 +777,12 @@ export function JobDetailView({ jobId }: { jobId: number }) {
   const anyExpandable = filteredFindings.some((item) =>
     item.bodyText ? hasExpandableFindingSections(item.bodyText) : false,
   );
+  const mrIidNum = typeof job?.mr_iid === 'number' ? job.mr_iid : 0;
+  const showPublicationsSection =
+    mrIidNum >= 1 &&
+    (rawStatus === 'complete' || rawStatus === 'partial') &&
+    (publications.length > 0 || session.canOperate);
+  const singleEvent = eventLinks.length === 1 ? eventLinks[0] : null;
 
   return (
     <div className="space-y-4">
@@ -697,37 +791,69 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         <Button asChild size="sm" variant="ghost">
           <Link href={backHref}>
             <ArrowLeft className="mr-1.5 size-4" />
-            返回任务列表
+            {backToOverview ? '返回项目总览' : '返回任务列表'}
           </Link>
         </Button>
 
         <div className="flex items-center gap-2">
-          {[
-            { id: neighbors?.previous_id, label: '上一条', Icon: ChevronLeft },
-            { id: neighbors?.next_id, label: '下一条', Icon: ChevronRight },
-          ].map(({ id, label, Icon }) =>
-            id ? (
+          {neighborsQuery.isError ? (
+            <div className="flex items-center gap-1.5 text-xs text-danger">
+              <span>相邻任务加载失败</span>
+              <IconAction
+                hint="重试加载相邻任务"
+                icon={<RefreshCw className="size-3.5" />}
+                label="重试加载相邻任务"
+                onClick={() => void neighborsQuery.refetch()}
+                size="sm"
+              />
+            </div>
+          ) : null}
+          {(
+            [
+              {
+                id: neighbors?.previous_id,
+                label: '上一条',
+                endHint: '已到第一条',
+                Icon: ChevronLeft,
+              },
+              {
+                id: neighbors?.next_id,
+                label: '下一条',
+                endHint: '已到最后一条',
+                Icon: ChevronRight,
+              },
+            ] as const
+          ).map(({ id, label, endHint, Icon }) => {
+            const hint = neighborsQuery.isPending
+              ? '正在查找相邻任务'
+              : neighborsQuery.isError
+                ? '相邻任务加载失败'
+                : id
+                  ? `${label}任务 #${id}`
+                  : endHint;
+            return id ? (
               <Button asChild key={label} size="icon" variant="outline">
                 <Link
                   aria-label={label}
                   href={`/jobs/${id}${listSearchSuffix}`}
-                  title={label}
+                  title={hint}
                 >
-                  <Icon className="size-4" />
+                  <Icon className="size-[17px]" />
                 </Link>
               </Button>
             ) : (
-              <Button
-                aria-label={label}
-                disabled
-                key={label}
-                size="icon"
-                variant="outline"
-              >
-                <Icon className="size-4" />
-              </Button>
-            ),
-          )}
+              <span key={label} title={hint}>
+                <Button
+                  aria-label={label}
+                  disabled
+                  size="icon"
+                  variant="outline"
+                >
+                  <Icon className="size-[17px]" />
+                </Button>
+              </span>
+            );
+          })}
         </div>
       </div>
 
@@ -742,11 +868,6 @@ export function JobDetailView({ jobId }: { jobId: number }) {
             {job ? (
               <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
             ) : null}
-            {job?.mr_state === 'merged' ? (
-              <Badge variant="success">MR 已合并</Badge>
-            ) : job?.mr_state === 'opened' ? (
-              <Badge variant="outline">MR 未合并</Badge>
-            ) : null}
             {job?.superseded ? (
               <Badge variant="warning">已失效版本</Badge>
             ) : null}
@@ -759,17 +880,27 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   : job.source === 'push'
                     ? '目标分支 Push'
                     : '合并后 MR'}
-                {typeof job.mr_iid === 'number' && job.mr_iid > 0
-                  ? ` !${job.mr_iid}`
-                  : ''}
+                {mrIidNum > 0 ? ` !${mrIidNum}` : ''}
               </span>
+              {job.mr_state === 'merged' ? (
+                <Badge variant="success">MR 已合并</Badge>
+              ) : job.mr_state === 'opened' ? (
+                <Badge variant="outline">MR 未合并</Badge>
+              ) : mrIidNum > 0 ? (
+                <span>· MR 状态未核实</span>
+              ) : null}
               {typeof job.target_branch === 'string' && job.target_branch ? (
                 <span>· {job.target_branch}</span>
               ) : null}
-              {typeof job.commit_sha === 'string' && job.commit_sha ? (
+              {commitSha ? (
                 <code className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {job.commit_sha.slice(0, 12)}
+                  {commitSha.slice(0, 12)}
                 </code>
+              ) : null}
+              {singleEvent?.event_id || singleEvent?.id ? (
+                <span>
+                  · 事件 #{String(singleEvent.event_id ?? singleEvent.id)}
+                </span>
               ) : null}
               {mrUrl ? (
                 <a
@@ -815,7 +946,7 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                     (delivery?.status !== 'sent' &&
                       delivery?.status !== 'failed')
                   }
-                  onClick={() => resendNotify.mutate(jobId)}
+                  onClick={() => setResendOpen(true)}
                   size="sm"
                   variant="outline"
                 >
@@ -852,25 +983,36 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                 {job.cancel_requested ? '停止中…' : '停止任务'}
               </Button>
             ) : null}
-            {session.canDelete && isTerminal ? (
+            {session.canDelete ? (
               <RowActionsMenu label="任务更多操作">
                 {(close) => (
-                  <Button
-                    disabled={
-                      Boolean(job.active_recovery_id) ||
-                      retryJob.isPending ||
-                      resendNotify.isPending
+                  <span
+                    title={
+                      !isTerminal
+                        ? '请先取消任务或等待执行结束'
+                        : job.active_recovery_id
+                          ? '请等待补审结束'
+                          : '删除任务'
                     }
-                    onClick={() => {
-                      close();
-                      setDeleteOpen(true);
-                    }}
-                    size="sm"
-                    variant="ghost"
                   >
-                    <Trash2 className="size-3.5 text-danger" />
-                    删除
-                  </Button>
+                    <Button
+                      disabled={
+                        !isTerminal ||
+                        Boolean(job.active_recovery_id) ||
+                        retryJob.isPending ||
+                        resendNotify.isPending
+                      }
+                      onClick={() => {
+                        close();
+                        setDeleteOpen(true);
+                      }}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <Trash2 className="size-3.5 text-danger" />
+                      删除
+                    </Button>
+                  </span>
                 )}
               </RowActionsMenu>
             ) : null}
@@ -911,27 +1053,95 @@ export function JobDetailView({ jobId }: { jobId: number }) {
         <>
           {typeof job.error === 'string' && job.error ? (
             <div
-              className="rounded-lg border border-danger/30 bg-danger/10 p-3 text-xs text-danger"
+              className="rounded-lg border border-danger-border bg-danger-soft p-3 text-xs text-danger"
               role="alert"
             >
-              <div className="font-medium">
-                {typeof job.failure_stage === 'string'
-                  ? `失败阶段：${FAILURE_STAGE_LABELS[job.failure_stage] ?? job.failure_stage}`
-                  : '执行异常'}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-medium">
+                  {typeof job.failure_stage === 'string'
+                    ? `${rawStatus === 'running' ? '当前阶段' : '失败阶段'}：${FAILURE_STAGE_LABELS[job.failure_stage] ?? job.failure_stage}`
+                    : '执行异常'}
+                </div>
+                {session.canEdit ? (
+                  job.failure_stage === 'configuration' ||
+                  job.failure_stage === 'ocr_configuration' ? (
+                    <Link
+                      className="font-medium text-accent-text hover:underline"
+                      href="/settings?tab=model"
+                    >
+                      检查模型配置 →
+                    </Link>
+                  ) : (
+                    <Link
+                      className="font-medium text-accent-text hover:underline"
+                      href="/repositories"
+                    >
+                      打开项目配置，查看接入诊断 →
+                    </Link>
+                  )
+                ) : null}
               </div>
               <p className="mt-1">{job.error}</p>
             </div>
           ) : typeof job.failure_stage === 'string' && job.failure_stage ? (
             <p className="py-1 text-xs text-muted">
-              失败阶段：
+              {rawStatus === 'running' ? '当前阶段' : '失败阶段'}：
               {FAILURE_STAGE_LABELS[job.failure_stage] ?? job.failure_stage}
             </p>
+          ) : null}
+
+          {job.superseded || eventLinks.length > 1 ? (
+            <details className="rounded-lg border border-border bg-surface px-4 py-2.5 text-xs">
+              <summary className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                <span>版本与触发记录</span>
+                {job.superseded ? (
+                  <Badge variant="warning">此版本已失效</Badge>
+                ) : null}
+              </summary>
+              {eventLinks.length > 0 ? (
+                <ol className="mt-2 space-y-1 pl-4 text-muted list-decimal">
+                  {eventLinks.map((ev, idx) => (
+                    <li key={String(ev.id ?? ev.event_id ?? idx)}>
+                      {formatTime(ev.created_at)} · {String(ev.source ?? 'mr')}{' '}
+                      · {String(ev.relation ?? '触发')} · 事件 #
+                      {String(ev.event_id ?? ev.id ?? idx)}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="mt-2 text-muted">
+                  当前任务已由更新的提交或重审任务替代。
+                </p>
+              )}
+            </details>
+          ) : null}
+
+          {rawStatus === 'partial' && activeTab === 'result' ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-xs text-warning">
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  {!effectiveDoc && coverageObj
+                    ? `已覆盖 ${coverageCompletedCount} / ${coverageSelectedCount} 个文件 · ${coverageFailedCount} 个失败`
+                    : '评审覆盖不完整'}
+                </div>
+                <p>
+                  已有发现仅对应已覆盖范围，可在执行与费用页查看未覆盖文件并发起补审。
+                </p>
+              </div>
+              <Button
+                onClick={() => selectTab('execution', '#job-execution')}
+                size="sm"
+                variant="outline"
+              >
+                查看未覆盖文件
+              </Button>
+            </div>
           ) : null}
 
           {/* 4 标签页导航 */}
           <div
             aria-label="任务详情分区"
-            className="flex flex-wrap gap-2 border-b border-border bg-secondary/15"
+            className="sticky top-0 z-10 flex flex-nowrap gap-3 overflow-x-auto whitespace-nowrap border-b border-border bg-bg/95 backdrop-blur-xs"
             role="tablist"
           >
             {(
@@ -957,11 +1167,20 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   type="button"
                 >
                   {label}
-                  {key === 'execution' && hasExecutionAttention ? (
+                  {key === 'execution' && executionDotTone ? (
                     <span
                       aria-hidden="true"
-                      className="ml-1.5 inline-block size-2 rounded-full bg-danger"
-                      title="存在执行或通知异常"
+                      className={cn(
+                        'ml-1.5 inline-block size-2 rounded-full',
+                        executionDotTone === 'danger'
+                          ? 'bg-[#ff4d4f]'
+                          : 'bg-[#fa8c16]',
+                      )}
+                      title={
+                        executionDotTone === 'danger'
+                          ? '存在通知发送失败'
+                          : '存在执行异常或待补审项'
+                      }
                     />
                   ) : null}
                   {count !== null ? (
@@ -1091,6 +1310,14 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                     ) : null}
                   </CardHeader>
                   <CardContent className="space-y-3">
+                    {targetFindingId && !highlightedFindingMatched ? (
+                      <p
+                        className="rounded-md border border-border bg-surface-subtle px-3 py-2 text-xs text-muted"
+                        role="status"
+                      >
+                        当前版本没有这条发现，可在历史报告中核对来源。
+                      </p>
+                    ) : null}
                     {filteredFindings.length === 0 ? (
                       <p className="px-4 py-6 text-xs text-muted">
                         {findings.length === 0
@@ -1101,32 +1328,64 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                       filteredFindings.map((item) => {
                         const pathStr = item.file ?? item.path ?? '未知文件';
                         const sev = (item.severity ?? 'medium').toLowerCase();
+                        const isHighlighted =
+                          Boolean(targetFindingId) &&
+                          item.findingId === targetFindingId;
+                        const blobHref =
+                          projectBaseUrl && commitSha && pathStr !== '未知文件'
+                            ? `${projectBaseUrl}/-/blob/${commitSha}/${pathStr}${item.line ? `#L${item.line}` : ''}`
+                            : null;
                         const ruleDraftHref = `/review-rules?repository=${repositoryId ?? ''}&draft_path=${encodeURIComponent(pathStr)}&draft_rule=${encodeURIComponent(item.title ?? item.bodyText ?? '')}`;
 
                         return (
                           <div
-                            className="space-y-2 rounded-lg border border-border bg-surface p-3.5"
+                            className={cn(
+                              'space-y-2 rounded-lg border border-border bg-surface p-3.5 scroll-mt-[124px]',
+                              isHighlighted &&
+                                'finding-highlighted outline-2 outline-accent outline-offset-2',
+                            )}
+                            id={`finding-${item.findingId}`}
                             key={item.findingId}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-semibold text-muted">
+                                  发现 {item.index + 1}
+                                </span>
                                 <Badge
                                   variant={SEVERITY_VARIANT[sev] ?? 'secondary'}
                                 >
                                   {SEVERITY_CN_LABELS[sev] ?? sev}
                                 </Badge>
-                                <code className="font-mono text-xs text-foreground">
-                                  {pathStr}
-                                  {item.line ? `:${item.line}` : ''}
-                                </code>
-                                {item.issueId ? (
-                                  <Link
-                                    className="text-xs text-accent hover:underline"
-                                    href={`/issues?issue=${item.issueId}`}
-                                  >
-                                    关联问题 #{item.issueId}
-                                  </Link>
+                                {item.category ? (
+                                  <Badge variant="outline">
+                                    {item.category}
+                                  </Badge>
                                 ) : null}
+                                <Badge
+                                  variant={
+                                    item.currentFeedback ? 'success' : 'warning'
+                                  }
+                                >
+                                  {item.currentFeedback ? '已处理' : '待处理'}
+                                </Badge>
+                                {blobHref ? (
+                                  <a
+                                    className="inline-flex items-center gap-1 font-mono text-xs text-accent hover:underline"
+                                    href={blobHref}
+                                    rel="noreferrer"
+                                    target="_blank"
+                                  >
+                                    {pathStr}
+                                    {item.line ? `:${item.line}` : ''}
+                                    <ExternalLink className="size-3" />
+                                  </a>
+                                ) : (
+                                  <code className="font-mono text-xs text-foreground">
+                                    {pathStr}
+                                    {item.line ? `:${item.line}` : ''}
+                                  </code>
+                                )}
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5">
@@ -1222,6 +1481,36 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                     )}
                   </CardContent>
                 </section>
+
+                {effectiveDoc && rawComments.length > 0 ? (
+                  <details className="rounded-lg border border-border bg-surface px-4 py-3 text-xs">
+                    <summary className="cursor-pointer font-medium text-foreground">
+                      保留的初审发现 · {rawComments.length} 条
+                    </summary>
+                    <div className="mt-3 space-y-2">
+                      {rawComments.map((item, idx) => (
+                        <div
+                          className="rounded-md border border-border bg-surface-subtle p-2.5"
+                          key={`raw-${item.finding_id ?? item.id ?? idx}`}
+                        >
+                          <div className="font-mono text-[11px] font-medium text-foreground">
+                            {item.file ?? item.path ?? '未知文件'}
+                            {(item.start_line ?? item.line)
+                              ? `:${item.start_line ?? item.line}`
+                              : ''}
+                          </div>
+                          <p className="mt-1 whitespace-pre-wrap text-muted">
+                            {item.content ??
+                              item.message ??
+                              item.body ??
+                              item.title ??
+                              '—'}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
               <aside className="min-w-0 space-y-3" aria-label="任务执行与通知">
                 <Card className="p-4">
@@ -1231,34 +1520,74 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   <CardContent>
                     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2.5 text-xs">
                       <dt className="text-muted">评审发现</dt>
-                      <dd className="text-right font-semibold">
-                        {findings.length} 条
+                      <dd className="flex items-center justify-end gap-1.5 font-semibold">
+                        {findings.length === 0 && rawStatus === 'queued' ? (
+                          <span className="text-muted">待评审</span>
+                        ) : findings.length === 0 && rawStatus === 'running' ? (
+                          <span className="text-accent">评审中</span>
+                        ) : (
+                          <>
+                            <span className="tabular-nums">
+                              {findings.length} 条
+                            </span>
+                            {highestFindingSeverity ? (
+                              <Badge
+                                variant={
+                                  SEVERITY_VARIANT[highestFindingSeverity] ??
+                                  'secondary'
+                                }
+                              >
+                                最高
+                                {SEVERITY_CN_LABELS[highestFindingSeverity] ??
+                                  highestFindingSeverity}
+                              </Badge>
+                            ) : null}
+                          </>
+                        )}
                       </dd>
                       <dt className="text-muted">提交人</dt>
                       <dd className="text-right font-semibold">
                         {String(job.commit_author || '未记录')}
                       </dd>
                       <dt className="text-muted">执行耗时</dt>
-                      <dd className="text-right font-semibold">
-                        {typeof timing?.cumulative_execution_seconds ===
-                        'number'
-                          ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
-                          : '未知'}
-                        <span className="ml-1 font-normal text-muted">
-                          · {attempts} 次
+                      <dd className="flex items-center justify-end gap-1.5 font-semibold tabular-nums">
+                        <span>
+                          {typeof timing?.cumulative_execution_seconds ===
+                          'number'
+                            ? `${timing.cumulative_execution_seconds.toFixed(1)}s`
+                            : '未知'}
                         </span>
+                        {attempts > 1 ? (
+                          <Badge variant="warning">重试 {attempts} 次</Badge>
+                        ) : null}
                       </dd>
                       <dt className="text-muted">本次初审</dt>
                       <dd className="text-right font-semibold">
-                        {typeof usageObj?.total_tokens === 'number'
-                          ? `${usageObj.total_tokens.toLocaleString('zh-CN')} Token`
-                          : '用量未提供'}
+                        <button
+                          className="text-right text-accent hover:underline tabular-nums"
+                          onClick={() => selectTab('execution', '#job-cost')}
+                          type="button"
+                        >
+                          {typeof usageObj?.total_tokens === 'number'
+                            ? `${usageObj.total_tokens.toLocaleString('zh-CN')} Token${estimatedCost ? ` · 预估 ${estimatedCost}` : ''}`
+                            : '用量未提供'}
+                        </button>
                       </dd>
-                      <dt className="text-muted">完成时间</dt>
-                      <dd className="text-right font-semibold">
-                        {job.finished_at
-                          ? formatTime(job.finished_at)
-                          : '未记录'}
+                      <dt className="text-muted">
+                        {rawStatus === 'queued'
+                          ? '创建时间'
+                          : rawStatus === 'running'
+                            ? '开始时间'
+                            : '完成时间'}
+                      </dt>
+                      <dd className="text-right font-semibold tabular-nums">
+                        {rawStatus === 'queued'
+                          ? formatTime(job.created_at)
+                          : rawStatus === 'running'
+                            ? formatTime(job.started_at ?? job.created_at)
+                            : job.finished_at
+                              ? formatTime(job.finished_at)
+                              : '未记录'}
                       </dd>
                     </dl>
                   </CardContent>
@@ -1314,49 +1643,46 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                 <div className="space-y-3">
                   <Card>
                     <CardHeader className="pb-2">
-                      <CardTitle className="text-sm">
-                        {effectiveDoc
-                          ? '初审覆盖情况（保留原记录）'
-                          : '覆盖情况'}
-                      </CardTitle>
+                      <CardTitle className="text-sm">初审覆盖情况</CardTitle>
                     </CardHeader>
-                    <CardContent className="text-xs">
+                    <CardContent className="space-y-2.5 text-xs">
+                      {preview &&
+                      typeof preview.reviewable_count === 'number' ? (
+                        <p className="text-muted">
+                          范围预览：{preview.reviewable_count} 个可审查文件
+                          {typeof preview.excluded_count === 'number' &&
+                          preview.excluded_count > 0
+                            ? ` · 排除 ${preview.excluded_count} 个`
+                            : ''}
+                        </p>
+                      ) : null}
                       {coverageObj ? (
                         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                           <div className="rounded border border-border px-2.5 py-2">
                             <div className="text-[11px] text-muted">
                               选中文件
                             </div>
-                            <div className="mt-0.5 font-semibold text-foreground">
-                              {Array.isArray(coverageObj.selected)
-                                ? coverageObj.selected.length
-                                : 0}
+                            <div className="mt-0.5 font-semibold text-foreground tabular-nums">
+                              {coverageSelectedCount}
                             </div>
                           </div>
                           <div className="rounded border border-border px-2.5 py-2">
                             <div className="text-[11px] text-muted">
                               完成 / 复用
                             </div>
-                            <div className="mt-0.5 font-semibold text-success">
-                              {(Array.isArray(coverageObj.completed)
-                                ? coverageObj.completed.length
-                                : 0) +
-                                (Array.isArray(coverageObj.reused)
-                                  ? coverageObj.reused.length
-                                  : 0)}
+                            <div className="mt-0.5 font-semibold text-success tabular-nums">
+                              {coverageCompletedCount}
                             </div>
                           </div>
                           <div className="rounded border border-border px-2.5 py-2">
                             <div className="text-[11px] text-muted">失败</div>
-                            <div className="mt-0.5 font-semibold text-danger">
-                              {Array.isArray(coverageObj.failed)
-                                ? coverageObj.failed.length
-                                : 0}
+                            <div className="mt-0.5 font-semibold text-danger tabular-nums">
+                              {coverageFailedCount}
                             </div>
                           </div>
                           <div className="rounded border border-border px-2.5 py-2">
                             <div className="text-[11px] text-muted">豁免</div>
-                            <div className="mt-0.5 font-semibold text-muted">
+                            <div className="mt-0.5 font-semibold text-muted tabular-nums">
                               {Array.isArray(coverageObj.waived)
                                 ? coverageObj.waived.length
                                 : 0}
@@ -1369,8 +1695,15 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                     </CardContent>
                   </Card>
                   <JobRecoveryPanel
+                    activeRecoveryId={
+                      typeof job.active_recovery_id === 'number'
+                        ? job.active_recovery_id
+                        : null
+                    }
                     canEdit={session.canEdit}
                     canOperate={session.canOperate}
+                    coverage={coverageObj}
+                    isPartial={rawStatus === 'partial'}
                     jobId={jobId}
                     sourceAttempt={attempts}
                   />
@@ -1649,8 +1982,8 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                   </details>
                 </div>
               </div>
-              {/* GitLab 行内评论发布记录 */}
-              {publications.length > 0 || session.canOperate ? (
+              {/* GitLab 行内评论发布记录（对齐 8781 固定 5 列 + 30×30 图标重试） */}
+              {showPublicationsSection ? (
                 <Card>
                   <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
                     <CardTitle className="text-sm">
@@ -1673,28 +2006,40 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                         暂无 GitLab 行内发布记录。
                       </p>
                     ) : (
-                      <Table>
+                      <Table className="min-w-[650px] table-fixed">
                         <TableHeader>
                           <TableRow>
-                            <TableHead>ID</TableHead>
-                            <TableHead>文件 / 行号</TableHead>
-                            <TableHead>状态</TableHead>
-                            <TableHead>错误</TableHead>
-                            <TableHead className="text-right">操作</TableHead>
+                            <TableHead className="w-[14%]">发现</TableHead>
+                            <TableHead className="w-[14%]">尝试</TableHead>
+                            <TableHead className="w-[16%]">状态</TableHead>
+                            <TableHead className="w-[44%]">诊断</TableHead>
+                            <TableHead className="w-[72px] text-right">
+                              操作
+                            </TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
                           {publications.map((pub, idx) => {
                             const pubId = Number(pub.id ?? idx);
                             const pubStatus = String(pub.status ?? 'unknown');
+                            const commentIndex =
+                              typeof pub.comment_index === 'number'
+                                ? pub.comment_index + 1
+                                : pubId;
+                            const attemptNumber = Number(
+                              pub.attempt_number ?? attempts,
+                            );
+                            const canRetryPub =
+                              session.canOperate &&
+                              (pubStatus === 'failed' ||
+                                pubStatus === 'skipped');
                             return (
                               <TableRow key={pubId}>
-                                <TableCell className="font-mono text-xs">
-                                  #{pubId}
+                                <TableCell className="font-mono text-xs tabular-nums">
+                                  #{commentIndex}
                                 </TableCell>
-                                <TableCell className="font-mono text-xs">
-                                  {String(pub.file_path ?? pub.path ?? '—')}
-                                  {pub.line ? `:${String(pub.line)}` : ''}
+                                <TableCell className="text-xs text-muted tabular-nums">
+                                  第 {attemptNumber} 次
                                 </TableCell>
                                 <TableCell>
                                   <Badge
@@ -1709,31 +2054,43 @@ export function JobDetailView({ jobId }: { jobId: number }) {
                                   >
                                     {pubStatus === 'sent' ||
                                     pubStatus === 'published'
-                                      ? '已发布'
+                                      ? '已发送'
                                       : pubStatus === 'failed'
                                         ? '发布失败'
-                                        : pubStatus}
+                                        : pubStatus === 'skipped'
+                                          ? '已跳过'
+                                          : pubStatus === 'pending'
+                                            ? '待发送'
+                                            : pubStatus}
                                   </Badge>
                                 </TableCell>
-                                <TableCell className="text-xs text-danger">
-                                  {String(pub.error ?? '')}
+                                <TableCell
+                                  className={cn(
+                                    'truncate text-xs',
+                                    pub.error ? 'text-danger' : 'text-muted',
+                                  )}
+                                  title={String(pub.error ?? '')}
+                                >
+                                  {String(pub.error || '—')}
                                 </TableCell>
                                 <TableCell className="text-right">
-                                  {session.canOperate &&
-                                  pubStatus === 'failed' ? (
-                                    <Button
-                                      disabled={retryPub.isPending}
-                                      onClick={() =>
-                                        retryPub.mutate({
-                                          jobId,
-                                          publicationId: pubId,
-                                        })
-                                      }
-                                      size="sm"
-                                      variant="outline"
-                                    >
-                                      重试
-                                    </Button>
+                                  {canRetryPub ? (
+                                    <TableIconActions className="justify-end">
+                                      <TableIconButton
+                                        disabled={retryPub.isPending}
+                                        hint="重试发布"
+                                        icon={
+                                          <RotateCw className="size-[15px]" />
+                                        }
+                                        label={`重试行内评论 ${pubId}`}
+                                        onClick={() =>
+                                          retryPub.mutate({
+                                            jobId,
+                                            publicationId: pubId,
+                                          })
+                                        }
+                                      />
+                                    </TableIconActions>
                                   ) : null}
                                 </TableCell>
                               </TableRow>
@@ -2128,6 +2485,38 @@ export function JobDetailView({ jobId }: { jobId: number }) {
               type="button"
             >
               前往 GitLab 合并
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* 重发飞书通知确认弹窗 */}
+      <Dialog onOpenChange={setResendOpen} open={resendOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>重发任务 #{jobId} 的飞书通知？</DialogTitle>
+            <DialogDescription>
+              项目：{repoName || `#${repositoryId ?? '-'}`}
+              。通知会投递到该任务对应的飞书配置。已发送的消息可能重复出现。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              onClick={() => setResendOpen(false)}
+              type="button"
+              variant="outline"
+            >
+              取消
+            </Button>
+            <Button
+              disabled={resendNotify.isPending}
+              onClick={() => {
+                resendNotify.mutate(jobId);
+                setResendOpen(false);
+              }}
+              type="button"
+            >
+              确认重发
             </Button>
           </DialogFooter>
         </DialogContent>

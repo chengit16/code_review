@@ -808,36 +808,6 @@ async function installWorkbenchMocks(page: Page) {
 }
 
 test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
-  test('历史问题的快捷状态、搜索和重置使用相同筛选语义', async ({ page }) => {
-    await installWorkbenchMocks(page);
-    await page.route('**/legacy-api/api/review-issues?*', (route) =>
-      route.fulfill(
-        jsonResponse({
-          items: [],
-          total: 0,
-          status_counts: { all: 7, open: 2, merged: 1 },
-        }),
-      ),
-    );
-    await page.goto('/issues?severity=critical&q=worker&page=2&page_size=50');
-    const statuses = page.getByRole('group', { name: '问题处置状态' });
-    await expect(
-      statuses.getByRole('button', { name: /全部（不含已合并）.*7/ }),
-    ).toBeVisible();
-    await statuses.getByRole('button', { name: /已合并.*1/ }).click();
-    await expect(page).toHaveURL(/status=merged/);
-    const keyword = page.getByRole('textbox', { name: '搜索问题关键字' });
-    await expect(keyword).toHaveValue('worker');
-    await keyword.fill('lease');
-    await page.getByRole('button', { name: '搜索', exact: true }).click();
-    await expect(page).toHaveURL(/q=lease/);
-    await page.getByRole('button', { name: '重置', exact: true }).click();
-    await expect(page).toHaveURL(/\/issues\?page_size=50$/);
-    await expect(keyword).toHaveValue('');
-    await expect(
-      statuses.getByRole('button', { name: /待处理/ }),
-    ).toHaveAttribute('aria-pressed', 'true');
-  });
   test('登录页切换口令显隐并保留 LDAP 登录模式', async ({ page }) => {
     await installWorkbenchMocks(page);
     for (const mode of ['admin', 'users'] as const) {
@@ -906,7 +876,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
       )
       .toBe(0);
     await expect(
-      page.getByRole('columnheader', { name: '耗时 / 尝试' }),
+      page.getByRole('columnheader', { name: '创建 / 执行' }),
     ).toBeHidden();
     await page
       .locator('summary')
@@ -919,16 +889,12 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       page.getByRole('switch', { name: 'open-code-review 接收 webhook' }),
     ).toBeVisible();
-    await expect(
-      page.getByRole('columnheader', { name: '仓库 / 目标分支' }),
-    ).toBeHidden();
+    await expect(page.getByRole('columnheader', { name: '仓库' })).toBeHidden();
     await page.goto('/settings');
     await expect(
       page.getByRole('region', { name: '评审模型卡片' }),
     ).toContainText('对照模型');
-    await expect(
-      page.getByRole('columnheader', { name: '模型 / 标识' }),
-    ).toBeHidden();
+    await expect(page.getByRole('columnheader', { name: '模型' })).toBeHidden();
     await expect(page.getByRole('button', { name: '打开导航' })).toBeVisible();
   });
   test('任务列表按有效覆盖和当前发现反馈展示结论', async ({ page }) => {
@@ -998,9 +964,11 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       visible.filter({ hasText: '暂无发现 · 覆盖不完整' }),
     ).toBeVisible();
-    await expect(
-      visible.filter({ hasText: '3 条发现 · 最高高危' }),
-    ).toContainText('反馈中 1/3 · 剩 2 条');
+    const partialFeedbackCell = visible
+      .filter({ hasText: '3 条发现' })
+      .filter({ hasText: '高危' });
+    await expect(partialFeedbackCell).toContainText('反馈中 1/3');
+    await expect(partialFeedbackCell).toContainText('已采纳 1');
     await expect(visible.filter({ hasText: /^3 条发现$/ })).toBeVisible();
   });
   test('反馈趋势提供共用纵轴、日期提示和可展开的数据表', async ({ page }) => {
@@ -1105,7 +1073,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByRole('region', { name: '待完成' })).toContainText(
       '验证 Git 与 GitLab API',
     );
-    await expect(page.getByRole('link', { name: /查看 #99/ })).toHaveAttribute(
+    await expect(page.getByRole('link', { name: /#99/ })).toHaveAttribute(
       'href',
       '/jobs/99',
     );
@@ -1126,7 +1094,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
       page.getByRole('dialog', { name: '提交优化反馈' }),
     ).toBeVisible();
     await page.goto('/feedback?q=missing');
-    await expect(page.getByText('暂无符合条件的优化反馈')).toBeVisible();
+    await expect(page.getByText('没有符合条件的优化反馈')).toBeVisible();
     await expect(
       page.getByRole('button', { name: '提交第一条反馈' }),
     ).toHaveCount(0);
@@ -1136,19 +1104,17 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await page.goto('/premerge');
     await expect(page).toHaveURL(/\/jobs\?source=premerge$/);
     await expect(page.getByRole('heading', { name: '评审任务' })).toBeVisible();
-    await expect(page.getByLabel('创建起始日期')).toBeHidden();
-    const moreFilters = page
-      .locator('summary')
-      .getByText('更多筛选', { exact: true });
-    await moreFilters.click();
-    await expect(page.getByLabel('创建起始日期')).toBeVisible();
-    await moreFilters.click();
-    await page.getByRole('button', { name: '任务 99 更多操作' }).click();
+    await expect(page.getByLabel('创建日期')).toBeHidden();
+    const dateFilterToggle = page.getByRole('button', { name: /更多筛选/ });
+    await dateFilterToggle.click();
+    await expect(page.getByLabel('创建日期')).toBeVisible();
+    await dateFilterToggle.click();
     await expect(
-      page.getByRole('button', { name: '重新评审' }),
-    ).toBeInViewport();
-    await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: '重新评审' })).toBeHidden();
+      page.getByRole('link', { name: '查看任务 99 详情' }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: '删除任务 99' }),
+    ).toBeVisible();
     await page.goto('/config-history');
     await expect(
       page.getByRole('columnheader', { name: '版本 / 对象' }),
@@ -1199,15 +1165,16 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
       '能力库',
       '追平度与进化',
     ]);
+    await expect(
+      page.getByLabel('每日影子 Token 上限', { exact: false }),
+    ).toBeHidden();
+    await page.getByRole('button', { name: /调整策略/ }).click();
     const shadowSwitch = page.getByRole('switch', {
       name: '全量仓库自动影子双跑',
     });
     const saveShadow = page.getByRole('button', { name: '保存全局影子配置' });
     await expect(shadowSwitch).toBeEnabled();
     await expect(saveShadow).toBeDisabled();
-    await expect(
-      page.getByLabel('每日影子 Token 上限', { exact: false }),
-    ).toBeHidden();
     await shadowSwitch.click();
     await expect(
       page.getByLabel('每日影子 Token 上限', { exact: false }),
@@ -1348,14 +1315,14 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     );
     await page.goto('/settings');
     await expect(
-      page.getByRole('columnheader', { name: '模型 / 标识' }),
+      page.getByRole('columnheader', { name: '模型' }),
     ).toBeVisible();
     const model = page.getByRole('row', { name: /对照模型/ });
     await expect(model.getByText('全局默认', { exact: true })).toBeVisible();
-    await model.getByRole('button', { name: '展开模型详情' }).click();
     await expect(
-      page.getByRole('table').getByText('Provider 内置端点'),
+      model.getByRole('button', { name: /测试.*连接/ }),
     ).toBeVisible();
+    await expect(model.getByRole('button', { name: /编辑/ })).toBeVisible();
     await page.getByRole('tab', { name: '飞书通知' }).click();
     await expect(
       page.getByRole('columnheader', { name: '飞书通道' }),
@@ -1471,32 +1438,31 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await page.goto('/settings?tab=feedback');
     const panel = page.getByRole('tabpanel', { name: '优化反馈联动' });
     await expect(panel.getByRole('alert')).toContainText('无法加载保存的设置');
-    await expect(
-      page.getByRole('button', { name: '保存反馈联动配置' }),
-    ).toBeHidden();
-    await page.getByRole('button', { name: '重试' }).click();
+    await expect(page.getByRole('button', { name: '保存配置' })).toBeHidden();
+    await page.getByRole('button', { name: '重新读取' }).click();
     await expect(
       page.getByRole('heading', { name: '本平台 · 本地 Git' }),
     ).toBeVisible();
     const repository = page.getByRole('region', { name: '业务项目 · GitLab' });
     await expect(
-      repository.getByRole('checkbox', { name: '自动创建 GitLab Draft MR' }),
+      repository.getByRole('switch', { name: '自动创建 Draft MR' }),
     ).toBeHidden();
-    await repository
-      .getByRole('checkbox', { name: '允许提交业务项目反馈' })
-      .check();
+    await repository.getByRole('switch', { name: '业务项目 · GitLab' }).click();
     await expect(
-      repository.getByRole('checkbox', { name: '自动创建 GitLab Draft MR' }),
+      repository.getByRole('switch', { name: '自动创建 Draft MR' }),
     ).toBeVisible();
     await page.getByRole('button', { name: '检测本地仓库' }).click();
-    await expect(page.getByRole('status')).toContainText('/demo/repository');
-    await expect(page.getByRole('status')).toContainText('master @ a1b2c3d4');
-    const save = page.getByRole('button', { name: '保存反馈联动配置' });
+    const localResult = page
+      .getByRole('status')
+      .filter({ hasText: '/demo/repository' });
+    await expect(localResult).toContainText('/demo/repository');
+    await expect(localResult).toContainText('master @ a1b2c3d4');
+    const save = page.getByRole('button', { name: '保存配置' });
     await save.click();
-    await expect(page.getByRole('status')).toContainText('配置已保存');
-    await repository
-      .getByRole('checkbox', { name: '允许提交业务项目反馈' })
-      .uncheck();
+    await expect(
+      page.getByRole('status').filter({ hasText: '优化反馈自动化配置已保存' }),
+    ).toBeVisible();
+    await repository.getByRole('switch', { name: '业务项目 · GitLab' }).click();
     await save.click();
     await expect.poll(() => revisions).toEqual([3, 4]);
   });
@@ -1570,8 +1536,8 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByLabel('接入状态筛选')).toHaveValue('needs_check');
     await expect(page.getByLabel('搜索仓库')).toHaveValue('open-code-review');
     const row = page.getByRole('row', { name: /open-code-review/ });
-    await expect(row.getByRole('button', { name: '待重新测试' })).toBeVisible();
-    await page.getByRole('button', { name: '查看接入诊断' }).click();
+    await expect(row.getByText('待重新测试')).toBeVisible();
+    await row.getByRole('button', { name: '接入诊断 →' }).click();
     await expect(
       page.getByRole('tabpanel', { name: '接入诊断' }),
     ).toBeVisible();
@@ -1579,7 +1545,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page).toHaveURL(
       /repo_readiness=needs_check&repo_q=open-code-review$/,
     );
-    await row.getByRole('button', { name: '接入信息' }).click();
+    await row.getByRole('button', { name: /接入信息/ }).click();
     const drawer = page.getByRole('dialog', { name: /接入信息/ });
     const token = drawer.getByRole('textbox', { name: 'Webhook Token' });
     await expect(token).toBeHidden();
@@ -1611,7 +1577,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       page.getByRole('textbox', { name: 'LDAP Server URL' }),
     ).toBeHidden();
-    await page.getByRole('button', { name: '展开 OpenLDAP 配置' }).click();
+    await page.getByRole('button', { name: '展开配置' }).click();
     await expect(
       page.getByRole('textbox', { name: 'LDAP Server URL' }),
     ).toBeVisible();
@@ -1667,67 +1633,20 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     ).toBeVisible();
   });
 
-  test('新迁入的预合入、事件、运维、用户与仓库接入页均可正常渲染交互', async ({
+  test('新迁入的预合入、运维、用户与仓库接入页均可正常渲染交互，已下线路由返回 404', async ({
     page,
   }) => {
     await installWorkbenchMocks(page);
+
+    for (const retiredPath of ['/events', '/findings', '/issues']) {
+      const response = await page.goto(retiredPath);
+      expect(response?.status()).toBe(404);
+    }
 
     await page.goto('/premerge/records');
     await expect(page.getByText('seakoi/core-service !77')).toBeVisible();
     await page.getByRole('button', { name: '详情' }).first().click();
     await expect(page.getByText('预合入评审详情 #301')).toBeVisible();
-
-    await page.goto('/events');
-    await expect(page.getByText('MR !42 · 事件 #88')).toBeVisible();
-    const reviewNav = page.getByRole('navigation', { name: '评审工作台' });
-    await expect(reviewNav.getByRole('link')).toHaveText([
-      '任务列表',
-      '评审发现',
-      '历史问题',
-      '合并事件',
-    ]);
-    await expect(
-      reviewNav.getByRole('link', { name: '合并事件' }),
-    ).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('columnheader')).toHaveText([
-      '项目 / MR',
-      '提交范围',
-      '状态',
-      '关联任务',
-      '接收时间',
-      '诊断与操作',
-    ]);
-    await page.getByRole('button', { name: '查看详情' }).click();
-    const eventDrawer = page.getByRole('dialog', { name: '事件 #88' });
-    await expect(
-      eventDrawer.getByRole('link', { name: '任务 #99' }),
-    ).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(eventDrawer).toBeHidden();
-
-    await reviewNav.getByRole('link', { name: '评审发现' }).click();
-    await expect(page.getByRole('columnheader')).toHaveText([
-      '发现 / 文件',
-      '任务 / 项目',
-      '提交人',
-      '严重级别',
-      '反馈状态',
-      '发现时间',
-    ]);
-    await reviewNav.getByRole('link', { name: '历史问题' }).click();
-    await expect(page.getByRole('columnheader')).toHaveText([
-      '选择',
-      '问题 / 位置',
-      '项目',
-      '提交人',
-      '级别',
-      '处置状态',
-      '出现',
-      '最近发现',
-    ]);
-    await expect(
-      page.getByRole('navigation', { name: '问题分页' }),
-    ).toBeVisible();
 
     await page.goto('/operations');
     await expect(page.getByText('初审排队')).toBeVisible();
@@ -1757,7 +1676,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       page.getByRole('tabpanel', { name: '访问权限' }),
     ).toBeVisible();
-    await expect(page.getByText('当前鉴权模式：local')).toBeVisible();
+    await expect(page.getByText('本机 / 共享口令')).toBeVisible();
     await expect(
       page.getByRole('cell', { name: 'admin', exact: true }).first(),
     ).toBeVisible();
@@ -1774,12 +1693,8 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(
       page.getByRole('heading', { name: '评审任务', exact: true }),
     ).toBeVisible();
-    await expect(
-      page
-        .getByRole('link', { name: 'seakoi/open-code-review', exact: true })
-        .first(),
-    ).toBeVisible();
-    await page.getByRole('link', { name: '详情' }).first().click();
+    await expect(page.getByRole('link', { name: /#99/ }).first()).toBeVisible();
+    await page.getByRole('link', { name: '查看任务 99 详情' }).click();
     await expect(page.getByRole('heading', { name: /任务 #99/ })).toBeVisible();
     await page.getByRole('tab', { name: /双评审对比/ }).click();
     await expect(page.getByText('禁止 $queryRawUnsafe')).toBeVisible();
@@ -1787,9 +1702,9 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(page.getByText('历史报告与对比')).toBeVisible();
 
     await page.goto('/agent');
-    await expect(
-      page.getByText('存量安全审查基线 v1', { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByLabel('方案版本')).toContainText(
+      '存量安全审查基线 v1',
+    );
     await page.getByRole('tab', { name: '能力库' }).click();
     await expect(page.getByText('sql-guard')).toBeVisible();
     await page
@@ -1918,7 +1833,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     await expect(config).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(config).toBeHidden();
-    await repository.getByRole('button', { name: '编辑' }).click();
+    await repository.getByRole('button', { name: /编辑/ }).click();
     await expect(config.getByRole('tab')).toHaveCount(5);
     const saveBasic = config.getByRole('button', { name: '保存基础接入' });
     await expect(saveBasic).toBeDisabled();
@@ -1948,7 +1863,7 @@ test.describe('OpenCodeReview v2 全量工作台端到端回归', () => {
     ).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(config).toBeHidden();
-    await repository.getByRole('button', { name: '接入信息' }).click();
+    await repository.getByRole('button', { name: /接入信息/ }).click();
     const access = page.getByRole('dialog', {
       name: 'open-code-review · 接入信息',
     });

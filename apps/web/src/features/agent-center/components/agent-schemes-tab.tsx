@@ -5,17 +5,20 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  Copy,
   ExternalLink,
   Play,
   Plus,
+  SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardTitle } from '@/components/ui/card';
+import { Card } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -26,6 +29,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -35,6 +39,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import type { FileLookup, McpLookup } from '@/lib/legacy-api-client';
+import { cn } from '@/lib/utils';
 import {
   useCreateAgentSchemeMutation,
   useCreateSchemeTrialComparisonMutation,
@@ -65,8 +70,20 @@ interface EditableFileRule {
   lines: string;
 }
 
-/** Tab 1: 存量自建 Agent 评审方案、步骤编排（files/mcp/skills）、命中预览、历史任务试跑与完整全局影子设置。 */
-export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
+const EXECUTION_STEP_NAMES: Record<StepType, string> = {
+  skills: '匹配 Skill',
+  read_file: '补查文件',
+  mcp: '调用 MCP',
+};
+
+/** Tab 1: 存量自建 Agent 评审方案、执行顺序链、内联预览试跑与紧凑全局影子概览卡。 */
+export function AgentSchemesTab({
+  actionHost,
+  canEdit,
+}: {
+  actionHost?: HTMLDivElement | null;
+  canEdit: boolean;
+}) {
   const router = useRouter();
   const catalogQuery = useQuery(agentCatalogQuery());
   const shadowQuery = useQuery(agentShadowSettingsQuery());
@@ -94,8 +111,9 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
   const [mcpArgument, setMcpArgument] = useState('query');
   const [mcpFailure, setMcpFailure] = useState<'continue' | 'stop'>('continue');
 
-  // 历史任务预览与试跑弹窗
-  const [trialSchemeId, setTrialSchemeId] = useState<number | null>(null);
+  // 内联预览与试跑状态 + 范围 Popover + 策略展开
+  const [scopePopoverOpen, setScopePopoverOpen] = useState(false);
+  const [shadowConfigOpen, setShadowConfigOpen] = useState(false);
   const [trialJobId, setTrialJobId] = useState('');
   const [previewResult, setPreviewResult] = useState<Record<
     string,
@@ -123,9 +141,33 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const schemes = Array.isArray(catalogQuery.data?.schemes)
+    ? (catalogQuery.data.schemes as Array<Record<string, unknown>>)
+    : [];
+  const skills = Array.isArray(catalogQuery.data?.skills)
+    ? (catalogQuery.data.skills as Array<Record<string, unknown>>)
+    : [];
+  const services = Array.isArray(catalogQuery.data?.services)
+    ? (catalogQuery.data.services as Array<Record<string, unknown>>)
+    : [];
+  const modelProfiles = modelsQuery.data ?? [];
+  const defaultSchemeId = Number(
+    catalogQuery.data?.default_id ??
+      catalogQuery.data?.default_scheme_id ??
+      schemes.find((s) => Boolean(s.is_default))?.id ??
+      0,
+  );
+  const defaultScheme = schemes.find((s) => Number(s.id) === defaultSchemeId);
+  const activeScheme =
+    schemes.find((s) => Number(s.id) === selectedSchemeId) ??
+    defaultScheme ??
+    schemes[0] ??
+    null;
+  const activeSchemeId = activeScheme ? Number(activeScheme.id) : 0;
+
   const trialsQuery = useQuery({
-    ...agentSchemeTrialsQuery(trialSchemeId ?? 0),
-    enabled: trialSchemeId !== null,
+    ...agentSchemeTrialsQuery(activeSchemeId),
+    enabled: activeSchemeId > 0,
   });
 
   useEffect(() => {
@@ -160,29 +202,6 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
     setShadowVersion(Number(cfg.version ?? 0));
     setShadowDirty(false);
   }, [shadowQuery.data]);
-
-  const schemes = Array.isArray(catalogQuery.data?.schemes)
-    ? (catalogQuery.data.schemes as Array<Record<string, unknown>>)
-    : [];
-  const skills = Array.isArray(catalogQuery.data?.skills)
-    ? (catalogQuery.data.skills as Array<Record<string, unknown>>)
-    : [];
-  const services = Array.isArray(catalogQuery.data?.services)
-    ? (catalogQuery.data.services as Array<Record<string, unknown>>)
-    : [];
-  const modelProfiles = modelsQuery.data ?? [];
-  const defaultSchemeId = Number(
-    catalogQuery.data?.default_id ??
-      catalogQuery.data?.default_scheme_id ??
-      schemes.find((s) => Boolean(s.is_default))?.id ??
-      0,
-  );
-  const defaultScheme = schemes.find((s) => Number(s.id) === defaultSchemeId);
-  const activeScheme =
-    schemes.find((s) => Number(s.id) === selectedSchemeId) ??
-    defaultScheme ??
-    schemes[0] ??
-    null;
 
   function openNewSchemeModal(sourceScheme?: Record<string, unknown>) {
     setErrorMsg(null);
@@ -308,17 +327,17 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
 
   async function handlePreviewSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!trialSchemeId || !/^\d+$/.test(trialJobId.trim())) return;
+    if (!activeSchemeId || !/^\d+$/.test(trialJobId.trim())) return;
     setNotice(null);
     setErrorMsg(null);
     try {
       const res = await previewJob.mutateAsync({
-        schemeId: trialSchemeId,
+        schemeId: activeSchemeId,
         jobId: Number(trialJobId.trim()),
       });
       setPreviewResult((res ?? null) as Record<string, unknown> | null);
       setNotice(
-        `已完成方案 #${trialSchemeId} 在任务 #${trialJobId} 的命中预览`,
+        `已完成方案 #${activeSchemeId} 在任务 #${trialJobId} 的命中预览`,
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '发起试跑预览失败');
@@ -326,17 +345,16 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
   }
 
   async function handleCreateTrialComparison() {
-    if (!trialSchemeId || !/^\d+$/.test(trialJobId.trim())) return;
+    if (!activeSchemeId || !/^\d+$/.test(trialJobId.trim())) return;
     setNotice(null);
     setErrorMsg(null);
     const jobNum = Number(trialJobId.trim());
     try {
       const res = await createTrial.mutateAsync({
         jobId: jobNum,
-        schemeId: trialSchemeId,
+        schemeId: activeSchemeId,
       });
       const comparisonId = Number(res?.id ?? res?.comparison_id ?? 0);
-      setTrialSchemeId(null);
       if (comparisonId > 0) {
         router.push(`/jobs/${jobNum}?agent_comparison=${comparisonId}`);
       } else {
@@ -385,12 +403,9 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
       shadowQuery.data?.shadow_tokens_used_today ??
       0,
   );
-  const evoUsedToday = Number(
-    shadowQuery.data?.today_evolution_tokens ??
-      shadowQuery.data?.evolution_tokens_used_today ??
-      0,
+  const shadowBudgetExhausted = Boolean(
+    shadowQuery.data?.shadow_budget_exhausted,
   );
-  const activeSchemeId = activeScheme ? Number(activeScheme.id) : 0;
   const isDefaultScheme =
     activeSchemeId === defaultSchemeId || Boolean(activeScheme?.is_default);
   const schemeState =
@@ -405,99 +420,204 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
     : Array.isArray(previewResult?.matches)
       ? (previewResult.matches as Array<Record<string, unknown>>)
       : [];
+  const inheritingProjects = Array.isArray(
+    catalogQuery.data?.inheriting_projects,
+  )
+    ? (catalogQuery.data.inheriting_projects as Array<number | string>)
+    : [];
+  const projectBindings = Array.isArray(catalogQuery.data?.project_bindings)
+    ? (catalogQuery.data.project_bindings as Array<Record<string, unknown>>)
+    : [];
+  const boundProjects = projectBindings.filter(
+    (b) => Number(b.scheme_id ?? 0) === activeSchemeId,
+  );
+  const scopeLinkLabel = isDefaultScheme
+    ? inheritingProjects.length > 0
+      ? `${inheritingProjects.length} 个继承项目 ›`
+      : '暂无引用项目 ›'
+    : boundProjects.length > 0
+      ? `${boundProjects.length} 个固定项目 ›`
+      : '暂无引用项目 ›';
+
+  const headerActions = canEdit ? (
+    <>
+      <Button
+        className="h-10 rounded-md px-3.5 text-sm"
+        onClick={() => openNewSchemeModal()}
+        size="default"
+        variant="outline"
+      >
+        <Plus className="size-[15px]" />
+        新建方案
+      </Button>
+      <Button
+        className="h-10 rounded-md px-3.5 text-sm"
+        disabled={!activeScheme}
+        onClick={() => {
+          if (activeScheme) openNewSchemeModal(activeScheme);
+        }}
+        size="default"
+      >
+        <Copy className="size-3.5" />
+        复制为草稿
+      </Button>
+    </>
+  ) : null;
+
+  const showDetailedEditor = shadowConfigOpen || autoShadow || shadowDirty;
+  const shadowLimitNum = Number(dailyShadowTokens) || 0;
+  const shadowUsagePct =
+    shadowLimitNum > 0
+      ? Math.min(100, Math.round((shadowUsedToday / shadowLimitNum) * 100))
+      : 0;
 
   return (
     <div className="space-y-4">
+      {actionHost ? createPortal(headerActions, actionHost) : null}
       {notice ? (
-        <div className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+        <div className="rounded-lg border border-success-border bg-success-soft px-3 py-2 text-xs text-success">
           {notice}
         </div>
       ) : null}
       {errorMsg ? (
         <div
-          className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
+          className="rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger"
           role="alert"
         >
           {errorMsg}
         </div>
       ) : null}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,1.85fr)]">
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <section className="min-w-0 space-y-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="text-sm text-muted" htmlFor="scheme-version">
-              方案版本
-            </label>
-            <select
-              className="h-10 min-w-36 flex-1 rounded-md border border-input bg-surface px-3 text-sm"
-              disabled={catalogQuery.isPending || schemes.length === 0}
-              id="scheme-version"
-              onChange={(event) =>
-                setSelectedSchemeId(Number(event.target.value))
-              }
-              value={activeScheme ? String(activeSchemeId) : ''}
-            >
-              {schemes.length === 0 ? <option value=""> </option> : null}
-              {schemes.map((scheme) => (
-                <option key={String(scheme.id)} value={String(scheme.id)}>
-                  #{String(scheme.id)} {String(scheme.name ?? '')}
-                </option>
-              ))}
-            </select>
-            {canEdit ? (
-              <>
-                <Button
-                  className="h-10"
-                  onClick={() => openNewSchemeModal()}
-                  size="sm"
-                >
-                  新建方案
-                </Button>
-                <Button
-                  className="h-10"
-                  disabled={!activeScheme}
-                  onClick={() => {
-                    if (activeScheme) openNewSchemeModal(activeScheme);
-                  }}
-                  size="sm"
-                  variant="outline"
-                >
-                  复制为草稿
-                </Button>
-              </>
-            ) : null}
-          </div>
-          {catalogQuery.isPending ? <Skeleton className="h-24 w-full" /> : null}
-          {/* 选中方案的配置详情摘要 */}
+          {actionHost === undefined && headerActions ? (
+            <div className="flex flex-wrap justify-end gap-2">
+              {headerActions}
+            </div>
+          ) : null}
+
+          {catalogQuery.isPending ? <Skeleton className="h-32 w-full" /> : null}
+
+          {/* 方案主卡：顶部选择条 + 执行顺序链 + 能力配置槽 */}
           {activeScheme ? (
-            <div className="space-y-2 rounded-lg border border-border bg-secondary/15 p-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-sm font-semibold">
-                    {String(activeScheme.name ?? `方案 #${activeSchemeId}`)}
-                  </h3>
-                  {isDefaultScheme ? (
-                    <Badge variant="success">平台默认</Badge>
-                  ) : null}
-                  <Badge variant={schemePublished ? 'success' : 'secondary'}>
-                    {schemePublished
-                      ? '已发布'
-                      : schemeState === 'disabled'
-                        ? '已停用'
-                        : '草稿'}
-                  </Badge>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  <Button
-                    onClick={() => {
-                      setTrialSchemeId(activeSchemeId);
+            <Card className="space-y-4 rounded-xl border-card-border p-4 sm:p-5">
+              {/* 顶部方案版本栏 */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3.5">
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                  <select
+                    aria-label="方案版本"
+                    className="h-9 w-[min(260px,100%)] rounded-md border border-input bg-surface px-2.5 text-[13px] font-medium"
+                    disabled={catalogQuery.isPending || schemes.length === 0}
+                    id="scheme-version"
+                    onChange={(event) => {
+                      setSelectedSchemeId(Number(event.target.value));
                       setPreviewResult(null);
+                      setScopePopoverOpen(false);
                     }}
-                    size="sm"
-                    variant="outline"
+                    value={String(activeSchemeId)}
                   >
-                    <Play className="size-3" /> 试跑
-                  </Button>
+                    {schemes.map((scheme) => (
+                      <option key={String(scheme.id)} value={String(scheme.id)}>
+                        #{String(scheme.id)} · {String(scheme.name ?? '')}
+                      </option>
+                    ))}
+                  </select>
+                  {isDefaultScheme ? (
+                    <Badge variant="default">平台默认</Badge>
+                  ) : null}
+                  <span className="inline-flex items-center gap-1.5 text-[13px]">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'size-1.5 shrink-0 rounded-full',
+                        schemePublished
+                          ? 'bg-[#22c55e]'
+                          : schemeState === 'disabled'
+                            ? 'bg-[#9ca3af]'
+                            : 'bg-[#d97706]',
+                      )}
+                    />
+                    <span
+                      className={cn(
+                        schemePublished
+                          ? 'font-medium text-[#247357]'
+                          : schemeState === 'disabled'
+                            ? 'text-subtle'
+                            : 'font-medium text-[#b45309]',
+                      )}
+                    >
+                      {schemePublished
+                        ? '已发布'
+                        : schemeState === 'disabled'
+                          ? '已停用'
+                          : '草稿'}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="relative flex flex-wrap items-center gap-2">
+                  <button
+                    aria-expanded={scopePopoverOpen}
+                    className="text-xs font-medium text-accent hover:underline"
+                    onClick={() => setScopePopoverOpen((open) => !open)}
+                    type="button"
+                  >
+                    {scopeLinkLabel}
+                  </button>
+                  {scopePopoverOpen ? (
+                    <div className="absolute top-full right-0 z-30 mt-2 w-72 rounded-lg border border-border bg-surface p-3.5 text-xs shadow-[0_12px_32px_rgb(0_0_0/0.12)]">
+                      <div className="mb-2 flex items-center justify-between font-semibold text-foreground">
+                        <span>方案元信息</span>
+                        <button
+                          aria-label="关闭方案元信息"
+                          className="text-muted hover:text-foreground"
+                          onClick={() => setScopePopoverOpen(false)}
+                          type="button"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                      <dl className="space-y-2">
+                        <div>
+                          <dt className="text-muted">引用项目</dt>
+                          <dd className="mt-0.5 text-foreground">
+                            {isDefaultScheme
+                              ? inheritingProjects.length > 0
+                                ? `${inheritingProjects.length} 个继承全局默认的项目`
+                                : '暂无继承项目'
+                              : boundProjects.length > 0
+                                ? boundProjects
+                                    .map((b) =>
+                                      String(
+                                        b.repository_name ??
+                                          `#${String(b.repository_id ?? '')}`,
+                                      ),
+                                    )
+                                    .join('、')
+                                : '暂无固定绑定项目'}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-muted">创建人</dt>
+                          <dd className="mt-0.5 text-foreground">
+                            {String(activeScheme.actor ?? '系统')}{' '}
+                            <span className="text-subtle">
+                              {String(activeScheme.created_at ?? '')}
+                            </span>
+                          </dd>
+                        </div>
+                        {activeScheme.basis_id ? (
+                          <div>
+                            <dt className="text-muted">相对来源版本</dt>
+                            <dd className="mt-0.5 font-mono text-foreground">
+                              #{String(activeScheme.basis_id)}
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    </div>
+                  ) : null}
+
                   {canEdit &&
                   !(
                     schemePublished &&
@@ -534,15 +654,16 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                   ) : null}
                 </div>
               </div>
-              <p className="text-xs text-muted">
-                创建人 {String(activeScheme.actor ?? '系统')}{' '}
-                {String(activeScheme.created_at ?? '')}
-              </p>
+
+              {/* 执行顺序链 + 能力三列浅灰槽 */}
               {(() => {
                 const doc = (activeScheme.document ?? {}) as Record<
                   string,
                   unknown
                 >;
+                const docSteps = Array.isArray(doc.steps)
+                  ? (doc.steps as StepType[])
+                  : [];
                 const docSkills = Array.isArray(doc.skill_ids)
                   ? (doc.skill_ids as number[])
                   : [];
@@ -550,140 +671,325 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                   ? (doc.files as Array<Record<string, unknown>>)
                   : [];
                 const docMcp = doc.mcp as Record<string, unknown> | null;
+                const fullChain = [
+                  { id: 'builtin-diff', label: '读取差异' },
+                  { id: 'builtin-ctx', label: '自动上下文' },
+                  ...docSteps.map((s) => ({
+                    id: `step-${s}`,
+                    label: EXECUTION_STEP_NAMES[s] ?? s,
+                  })),
+                  { id: 'builtin-verify', label: '评审与证据校验' },
+                  { id: 'builtin-save', label: '保存结果' },
+                ];
                 return (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <div className="rounded border border-border bg-surface p-2">
-                      <div className="text-[11px] text-muted">
-                        绑定 Skill ({docSkills.length})
+                  <>
+                    <div className="space-y-2">
+                      <h3 className="text-xs font-semibold text-muted">
+                        执行顺序
+                      </h3>
+                      <ol className="flex flex-wrap items-center gap-y-2 text-[13px]">
+                        {fullChain.map((step, idx) => (
+                          <Fragment key={step.id}>
+                            <li className="inline-flex items-center gap-1.5">
+                              <span className="inline-grid size-[22px] shrink-0 place-items-center rounded-full bg-accent-soft text-xs font-semibold text-accent tabular-nums">
+                                {idx + 1}
+                              </span>
+                              <span className="font-medium text-foreground">
+                                {step.label}
+                              </span>
+                            </li>
+                            {idx < fullChain.length - 1 ? (
+                              <span
+                                aria-hidden="true"
+                                className="mx-2 text-[#b0b6bf]"
+                              >
+                                ›
+                              </span>
+                            ) : null}
+                          </Fragment>
+                        ))}
+                      </ol>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 rounded-lg bg-[#f8f9fb] px-4 py-3.5 text-xs sm:grid-cols-3">
+                      <div className="space-y-1.5">
+                        <div className="font-medium text-muted">
+                          Skill（{docSkills.length}）
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {docSkills.length === 0 ? (
+                            <span className="text-subtle">未配置</span>
+                          ) : (
+                            docSkills.map((sid) => {
+                              const found = skills.find(
+                                (sk) => Number(sk.id) === sid,
+                              );
+                              return (
+                                <Badge key={sid} variant="outline">
+                                  {found ? String(found.name) : `#${sid}`}
+                                </Badge>
+                              );
+                            })
+                          )}
+                        </div>
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {docSkills.length === 0 ? (
-                          <span className="text-muted">无</span>
-                        ) : (
-                          docSkills.map((sid) => {
-                            const found = skills.find(
-                              (sk) => Number(sk.id) === sid,
-                            );
-                            return (
-                              <Badge key={sid} variant="outline">
-                                {found ? String(found.name) : `#${sid}`}
-                              </Badge>
-                            );
-                          })
-                        )}
+                      <div className="space-y-1.5">
+                        <div className="font-medium text-muted">
+                          补查文件（{docFiles.length}/3）
+                        </div>
+                        <div className="space-y-0.5 font-mono text-[11.5px]">
+                          {docFiles.length === 0 ? (
+                            <span className="font-sans text-subtle">
+                              未配置
+                            </span>
+                          ) : (
+                            docFiles.map((f) => (
+                              <div
+                                className="truncate"
+                                key={`${String(f.pattern)}-${String(f.path)}`}
+                                title={`${String(f.pattern)} → ${String(f.path)}`}
+                              >
+                                {String(f.pattern)} → {String(f.path)}
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <div className="font-medium text-muted">MCP</div>
+                        <div className="text-[12px]">
+                          {docMcp ? (
+                            <span>
+                              服务 #{String(docMcp.service_id)} ·{' '}
+                              <code>{String(docMcp.tool)}</code>
+                            </span>
+                          ) : (
+                            <span className="text-subtle">未配置</span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                    <div className="rounded border border-border bg-surface p-2">
-                      <div className="text-[11px] text-muted">
-                        仓内文件规则 ({docFiles.length}/3)
-                      </div>
-                      <div className="mt-1 space-y-0.5 font-mono text-[11px]">
-                        {docFiles.length === 0 ? (
-                          <span className="font-sans text-muted">无</span>
-                        ) : (
-                          docFiles.map((f) => (
-                            <div key={`${String(f.pattern)}-${String(f.path)}`}>
-                              {String(f.pattern)} → {String(f.path)}
-                            </div>
-                          ))
-                        )}
-                      </div>
-                    </div>
-                    <div className="rounded border border-border bg-surface p-2">
-                      <div className="text-[11px] text-muted">MCP 检索工具</div>
-                      <div className="mt-1 text-[11px]">
-                        {docMcp ? (
-                          <span>
-                            服务 #{String(docMcp.service_id)} ·{' '}
-                            <code>{String(docMcp.tool)}</code> (
-                            {String(docMcp.failure ?? 'continue')})
-                          </span>
-                        ) : (
-                          <span className="text-muted">未配置</span>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  </>
                 );
               })()}
-            </div>
+            </Card>
+          ) : null}
+
+          {/* 内联「预览与试跑」卡片 */}
+          {activeScheme && schemeState !== 'disabled' ? (
+            <Card className="space-y-3.5 rounded-xl border-card-border p-4 sm:p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-foreground">
+                  预览与试跑
+                </h2>
+                <Badge variant="default">方案 #{activeSchemeId}</Badge>
+              </div>
+
+              <form className="space-y-3" onSubmit={handlePreviewSubmit}>
+                <div className="space-y-1.5">
+                  <label
+                    className="block text-xs font-medium text-muted"
+                    htmlFor="agent-trial-job-input"
+                  >
+                    评审任务
+                  </label>
+                  <Input
+                    className="h-9 bg-surface text-[13px]"
+                    id="agent-trial-job-input"
+                    onChange={(e) => setTrialJobId(e.target.value)}
+                    placeholder="选择最近任务或输入编号"
+                    type="number"
+                    value={trialJobId}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                  <span className="text-xs text-subtle">
+                    试跑前先核对命中范围
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      disabled={previewJob.isPending || !trialJobId.trim()}
+                      size="sm"
+                      type="submit"
+                      variant="outline"
+                    >
+                      <Play className="size-3.5" />
+                      {previewJob.isPending ? '预览中…' : '预览命中范围'}
+                    </Button>
+                    {previewResult ? (
+                      <Button
+                        disabled={createTrial.isPending || !trialJobId.trim()}
+                        onClick={() => void handleCreateTrialComparison()}
+                        size="sm"
+                        type="button"
+                      >
+                        {createTrial.isPending ? '发起中…' : '试跑此方案'}
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              </form>
+
+              {previewHits.length > 0 ? (
+                <div className="space-y-1.5 text-xs">
+                  <div className="font-semibold text-foreground">
+                    命中文件与能力明细（{previewHits.length}）
+                  </div>
+                  <div className="max-h-48 overflow-auto rounded-lg border border-border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>变更文件</TableHead>
+                          <TableHead>命中 Skill / 文件规则</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {previewHits.map((row) => (
+                          <TableRow key={String(row.path ?? row.file ?? '')}>
+                            <TableCell className="font-mono text-[11px]">
+                              {String(row.path ?? row.file ?? '—')}
+                            </TableCell>
+                            <TableCell className="text-[11px] text-muted">
+                              {Array.isArray(row.skills)
+                                ? (row.skills as string[]).join(', ')
+                                : String(row.matched ?? row.reason ?? '已命中')}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </div>
+              ) : null}
+
+              {(trialsQuery.data ?? []).length > 0 ? (
+                <div className="space-y-1.5 border-t border-border pt-3 text-xs">
+                  <div className="font-medium text-muted">近期试跑记录</div>
+                  <div className="space-y-1.5">
+                    {(trialsQuery.data ?? []).slice(0, 5).map((t) => {
+                      const jobIdVal = Number(t.job_id ?? 0);
+                      const compIdVal = Number(t.comparison_id ?? t.id ?? 0);
+                      return (
+                        <div
+                          className="flex items-center justify-between rounded border border-border px-2.5 py-1.5"
+                          key={String(t.id ?? t.job_id)}
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono">任务 #{jobIdVal}</span>
+                            <Badge variant="outline">
+                              {String(t.status ?? 'queued')}
+                            </Badge>
+                          </div>
+                          {jobIdVal > 0 ? (
+                            <Link
+                              className="inline-flex items-center gap-1 text-accent hover:underline"
+                              href={
+                                compIdVal > 0
+                                  ? `/jobs/${jobIdVal}?agent_comparison=${compIdVal}`
+                                  : `/jobs/${jobIdVal}`
+                              }
+                            >
+                              查看对比 <ExternalLink className="size-3" />
+                            </Link>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+            </Card>
           ) : null}
         </section>
+
+        {/* 右侧栏：紧凑单卡「全局影子与自动进化」+ 可展开详细策略 */}
         <aside
           aria-labelledby="agent-shadow-heading"
           className="min-w-0 space-y-3"
         >
-          <h2 className="py-2 font-semibold" id="agent-shadow-heading">
-            全局影子与自动进化
-          </h2>
-          <Card className="rounded-lg p-4">
-            <dl className="grid grid-cols-2 gap-3 text-sm">
-              <div>
-                <dt className="text-xs text-muted">生效范围</dt>
-                <dd>
-                  {autoShadow
-                    ? `全量仓库 · 独立并发 ${shadowConcurrency}`
-                    : '仅单次试跑'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">今日 Token</dt>
-                <dd>
-                  {shadowUsedToday.toLocaleString('zh-CN')} ·{' '}
-                  {Number(dailyShadowTokens)
-                    ? `上限 ${Number(dailyShadowTokens).toLocaleString('zh-CN')}`
-                    : '不限额'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted">定时进化</dt>
-                <dd>
-                  {scheduleTime || '03:00'} ·{' '}
-                  {autoPublish ? '自动发布' : '仅生成草稿'}
-                </dd>
-              </div>
-              {autoShadow ? (
-                <div>
-                  <dt className="text-xs text-muted">今日进化 Token</dt>
-                  <dd>
-                    {evoUsedToday.toLocaleString('zh-CN')} ·{' '}
-                    {Number(dailyEvoTokens)
-                      ? `上限 ${Number(dailyEvoTokens).toLocaleString('zh-CN')}`
-                      : '不限额'}
-                  </dd>
-                </div>
-              ) : null}
-            </dl>
-          </Card>
           <form
             className="space-y-3 text-xs"
             onChange={() => setShadowDirty(true)}
             onSubmit={handleSaveShadow}
           >
-            <Card className="space-y-2 rounded-lg p-3.5">
-              <CardTitle className="text-sm">全量仓库自动影子双跑</CardTitle>
-              {!autoShadow ? (
-                <p className="text-muted">
-                  开启后可配置独立并发、模型分工、日预算和每日定时进化。
-                </p>
-              ) : null}
-              <button
-                aria-checked={autoShadow}
-                aria-label="全量仓库自动影子双跑"
-                className={`flex h-[22px] w-11 items-center rounded-full px-0.5 ${autoShadow ? 'justify-end bg-primary' : 'bg-muted/50'}`}
-                disabled={!canEdit || !shadowQuery.data}
-                onClick={() => {
-                  setAutoShadow((enabled) => !enabled);
-                  setShadowDirty(true);
-                }}
-                role="switch"
-                type="button"
-              >
-                <span className="size-[18px] rounded-full bg-white shadow-sm" />
-              </button>
+            <Card className="space-y-3.5 rounded-[10px] border-card-border p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  className="text-sm font-semibold text-foreground"
+                  id="agent-shadow-heading"
+                >
+                  全局影子与自动进化
+                </h2>
+                <Badge variant={autoShadow ? 'success' : 'secondary'}>
+                  {autoShadow ? '已开启' : '未开启'}
+                </Badge>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 border-b border-border pb-3 text-[13px]">
+                <span className="font-medium text-foreground">
+                  全量仓库自动影子双跑
+                </span>
+                <Switch
+                  aria-label="全量仓库自动影子双跑"
+                  checked={autoShadow}
+                  disabled={!canEdit || !shadowQuery.data}
+                  onCheckedChange={(checked) => {
+                    setAutoShadow(checked);
+                    setShadowDirty(true);
+                  }}
+                />
+              </div>
+
+              <dl className="space-y-3 text-[13.5px] tabular-nums">
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-muted">独立并发</dt>
+                  <dd className="font-medium text-foreground">
+                    {shadowConcurrency}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-muted">今日影子 Token</dt>
+                  <dd className="font-medium text-foreground">
+                    {shadowUsedToday.toLocaleString('zh-CN')}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-muted">每日预算</dt>
+                  <dd className="font-medium text-foreground">
+                    {shadowBudgetExhausted ? (
+                      <Badge variant="destructive">今日已熔断</Badge>
+                    ) : shadowLimitNum > 0 ? (
+                      `${shadowLimitNum.toLocaleString('zh-CN')} (${shadowUsagePct}%)`
+                    ) : (
+                      '不限额'
+                    )}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="text-muted">定时进化</dt>
+                  <dd className="font-medium text-foreground">
+                    {scheduleTime || '03:00'} · 北京时间
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+                <span className="text-[12.5px] text-subtle">全平台生效</span>
+                <button
+                  aria-expanded={showDetailedEditor}
+                  className="inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline"
+                  onClick={() => setShadowConfigOpen((open) => !open)}
+                  type="button"
+                >
+                  <span>{showDetailedEditor ? '收起策略' : '调整策略'}</span>
+                  <SlidersHorizontal className="size-[13px]" />
+                </button>
+              </div>
             </Card>
-            {autoShadow ? (
-              <Card className="space-y-4 rounded-lg p-4">
+
+            {showDetailedEditor ? (
+              <Card className="space-y-4 rounded-[10px] border-card-border p-4">
                 <div className="flex flex-wrap gap-4">
                   <label className="flex items-center gap-1.5">
                     <input
@@ -759,13 +1065,13 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3">
                   <div className="space-y-1">
                     <label className="text-muted" htmlFor="shadow-model-select">
                       默认影子评审模型
                     </label>
                     <select
-                      className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                      className="h-9 w-full truncate rounded-lg border border-input bg-surface px-2.5 text-xs"
                       disabled={!canEdit}
                       id="shadow-model-select"
                       onChange={(e) => setShadowModelId(e.target.value)}
@@ -784,7 +1090,7 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                       语义仲裁模型 (Judge)
                     </label>
                     <select
-                      className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                      className="h-9 w-full truncate rounded-lg border border-input bg-surface px-2.5 text-xs"
                       disabled={!canEdit}
                       id="judge-model-select"
                       onChange={(e) => setJudgeModelId(e.target.value)}
@@ -803,7 +1109,7 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                       自动进化生成模型
                     </label>
                     <select
-                      className="h-9 w-full rounded-lg border border-input bg-surface px-2.5 text-xs"
+                      className="h-9 w-full truncate rounded-lg border border-input bg-surface px-2.5 text-xs"
                       disabled={!canEdit}
                       id="evo-model-select"
                       onChange={(e) => setEvoModelId(e.target.value)}
@@ -819,7 +1125,7 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="grid grid-cols-2 items-end gap-3">
                   <div className="space-y-1">
                     <label className="text-muted" htmlFor="agent-page-lines">
                       单次读文件行数 (page_lines)
@@ -875,8 +1181,8 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
                 </div>
               </Card>
             ) : null}
-            {canEdit ? (
-              <Card className="flex flex-wrap items-center justify-between gap-2 rounded-lg p-4">
+            {canEdit && showDetailedEditor ? (
+              <Card className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border-card-border p-4">
                 <span>{shadowDirty ? '有未保存修改' : '当前配置已保存'}</span>
                 <Button
                   disabled={
@@ -1171,125 +1477,6 @@ export function AgentSchemesTab({ canEdit }: { canEdit: boolean }) {
               </Button>
             </DialogFooter>
           </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* 历史任务预览命中与试跑对比弹窗 */}
-      <Dialog
-        onOpenChange={(open) => {
-          if (!open) setTrialSchemeId(null);
-        }}
-        open={trialSchemeId !== null}
-      >
-        <DialogContent className="max-h-[84vh] max-w-2xl overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>方案 #{trialSchemeId} 命中预览与历史试跑</DialogTitle>
-            <DialogDescription>
-              输入历史评审任务 ID：可先预览命中的文件与
-              Skill，或直接发起真实双评审对照并跳转对比工作区。
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={handlePreviewSubmit}
-          >
-            <Input
-              aria-label="历史任务 ID"
-              className="flex-1"
-              onChange={(e) => setTrialJobId(e.target.value)}
-              placeholder="输入历史任务 ID，如 99"
-              type="number"
-              value={trialJobId}
-            />
-            <Button
-              disabled={previewJob.isPending || !trialJobId.trim()}
-              size="sm"
-              type="submit"
-              variant="outline"
-            >
-              预览命中文件
-            </Button>
-            <Button
-              disabled={createTrial.isPending || !trialJobId.trim()}
-              onClick={() => void handleCreateTrialComparison()}
-              size="sm"
-              type="button"
-            >
-              <Play className="mr-1 size-3" />
-              发起试跑对比
-            </Button>
-          </form>
-
-          {previewHits.length > 0 ? (
-            <div className="space-y-1.5 text-xs">
-              <div className="font-semibold text-foreground">
-                命中文件与能力明细（{previewHits.length}）
-              </div>
-              <div className="max-h-48 overflow-auto rounded-lg border border-border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>变更文件</TableHead>
-                      <TableHead>命中 Skill / 文件规则</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {previewHits.map((row) => (
-                      <TableRow key={String(row.path ?? row.file ?? '')}>
-                        <TableCell className="font-mono text-[11px]">
-                          {String(row.path ?? row.file ?? '—')}
-                        </TableCell>
-                        <TableCell className="text-[11px] text-muted">
-                          {Array.isArray(row.skills)
-                            ? (row.skills as string[]).join(', ')
-                            : String(row.matched ?? row.reason ?? '已命中')}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="space-y-1.5 text-xs">
-            <div className="font-semibold text-foreground">近期试跑记录</div>
-            <div className="max-h-48 space-y-1.5 overflow-y-auto">
-              {(trialsQuery.data ?? []).length === 0 ? (
-                <p className="text-muted">暂无历史试跑记录。</p>
-              ) : (
-                (trialsQuery.data ?? []).map((t) => {
-                  const jobIdVal = Number(t.job_id ?? 0);
-                  const compIdVal = Number(t.comparison_id ?? t.id ?? 0);
-                  return (
-                    <div
-                      className="flex items-center justify-between rounded border border-border px-2.5 py-1.5"
-                      key={String(t.id ?? t.job_id)}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono">任务 #{jobIdVal}</span>
-                        <Badge variant="outline">
-                          {String(t.status ?? 'queued')}
-                        </Badge>
-                      </div>
-                      {jobIdVal > 0 ? (
-                        <Link
-                          className="inline-flex items-center gap-1 text-accent hover:underline"
-                          href={
-                            compIdVal > 0
-                              ? `/jobs/${jobIdVal}?agent_comparison=${compIdVal}`
-                              : `/jobs/${jobIdVal}`
-                          }
-                        >
-                          查看对比 <ExternalLink className="size-3" />
-                        </Link>
-                      ) : null}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
         </DialogContent>
       </Dialog>
     </div>

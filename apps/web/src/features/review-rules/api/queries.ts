@@ -28,12 +28,7 @@ export const reviewRulesOverviewQuery = (
           (item) => item.scope === 'global' || item.repository_id == null,
         );
         return {
-          global:
-            globalItem?.content ??
-            globalItem?.rule_document ??
-            globalItem?.document ??
-            globalItem ??
-            {},
+          global: globalItem ?? null,
           repositories: list.filter((item) => item.repository_id != null),
         } as Record<string, unknown>;
       }

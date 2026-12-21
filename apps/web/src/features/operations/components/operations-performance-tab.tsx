@@ -314,15 +314,15 @@ export function OperationsPerformanceTab({
                 </p>
               ) : (
                 <div className="overflow-x-auto">
-                  <Table>
+                  <Table className="min-w-[740px] table-fixed">
                     <TableHeader>
                       <TableRow>
-                        <TableHead>任务 / 项目</TableHead>
-                        <TableHead>状态</TableHead>
-                        <TableHead>端到端耗时</TableHead>
-                        <TableHead>最慢阶段</TableHead>
-                        <TableHead>重试</TableHead>
-                        <TableHead>Token / 费用</TableHead>
+                        <TableHead className="w-[26%]">任务 / 项目</TableHead>
+                        <TableHead className="w-[11%]">状态</TableHead>
+                        <TableHead className="w-[20%]">端到端耗时</TableHead>
+                        <TableHead className="w-[19%]">最慢阶段</TableHead>
+                        <TableHead className="w-[9%]">重试</TableHead>
+                        <TableHead className="w-[15%]">Token / 费用</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -332,19 +332,22 @@ export function OperationsPerformanceTab({
                         const attempts = Number(row.attempts ?? 1);
                         const tokens = Number(row.tokens ?? 0);
                         const costText = formatCostShort(row.cost);
+                        const sourceText =
+                          row.source === 'push'
+                            ? '目标分支 Push'
+                            : `${row.source === 'premerge' ? '合并前' : '合并后'} MR${row.mr_iid ? ` !${String(row.mr_iid)}` : ''}`;
                         return (
                           <TableRow key={jid}>
                             <TableCell className="text-xs">
                               <Link
-                                className="font-medium text-accent hover:underline"
+                                className="block truncate font-medium text-accent hover:underline"
                                 href={`/jobs/${jid}`}
+                                title={`${String(row.repository_name ?? '项目')} #${jid}`}
                               >
                                 {String(row.repository_name ?? '项目')} #{jid}
                               </Link>
-                              <div className="text-[11px] text-muted">
-                                {row.source === 'premerge' && row.mr_iid
-                                  ? `合并前 MR !${String(row.mr_iid)}`
-                                  : '目标分支 Push'}
+                              <div className="truncate text-[11px] text-muted">
+                                {sourceText}
                               </div>
                             </TableCell>
                             <TableCell>

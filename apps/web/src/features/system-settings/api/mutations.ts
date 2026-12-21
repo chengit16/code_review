@@ -228,11 +228,30 @@ export function useSaveFeedbackConfigMutation() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (body: FeedbackConfigUpdateRequest) => {
-      const { data, error } = await saveConfigApiFeedbackConfigPut({
+      const { data, error, response } = await saveConfigApiFeedbackConfigPut({
         client: legacyApiClient,
         body,
       });
-      if (error !== undefined) throw error;
+      if (error !== undefined) {
+        const rawErr: unknown = error;
+        const status = response?.status;
+        const enriched =
+          rawErr && typeof rawErr === 'object'
+            ? Object.assign(
+                new Error(
+                  String(
+                    (rawErr as { detail?: unknown; message?: unknown })
+                      .detail ??
+                      (rawErr as { message?: unknown }).message ??
+                      '保存配置失败',
+                  ),
+                ),
+                rawErr,
+                { status },
+              )
+            : Object.assign(new Error(String(rawErr)), { status });
+        throw enriched;
+      }
       return data;
     },
     onSuccess: (data) => {

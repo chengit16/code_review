@@ -1,8 +1,16 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, Eye, Layers, Play, RotateCcw } from 'lucide-react';
-import Link from 'next/link';
+import {
+  ArrowUpCircle,
+  Ban,
+  ChevronDown,
+  ExternalLink,
+  Eye,
+  Layers,
+  Play,
+  RotateCcw,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,6 +23,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  TableIconActions,
+  TableIconButton,
+  TableIconDivider,
+  TableIconLink,
+} from '@/components/ui/icon-action';
 import {
   Sheet,
   SheetContent,
@@ -415,16 +429,16 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
             <Skeleton className="h-24 w-full" />
           ) : (
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="min-w-[760px] table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>批次</TableHead>
-                    <TableHead>触发</TableHead>
-                    <TableHead>方案变更</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>门禁摘要</TableHead>
-                    <TableHead>开始时间</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
+                    <TableHead className="w-[10%]">批次</TableHead>
+                    <TableHead className="w-[12%]">触发</TableHead>
+                    <TableHead className="w-[18%]">方案变更</TableHead>
+                    <TableHead className="w-[13%]">状态</TableHead>
+                    <TableHead className="w-[23%]">门禁摘要</TableHead>
+                    <TableHead className="w-[17%]">开始时间</TableHead>
+                    <TableHead className="w-[72px] text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -481,14 +495,14 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
                           {String(run.started_at ?? run.created_at ?? '—')}
                         </TableCell>
                         <TableCell className="text-right">
-                          <Button
-                            onClick={() => setDetailRunId(id)}
-                            size="sm"
-                            variant="outline"
-                          >
-                            <Eye className="mr-1 size-3.5" />
-                            详情
-                          </Button>
+                          <TableIconActions className="justify-end">
+                            <TableIconButton
+                              hint="查看进化详情"
+                              icon={<Eye className="size-[15px]" />}
+                              label="详情"
+                              onClick={() => setDetailRunId(id)}
+                            />
+                          </TableIconActions>
                         </TableCell>
                       </TableRow>
                     );
@@ -588,12 +602,12 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
             ) : samples.length === 0 ? (
               <p className="py-8 text-center text-muted">当前无待观察样本</p>
             ) : (
-              <Table>
+              <Table className="table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>仓库与位置</TableHead>
-                    <TableHead>模式摘要与依据</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
+                    <TableHead className="w-[34%]">仓库与位置</TableHead>
+                    <TableHead className="w-[48%]">模式摘要与依据</TableHead>
+                    <TableHead className="w-[124px] text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -606,7 +620,7 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
                     return (
                       <TableRow key={sid}>
                         <TableCell className="align-top text-xs">
-                          <div className="font-medium text-foreground">
+                          <div className="truncate font-medium text-foreground">
                             {String(s.repository_name ?? `样本 #${sid}`)}
                           </div>
                           <code className="break-all font-mono text-[11px] text-muted">
@@ -625,45 +639,48 @@ export function AgentEvolutionTab({ canEdit }: { canEdit: boolean }) {
                           ) : null}
                         </TableCell>
                         <TableCell className="align-top text-right">
-                          <div className="flex flex-wrap justify-end gap-1.5">
+                          <TableIconActions className="justify-end">
                             {jobId ? (
-                              <Button asChild size="sm" variant="link">
-                                <Link href={`/jobs/${jobId}`}>
-                                  任务 #{jobId}
-                                </Link>
-                              </Button>
+                              <TableIconLink
+                                hint={`查看任务 #${jobId}`}
+                                href={`/jobs/${jobId}`}
+                                icon={<ExternalLink className="size-[15px]" />}
+                                label={`查看任务 #${jobId}`}
+                              />
                             ) : null}
                             {canEdit ? (
                               <>
-                                <Button
+                                <TableIconButton
                                   disabled={updateSample.isPending}
+                                  hint="升入全局池"
+                                  icon={
+                                    <ArrowUpCircle className="size-[15px]" />
+                                  }
+                                  label="升入全局池"
                                   onClick={() =>
                                     updateSample.mutate({
                                       sampleId: sid,
                                       status: 'generalizable',
                                     })
                                   }
-                                  size="sm"
-                                  variant="outline"
-                                >
-                                  升入全局池
-                                </Button>
-                                <Button
+                                />
+                                <TableIconDivider />
+                                <TableIconButton
                                   disabled={updateSample.isPending}
+                                  hint="忽略样本"
+                                  icon={<Ban className="size-[15px]" />}
+                                  label="忽略"
                                   onClick={() =>
                                     updateSample.mutate({
                                       sampleId: sid,
                                       status: 'ignored',
                                     })
                                   }
-                                  size="sm"
-                                  variant="destructive"
-                                >
-                                  忽略
-                                </Button>
+                                  tone="danger"
+                                />
                               </>
                             ) : null}
-                          </div>
+                          </TableIconActions>
                         </TableCell>
                       </TableRow>
                     );

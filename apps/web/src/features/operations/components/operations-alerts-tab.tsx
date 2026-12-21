@@ -1,11 +1,12 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { Inbox } from 'lucide-react';
+import { Inbox, RotateCw } from 'lucide-react';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { TableIconActions, TableIconButton } from '@/components/ui/icon-action';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -291,15 +292,15 @@ export function OperationsAlertsTab({
         </CardHeader>
         <CardContent className="space-y-3 p-6">
           <div className="overflow-x-auto rounded-t-lg">
-            <Table>
+            <Table className="min-w-[750px] table-fixed">
               <TableHeader>
-                <TableRow className="bg-secondary/60">
-                  <TableHead className="w-[27%]">消息</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>尝试</TableHead>
-                  <TableHead>时间</TableHead>
-                  <TableHead>诊断</TableHead>
-                  <TableHead className="text-right">操作</TableHead>
+                <TableRow>
+                  <TableHead className="w-[28%]">消息</TableHead>
+                  <TableHead className="w-[12%]">状态</TableHead>
+                  <TableHead className="w-[9%]">尝试</TableHead>
+                  <TableHead className="w-[18%]">时间</TableHead>
+                  <TableHead className="w-[25%]">诊断</TableHead>
+                  <TableHead className="w-[72px] text-right">操作</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -355,15 +356,15 @@ export function OperationsAlertsTab({
                       </TableCell>
                       <TableCell className="text-right">
                         {canEdit && st === 'failed' ? (
-                          <Button
-                            aria-label={`重发告警 ${id}`}
-                            disabled={retryAlert.isPending}
-                            onClick={() => retryAlert.mutate(id)}
-                            size="sm"
-                            variant="outline"
-                          >
-                            重发
-                          </Button>
+                          <TableIconActions className="justify-end">
+                            <TableIconButton
+                              disabled={retryAlert.isPending}
+                              hint="重发告警"
+                              icon={<RotateCw className="size-[15px]" />}
+                              label={`重发告警 ${id}`}
+                              onClick={() => retryAlert.mutate(id)}
+                            />
+                          </TableIconActions>
                         ) : null}
                       </TableCell>
                     </TableRow>

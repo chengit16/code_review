@@ -34,13 +34,15 @@ export function useCreateFeedbackIssue() {
 
 export function useUploadFeedbackAttachment() {
   return useMutation({
-    mutationFn: async (file: File) => {
+    mutationFn: async (input: File | { file: File; signal?: AbortSignal }) => {
+      const file = input instanceof File ? input : input.file;
+      const signal = input instanceof File ? undefined : input.signal;
       const data = await legacyUploadBinary<{
         id: number;
         original_name?: string;
         filename?: string;
         size?: number;
-      }>('/api/feedback/attachments', file);
+      }>('/api/feedback/attachments', file, signal);
       return {
         ...data,
         filename: data.original_name ?? data.filename ?? file.name,

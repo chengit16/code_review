@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { Button } from '@/components/ui/button';
+import { IconAction } from '@/components/ui/icon-action';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { operationsOverviewQuery } from '../api/queries';
 import { OperationsAlertsTab } from './operations-alerts-tab';
@@ -103,18 +104,17 @@ export function OperationsPanel() {
           >
             <Link href="/config-history">配置历史</Link>
           </Button>
-          <Button
-            aria-label="刷新当前视图"
-            className="size-10 rounded-md bg-surface"
+          <IconAction
             disabled={isTabFetching}
+            hint="刷新当前视图"
+            icon={
+              <RefreshCw
+                className={`size-4 ${isTabFetching ? 'animate-spin' : ''}`}
+              />
+            }
+            label="刷新当前视图"
             onClick={handleRefreshCurrentTab}
-            size="icon"
-            variant="outline"
-          >
-            <RefreshCw
-              className={`size-4 ${isTabFetching ? 'animate-spin' : ''}`}
-            />
-          </Button>
+          />
         </div>
       </div>
 

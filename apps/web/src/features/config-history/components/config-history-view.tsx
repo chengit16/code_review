@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useId, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { ListPagination } from '@/components/shared/list-pagination';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import {
@@ -19,6 +20,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
+import {
   Table,
   TableBody,
   TableCell,
@@ -26,6 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
 import { legacyApiClient } from '@/lib/legacy-api';
 import {
   configHistorySearchApiConfigHistorySearchGet,
@@ -82,14 +91,59 @@ interface ConfigChangeEntry {
 
 const FIELD_LABELS: Record<string, string> = {
   name: '名称',
+  project_id: '项目 ID',
+  path_with_namespace: '项目路径',
+  auth_kind: '认证方式',
+  webhook_id: 'Webhook ID',
+  webhook_secret: 'Webhook 密钥',
+  gitlab_token_ciphertext: 'GitLab Token',
+  feishu_target_id: '飞书通道',
+  feishu_webhook: '仓库飞书地址',
+  enable_merge_requests: '接收 MR',
+  enable_default_branch_pushes: '接收默认分支 Push',
+  webhook_ciphertext: '飞书地址',
+  signing_secret_ciphertext: '签名密钥',
   provider: 'Provider',
   model: '模型',
+  base_url: '接口地址',
+  api_key_ciphertext: 'API Key',
+  reasoning_effort: '推理强度',
+  price_currency: '计费币种',
+  input_price_per_million: '输入单价',
+  output_price_per_million: '输出单价',
   gitlab_url: 'GitLab 地址',
   remote_url: '仓库地址',
   target_branch: '目标分支',
   target_branches: '目标分支',
   enabled: '启用',
 };
+
+const PRIMARY_FIELDS = [
+  'name',
+  'project_id',
+  'target_branches',
+  'target_branch',
+  'enabled',
+];
+
+function sortConfigChanges(changes: ConfigChangeEntry[]): ConfigChangeEntry[] {
+  const hasTargetBranches = changes.some((c) => c.field === 'target_branches');
+  return [...changes].sort((a, b) => {
+    const rank = (field: string) => {
+      if (field === 'target_branch' && hasTargetBranches) return 99;
+      const idx = PRIMARY_FIELDS.indexOf(field);
+      return idx === -1 ? 50 : idx;
+    };
+    return rank(a.field) - rank(b.field);
+  });
+}
+
+function formatFieldLabel(field: string, hasTargetBranches: boolean): string {
+  if (field === 'target_branch' && hasTargetBranches) {
+    return '目标分支（旧字段）';
+  }
+  return FIELD_LABELS[field] ?? field;
+}
 
 function revisionId(row: Record<string, unknown> | undefined) {
   return Number(row?.revision_id ?? row?.id ?? 0);
@@ -118,7 +172,10 @@ function formatTime(value: unknown): string {
 
 function formatFieldValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return '未设置';
-  if (typeof value === 'boolean') return value ? '是' : '否';
+  if (typeof value === 'boolean') return value ? '已启用' : '已关闭';
+  if (Array.isArray(value)) {
+    return value.length === 0 ? '无' : value.map(String).join('、');
+  }
   if (typeof value === 'object') return JSON.stringify(value);
   return String(value);
 }
@@ -146,9 +203,12 @@ export function ConfigHistoryView() {
   const pageSize = [25, 50, 100].includes(rawSize) ? rawSize : 25;
 
   const [selectedRevision, setSelectedRevision] = useState<number | null>(null);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [showAllFields, setShowAllFields] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<{
     kind: ConfigKind;
     objectId: number;
+    objectName: string;
     revisionId: number;
   } | null>(null);
   const [dateError, setDateError] = useState<string | null>(null);
@@ -323,7 +383,14 @@ export function ConfigHistoryView() {
   }, [historyQuery.isSuccess, page, pathname, searchParams, totalPages]);
   const detailRow =
     items.find((row) => revisionId(row) === selectedRevision) ?? items[0];
-  const detailChanges = changesOf(detailRow);
+  const detailChanges = sortConfigChanges(changesOf(detailRow));
+  const hasTargetBranchesInDiff = detailChanges.some(
+    (c) => c.field === 'target_branches',
+  );
+  const visibleDiffChanges = showAllFields
+    ? detailChanges
+    : detailChanges.slice(0, 4);
+  const hiddenDiffCount = Math.max(0, detailChanges.length - 4);
   const detailObjectId = Number(detailRow?.object_id ?? 0);
   const canRestore = Boolean(detailRow?.restorable) && session.canEdit;
   const blockReason = !objectsQuery.isSuccess
@@ -331,6 +398,14 @@ export function ConfigHistoryView() {
     : !objects.some((object) => object.id === detailObjectId)
       ? '对象已删除'
       : '';
+
+  function selectRevision(id: number) {
+    setSelectedRevision(id);
+    setShowAllFields(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 1280) {
+      setMobileDrawerOpen(true);
+    }
+  }
 
   function objectName(row: Record<string, unknown>) {
     const id = Number(row.object_id ?? 0);
@@ -508,12 +583,15 @@ export function ConfigHistoryView() {
 
           <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,44fr)_minmax(0,56fr)]">
             <div className="min-w-0 space-y-3">
-              <Table aria-busy={historyQuery.isFetching}>
-                <TableHeader className="bg-secondary/35">
+              <Table
+                aria-busy={historyQuery.isFetching}
+                className="min-w-[355px] table-fixed"
+              >
+                <TableHeader>
                   <TableRow>
-                    <TableHead>版本 / 对象</TableHead>
-                    <TableHead>操作人</TableHead>
-                    <TableHead>记录时间</TableHead>
+                    <TableHead className="w-[48%]">版本 / 对象</TableHead>
+                    <TableHead className="w-[24%]">操作人</TableHead>
+                    <TableHead className="w-[28%]">记录时间</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -523,18 +601,21 @@ export function ConfigHistoryView() {
                     const current = id === revisionId(detailRow);
                     return (
                       <TableRow
-                        className="cursor-pointer"
+                        className={cn(
+                          'cursor-pointer',
+                          current && 'bg-[#eaf4ff] hover:bg-[#e3efff]',
+                        )}
                         data-state={current ? 'selected' : undefined}
                         key={id}
-                        onClick={() => setSelectedRevision(id)}
+                        onClick={() => selectRevision(id)}
                       >
                         <TableCell>
                           <button
                             aria-pressed={current}
-                            className="rounded text-left text-xs font-medium text-accent focus-visible:outline-2"
+                            className="max-w-full truncate rounded text-left text-xs font-medium text-accent focus-visible:outline-2"
                             onClick={(event) => {
                               event.stopPropagation();
-                              setSelectedRevision(id);
+                              selectRevision(id);
                             }}
                             type="button"
                           >
@@ -545,10 +626,10 @@ export function ConfigHistoryView() {
                             {changesOf(row).length} 个字段
                           </div>
                         </TableCell>
-                        <TableCell className="text-xs">
+                        <TableCell className="truncate text-xs">
                           {String(row.actor ?? '系统')}
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs">
+                        <TableCell className="whitespace-nowrap text-xs tabular-nums">
                           {formatTime(row.created_at)}
                         </TableCell>
                       </TableRow>
@@ -589,9 +670,11 @@ export function ConfigHistoryView() {
                 total={historyQuery.isSuccess ? total : undefined}
               />
             </div>
+
+            {/* 桌面端 xl 吸顶右侧 Diff 面板 */}
             <section
               aria-labelledby="config-revision-title"
-              className="min-w-0 space-y-4 rounded-lg border border-border p-4"
+              className="hidden min-w-0 space-y-4 rounded-lg border border-border bg-surface p-4 xl:sticky xl:top-3 xl:block xl:max-h-[calc(100dvh-24px)] xl:overflow-y-auto"
             >
               <h2 className="text-sm font-semibold" id="config-revision-title">
                 {detailRow
@@ -599,45 +682,71 @@ export function ConfigHistoryView() {
                   : '变更差异'}
               </h2>
               {detailChanges.length ? (
-                <Table>
-                  <TableHeader className="bg-secondary/35">
-                    <TableRow>
-                      <TableHead>字段</TableHead>
-                      <TableHead>变更前</TableHead>
-                      <TableHead>变更后</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {detailChanges.map((change) => (
-                      <TableRow key={change.field}>
-                        <TableCell className="text-xs">
-                          {FIELD_LABELS[change.field] ?? change.field}
-                        </TableCell>
-                        {change.secret ? (
-                          <TableCell className="text-xs text-muted" colSpan={2}>
-                            凭据已变更，明文不回显
-                          </TableCell>
-                        ) : (
-                          <>
-                            <TableCell className="whitespace-pre-wrap break-all text-xs">
-                              {formatFieldValue(change.before)}
-                            </TableCell>
-                            <TableCell className="whitespace-pre-wrap break-all text-xs">
-                              {formatFieldValue(change.after)}
-                            </TableCell>
-                          </>
-                        )}
+                <div className="space-y-2.5">
+                  <Table className="table-fixed">
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-[31%]">字段</TableHead>
+                        <TableHead className="w-[34.5%]">变更前</TableHead>
+                        <TableHead className="w-[34.5%]">变更后</TableHead>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {visibleDiffChanges.map((change) => (
+                        <TableRow key={change.field}>
+                          <TableCell className="break-words text-xs font-medium">
+                            {formatFieldLabel(
+                              change.field,
+                              hasTargetBranchesInDiff,
+                            )}
+                          </TableCell>
+                          {change.secret ? (
+                            <>
+                              <TableCell className="text-xs text-subtle">
+                                已隐藏
+                              </TableCell>
+                              <TableCell className="text-xs">
+                                <Badge variant="secondary">
+                                  凭据已变更，明文不回显
+                                </Badge>
+                              </TableCell>
+                            </>
+                          ) : (
+                            <>
+                              <TableCell className="whitespace-pre-wrap break-all text-xs">
+                                {formatFieldValue(change.before)}
+                              </TableCell>
+                              <TableCell className="whitespace-pre-wrap break-all text-xs">
+                                {formatFieldValue(change.after)}
+                              </TableCell>
+                            </>
+                          )}
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  {hiddenDiffCount > 0 ? (
+                    <Button
+                      aria-expanded={showAllFields}
+                      className="h-auto px-0 text-xs"
+                      onClick={() => setShowAllFields((v) => !v)}
+                      size="sm"
+                      type="button"
+                      variant="link"
+                    >
+                      {showAllFields
+                        ? '收起其余字段'
+                        : `展开其余 ${hiddenDiffCount} 个字段`}
+                    </Button>
+                  ) : null}
+                </div>
               ) : (
                 <p className="py-5 text-center text-xs text-muted">
                   {detailRow ? '该版本暂无字段差异' : '暂无可查看的版本'}
                 </p>
               )}
               {canRestore && detailRow ? (
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
                   <span className="text-xs text-muted">
                     {blockReason || '恢复会生成新版本，随后需重新验证连接。'}
                   </span>
@@ -647,6 +756,7 @@ export function ConfigHistoryView() {
                       setRestoreTarget({
                         kind,
                         objectId: detailObjectId,
+                        objectName: objectName(detailRow),
                         revisionId: revisionId(detailRow),
                       })
                     }
@@ -663,6 +773,96 @@ export function ConfigHistoryView() {
         </CardContent>
       </Card>
 
+      {/* 窄屏 <xl 变更差异抽屉 */}
+      <Sheet onOpenChange={setMobileDrawerOpen} open={mobileDrawerOpen}>
+        <SheetContent className="max-w-[520px] overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>
+              {detailRow
+                ? `版本 #${revisionId(detailRow)} · ${objectName(detailRow)}`
+                : '变更差异'}
+            </SheetTitle>
+            <SheetDescription className="sr-only">
+              查看配置版本字段变更差异。
+            </SheetDescription>
+          </SheetHeader>
+          <div className="mt-4 space-y-4">
+            {detailChanges.length ? (
+              <Table className="table-fixed">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[31%]">字段</TableHead>
+                    <TableHead className="w-[34.5%]">变更前</TableHead>
+                    <TableHead className="w-[34.5%]">变更后</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {detailChanges.map((change) => (
+                    <TableRow key={`m-${change.field}`}>
+                      <TableCell className="break-words text-xs font-medium">
+                        {formatFieldLabel(
+                          change.field,
+                          hasTargetBranchesInDiff,
+                        )}
+                      </TableCell>
+                      {change.secret ? (
+                        <>
+                          <TableCell className="text-xs text-subtle">
+                            已隐藏
+                          </TableCell>
+                          <TableCell className="text-xs">
+                            <Badge variant="secondary">
+                              凭据已变更，明文不回显
+                            </Badge>
+                          </TableCell>
+                        </>
+                      ) : (
+                        <>
+                          <TableCell className="whitespace-pre-wrap break-all text-xs">
+                            {formatFieldValue(change.before)}
+                          </TableCell>
+                          <TableCell className="whitespace-pre-wrap break-all text-xs">
+                            {formatFieldValue(change.after)}
+                          </TableCell>
+                        </>
+                      )}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            ) : (
+              <p className="py-5 text-center text-xs text-muted">
+                该版本暂无字段差异
+              </p>
+            )}
+            {canRestore && detailRow ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                <span className="text-xs text-muted">
+                  {blockReason || '恢复会生成新版本，随后需重新验证连接。'}
+                </span>
+                <Button
+                  disabled={restoreMutation.isPending || Boolean(blockReason)}
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    setRestoreTarget({
+                      kind,
+                      objectId: detailObjectId,
+                      objectName: objectName(detailRow),
+                      revisionId: revisionId(detailRow),
+                    });
+                  }}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                >
+                  核对并恢复
+                </Button>
+              </div>
+            ) : null}
+          </div>
+        </SheetContent>
+      </Sheet>
+
       {/* 安全恢复确认弹窗 */}
       <Dialog
         onOpenChange={(open) => {
@@ -673,7 +873,7 @@ export function ConfigHistoryView() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              恢复对象 #{restoreTarget?.objectId} 到版本 #
+              恢复“{restoreTarget?.objectName}”到版本 #
               {restoreTarget?.revisionId}？
             </DialogTitle>
             <DialogDescription>

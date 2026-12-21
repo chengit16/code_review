@@ -4,11 +4,13 @@
   --color-bg: #f5f5f5;
   --color-background: #f5f5f5;
   --color-surface: #ffffff;
+  --color-surface-subtle: #fafafa;
   --color-card: #ffffff;
   --color-card-foreground: #262626;
   --color-popover: #ffffff;
   --color-popover-foreground: #262626;
-  --color-border: #e8e8e8;
+  --color-border: #f0f0f0;
+  --color-card-border: #ebedf0;
   --color-input: #d9d9d9;
   --color-ring: #1677ff;
   --color-foreground: #262626;
@@ -18,13 +20,25 @@
   --color-secondary-foreground: #262626;
   --color-muted: #666666;
   --color-muted-foreground: #666666;
+  --color-subtle: #8c8c8c;
+  --color-placeholder: #bfbfbf;
   --color-accent: #1677ff;
+  --color-accent-hover: #4096ff;
+  --color-accent-text: #0958d9;
+  --color-accent-soft: #e6f4ff;
+  --color-accent-border: #91caff;
   --color-accent-foreground: #ffffff;
   --color-danger: #cf1322;
+  --color-danger-soft: #fff2f0;
+  --color-danger-border: #ffccc7;
   --color-destructive: #ff4d4f;
   --color-destructive-foreground: #ffffff;
   --color-success: #389e0d;
+  --color-success-soft: #f6ffed;
+  --color-success-border: #b7eb8f;
   --color-warning: #ad6800;
+  --color-warning-soft: #fffbe6;
+  --color-warning-border: #ffe58f;
   --radius-card: 0.5rem;
 }
 
@@ -37,11 +51,13 @@
   --color-bg: #0b0d12;
   --color-background: #0b0d12;
   --color-surface: #12151c;
+  --color-surface-subtle: #161a23;
   --color-card: #12151c;
   --color-card-foreground: #e6e9ef;
   --color-popover: #161a23;
   --color-popover-foreground: #e6e9ef;
   --color-border: #232936;
+  --color-card-border: #232936;
   --color-input: #232936;
   --color-ring: #7c9cff;
   --color-foreground: #e6e9ef;
@@ -51,13 +67,25 @@
   --color-secondary-foreground: #e6e9ef;
   --color-muted: #98a1b3;
   --color-muted-foreground: #98a1b3;
+  --color-subtle: #7e8799;
+  --color-placeholder: #5a6375;
   --color-accent: #7c9cff;
+  --color-accent-hover: #96b1ff;
+  --color-accent-text: #a5bfff;
+  --color-accent-soft: rgb(124 156 255 / 14%);
+  --color-accent-border: rgb(124 156 255 / 35%);
   --color-accent-foreground: #0b0d12;
   --color-danger: #f87171;
+  --color-danger-soft: rgb(248 113 113 / 14%);
+  --color-danger-border: rgb(248 113 113 / 35%);
   --color-destructive: #ef4444;
   --color-destructive-foreground: #fef2f2;
   --color-success: #34d399;
+  --color-success-soft: rgb(52 211 153 / 14%);
+  --color-success-border: rgb(52 211 153 / 35%);
   --color-warning: #fbbf24;
+  --color-warning-soft: rgb(251 191 36 / 14%);
+  --color-warning-border: rgb(251 191 36 / 35%);
 }
 
 body {
@@ -66,4 +94,26 @@ body {
   font-family:
     "DM Sans", "Noto Sans SC", ui-sans-serif, system-ui, -apple-system,
     "Segoe UI", sans-serif;
+}
+
+/* 统一原生 select 箭头与边框观感，对齐 8781 的 AntD 下拉框样式 */
+select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--color-surface);
+  border-color: #d9d9d9;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+  background-size: 13px 13px;
+  padding-right: 1.85rem;
+}
+
+select:not([multiple]):focus {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+select:not([multiple]):hover:not(:disabled) {
+  border-color: #4096ff;
 }

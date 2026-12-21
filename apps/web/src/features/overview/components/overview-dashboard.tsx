@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ChevronDown, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Info, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
@@ -15,6 +15,8 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { IconAction } from '@/components/ui/icon-action';
+import { SegmentedNav } from '@/components/ui/segmented-nav';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -124,11 +126,11 @@ function formatDuration(seconds: number | null): string {
 
 const PUB_STATE_LABELS: Record<string, string> = {
   sent: '已发送',
-  failed: '发送失败',
-  queued: '排队中',
-  pending: '待处理',
+  pending: '待发送',
+  sending: '发送中',
+  failed: '发布失败',
   skipped: '已跳过',
-  superseded: '已失效',
+  unlinked: '无关联发布记录',
 };
 
 /** 项目总览支持质量与效率切换、URL 深链和明细下钻。 */
@@ -174,6 +176,10 @@ export function OverviewDashboard() {
   const [showMethodology, setShowMethodology] = useState(false);
   const [openMetricKey, setOpenMetricKey] = useState<string | null>(null);
   const [showDiagnosis, setShowDiagnosis] = useState(false);
+  const [diagnosisMode, setDiagnosisMode] = useState<'category' | 'project'>(
+    'category',
+  );
+  const [diagnosisPage, setDiagnosisPage] = useState(1);
   const [projectSort, setProjectSort] = useState<{
     field: (typeof FEEDBACK_SERIES)[number]['key'] | 'total';
     ascending: boolean;
@@ -240,13 +246,11 @@ export function OverviewDashboard() {
           count: overview.data.summary.notification_failed,
           href: '/jobs?view=notification_failed',
         },
-        {
-          label: '合并事件需要恢复',
-          count: overview.data.todo.events_attention,
-          href: '/events?status=needs_attention&actionable_only=true',
-        },
       ].filter((item) => item.count > 0)
     : [];
+
+  const workerStopped = health.data?.worker === 'stopped';
+  const runtimeWarning = workerStopped || runtimeAlerts.length > 0;
 
   const dashboard = effectiveness.data?.dashboard;
   const quality = effectiveness.data?.quality;
@@ -279,8 +283,35 @@ export function OverviewDashboard() {
   );
   const runRightMax = Math.max(250_000, ...runTrend.map((r) => r.tokens));
 
-  const comparisonRows =
-    repositoryId.length > 0
+  const projectRows = (quality?.projects ?? []).map((item) => ({
+    key: String(item.id),
+    label: item.name,
+    total: item.total,
+    helpful: item.helpful,
+    false_positive: item.false_positive,
+    ignored: item.ignored,
+    unmarked: item.unmarked,
+    projectId: item.id,
+  }));
+
+  const sortedProjects = [...projectRows].sort(
+    (a, b) =>
+      (a[projectSort.field] - b[projectSort.field]) *
+        (projectSort.ascending ? 1 : -1) || b.total - a.total,
+  );
+  const projectPageSize = 10;
+  const projectTotalPages = Math.max(
+    1,
+    Math.ceil(sortedProjects.length / projectPageSize),
+  );
+  const safeProjectPage = Math.min(projectPage, projectTotalPages);
+  const pagedProjects = sortedProjects.slice(
+    (safeProjectPage - 1) * projectPageSize,
+    safeProjectPage * projectPageSize,
+  );
+
+  const diagnosisRows =
+    diagnosisMode === 'category'
       ? (quality?.categories ?? []).map((item) => ({
           key: item.name,
           label: item.name,
@@ -289,35 +320,17 @@ export function OverviewDashboard() {
           false_positive: item.false_positive,
           ignored: item.ignored,
           unmarked: item.unmarked,
-          projectId: undefined as number | undefined,
-          category: item.name,
         }))
-      : (quality?.projects ?? []).map((item) => ({
-          key: String(item.id),
-          label: item.name,
-          total: item.total,
-          helpful: item.helpful,
-          false_positive: item.false_positive,
-          ignored: item.ignored,
-          unmarked: item.unmarked,
-          projectId: item.id,
-          category: undefined as string | undefined,
-        }));
-
-  const sortedComparison = [...comparisonRows].sort(
-    (a, b) =>
-      (a[projectSort.field] - b[projectSort.field]) *
-        (projectSort.ascending ? 1 : -1) || b.total - a.total,
-  );
-  const projectPageSize = 8;
-  const projectTotalPages = Math.max(
+      : projectRows;
+  const diagnosisPageSize = 5;
+  const diagnosisTotalPages = Math.max(
     1,
-    Math.ceil(sortedComparison.length / projectPageSize),
+    Math.ceil(diagnosisRows.length / diagnosisPageSize),
   );
-  const safeProjectPage = Math.min(projectPage, projectTotalPages);
-  const pagedComparison = sortedComparison.slice(
-    (safeProjectPage - 1) * projectPageSize,
-    safeProjectPage * projectPageSize,
+  const safeDiagnosisPage = Math.min(diagnosisPage, diagnosisTotalPages);
+  const pagedDiagnosis = diagnosisRows.slice(
+    (safeDiagnosisPage - 1) * diagnosisPageSize,
+    safeDiagnosisPage * diagnosisPageSize,
   );
   const maxTimingP90 = Math.max(
     1,
@@ -448,18 +461,17 @@ export function OverviewDashboard() {
             ))}
           </fieldset>
 
-          <Button
-            aria-label="刷新概览"
+          <IconAction
             disabled={isRefreshing}
+            hint="刷新概览"
+            icon={
+              <RefreshCw
+                className={cn('size-4', isRefreshing && 'animate-spin')}
+              />
+            }
+            label="刷新概览"
             onClick={() => void handleRefresh()}
-            size="icon"
-            variant="outline"
-            className="size-11 bg-surface"
-          >
-            <RefreshCw
-              className={cn('size-4', isRefreshing && 'animate-spin')}
-            />
-          </Button>
+          />
         </section>
       </div>
 
@@ -528,25 +540,55 @@ export function OverviewDashboard() {
 
       <section
         aria-label="全平台运行摘要"
-        className="flex min-h-12 flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-2 text-sm"
+        className={cn(
+          'flex min-h-12 flex-wrap items-center gap-3 rounded-lg border px-4 py-2 text-sm',
+          runtimeWarning
+            ? 'border-[#fde68a] bg-[#fffbeb] text-[#92400e]'
+            : 'border-border bg-surface text-foreground',
+        )}
       >
         <div className="flex items-center gap-2">
-          <Badge variant="secondary">全平台实时</Badge>
-          <strong className="text-xs font-semibold">Worker</strong>
-          <Badge
-            variant={
-              health.data?.worker === 'running' ? 'default' : 'secondary'
-            }
+          {runtimeWarning ? (
+            <AlertTriangle
+              aria-hidden="true"
+              className="size-[15px] shrink-0 text-[#d97706]"
+            />
+          ) : null}
+          <span
+            className={cn(
+              'text-xs font-medium',
+              runtimeWarning ? 'text-[#92400e]' : 'text-muted',
+            )}
           >
-            {health.data?.worker === 'running'
-              ? '运行中'
-              : (health.data?.worker ?? '检测中')}
-          </Badge>
+            全平台 · <strong className="font-semibold">Worker</strong>
+          </span>
+          {runtimeWarning ? (
+            <span className="text-xs font-semibold text-[#92400e]">
+              {health.data?.worker === 'running'
+                ? '运行中'
+                : workerStopped
+                  ? '未运行'
+                  : (health.data?.worker ?? '检测中')}
+            </span>
+          ) : (
+            <Badge
+              variant={
+                health.data?.worker === 'running' ? 'success' : 'secondary'
+              }
+            >
+              {health.data?.worker === 'running'
+                ? '运行中'
+                : (health.data?.worker ?? '检测中')}
+            </Badge>
+          )}
+          {workerStopped && !session.canEdit ? (
+            <span className="text-xs text-[#92400e]">· 请联系管理员检查</span>
+          ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2 border-border border-l pl-3 text-xs">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs sm:border-l sm:border-black/10 sm:pl-3.5">
           {overview.data?.activity ? (
             <Link
-              className="text-accent hover:underline"
+              className="text-accent-text hover:underline"
               href="/jobs?view=active"
             >
               排队 {overview.data.activity.queued} · 运行中{' '}
@@ -557,7 +599,7 @@ export function OverviewDashboard() {
           )}
           {runtimeAlerts.map((item) => (
             <Link
-              className="font-medium text-danger hover:underline"
+              className="font-medium text-accent-text hover:underline sm:border-l sm:border-black/10 sm:pl-3.5"
               href={item.href}
               key={item.label}
             >
@@ -569,14 +611,37 @@ export function OverviewDashboard() {
             <span className="text-danger">API 异常</span>
           ) : null}
         </div>
+        {workerStopped && session.canEdit ? (
+          <Link
+            className="ml-auto text-xs font-medium text-accent-text hover:underline"
+            href="/operations?tab=runtime"
+          >
+            查看运行监控 →
+          </Link>
+        ) : null}
       </section>
 
-      {/* 5 项核心比率 + 失败任务横幅 + 双维切换 */}
+      {/* 失败任务横幅 + 5 项核心比率 + 双维下划线切换 */}
       {dashboard ? (
         <div className="space-y-4">
+          {failureCount > 0 ? (
+            <button
+              className="flex w-full items-center justify-between rounded-lg border border-danger-border bg-danger-soft px-4 py-3 text-left text-sm transition hover:opacity-90"
+              onClick={() => openFailureDrawer('job')}
+              type="button"
+            >
+              <strong className="text-danger">
+                {failureCount.toLocaleString('zh-CN')} 个评审任务失败
+              </strong>
+              <span className="text-xs font-medium text-danger">
+                查看异常任务 ›
+              </span>
+            </button>
+          ) : null}
+
           <section
             aria-label="项目核心指标"
-            className="grid grid-cols-6 gap-px overflow-hidden rounded-lg border border-border bg-border lg:grid-cols-5"
+            className="grid grid-cols-6 gap-px overflow-hidden rounded-xl border border-card-border bg-card-border lg:grid-cols-5"
           >
             {DASHBOARD_METRICS.map(({ key, label, basis }) => {
               const ratio = dashboard.current[key];
@@ -589,18 +654,24 @@ export function OverviewDashboard() {
               return (
                 <div
                   className={cn(
-                    'relative col-span-2 bg-surface px-2 py-2 lg:col-span-1 lg:px-[18px] lg:py-4',
+                    'relative col-span-2 bg-surface px-2.5 py-2.5 lg:col-span-1 lg:px-5 lg:py-[18px]',
                     (key === 'feedback' || key === 'coverage') &&
                       'col-span-3 lg:col-span-1',
                   )}
                   key={key}
                 >
                   <div className="space-y-0.5 pb-1">
-                    <div className="text-xs text-muted sm:text-sm">{label}</div>
+                    <div className="flex items-center gap-[5px] text-xs text-muted sm:text-sm">
+                      <span>{label}</span>
+                      <Info
+                        aria-hidden="true"
+                        className="size-[13px] shrink-0 text-[#b0b6bf]"
+                      />
+                    </div>
                     <button
                       aria-expanded={isOpen}
                       aria-label={`查看${label}口径与明细`}
-                      className="rounded text-left text-2xl font-bold tracking-tight hover:text-accent sm:text-3xl"
+                      className="rounded text-left text-2xl font-bold tracking-tight tabular-nums hover:text-accent sm:text-3xl"
                       onClick={() =>
                         setOpenMetricKey((cur) => (cur === key ? null : key))
                       }
@@ -634,7 +705,7 @@ export function OverviewDashboard() {
                       </button>
                     ) : null}
                     {isOpen ? (
-                      <div className="mt-2 space-y-1 rounded-lg border border-border bg-secondary/25 p-2 text-[11px] text-muted">
+                      <div className="mt-2 space-y-1 rounded-lg border border-border bg-surface-subtle p-2 text-[11px] text-muted">
                         <p className="text-foreground">{basis}</p>
                         <p>
                           本期 {ratio.numerator} / {ratio.denominator}
@@ -663,58 +734,48 @@ export function OverviewDashboard() {
             })}
           </section>
 
-          {failureCount > 0 ? (
-            <button
-              className="flex w-full items-center justify-between rounded-lg border border-danger/30 bg-danger/5 px-4 py-3 text-left text-sm transition hover:bg-danger/10"
-              onClick={() => openFailureDrawer('job')}
-              type="button"
-            >
-              <strong className="text-danger">
-                {failureCount.toLocaleString('zh-CN')} 个评审任务失败
-              </strong>
-              <span className="text-xs font-medium text-danger">
-                查看异常任务 ›
-              </span>
-            </button>
-          ) : null}
-
-          <fieldset
+          <div
             aria-label="总览分析维度"
-            className="inline-flex rounded-md bg-secondary p-1"
+            className="flex items-center gap-6 border-b border-[#eaecef]"
+            role="tablist"
           >
             <button
+              aria-selected={panelView === 'quality'}
               className={cn(
-                'rounded px-3 py-2 text-sm transition-colors',
+                '-mb-px border-b-2 pb-2.5 text-sm transition-colors',
                 panelView === 'quality'
-                  ? 'bg-surface text-foreground shadow-sm'
-                  : 'text-muted hover:text-foreground',
+                  ? 'border-accent font-semibold text-accent'
+                  : 'border-transparent font-medium text-muted hover:text-foreground',
               )}
               onClick={() =>
                 updateParams((next) => {
                   next.delete('panel');
                 })
               }
+              role="tab"
               type="button"
             >
               质量与反馈
             </button>
             <button
+              aria-selected={panelView === 'efficiency'}
               className={cn(
-                'rounded px-3 py-2 text-sm transition-colors',
+                '-mb-px border-b-2 pb-2.5 text-sm transition-colors',
                 panelView === 'efficiency'
-                  ? 'bg-surface text-foreground shadow-sm'
-                  : 'text-muted hover:text-foreground',
+                  ? 'border-accent font-semibold text-accent'
+                  : 'border-transparent font-medium text-muted hover:text-foreground',
               )}
               onClick={() =>
                 updateParams((next) => {
                   next.set('panel', 'efficiency');
                 })
               }
+              role="tab"
               type="button"
             >
               效率与覆盖
             </button>
-          </fieldset>
+          </div>
         </div>
       ) : null}
 
@@ -749,49 +810,67 @@ export function OverviewDashboard() {
           {panelView === 'quality' ? (
             <>
               {qualityCounts ? (
-                <div className="grid gap-4 xl:grid-cols-2">
-                  <Card className="rounded-lg p-0">
-                    <CardHeader className="flex flex-row items-center justify-between border-b border-border px-4 py-2">
+                <div className="grid gap-4 lg:grid-cols-2">
+                  <Card className="min-w-0 rounded-xl border-card-border p-0">
+                    <CardHeader className="flex flex-row items-center justify-between border-b border-border px-5 py-3.5">
                       <CardTitle className="text-base">评审反馈</CardTitle>
-                      <Button
-                        onClick={() => openSampleDrawer({})}
-                        size="sm"
-                        variant="ghost"
-                        className="text-accent"
-                      >
-                        查看全部 ›
-                      </Button>
                     </CardHeader>
-                    <CardContent className="grid grid-cols-[minmax(6rem,2fr)_3fr] items-center gap-3 px-3 py-4 sm:grid-cols-[minmax(9rem,2fr)_3fr] sm:px-4">
+                    <CardContent className="grid grid-cols-[minmax(6rem,2fr)_3fr] items-center gap-4 px-4 py-5 sm:grid-cols-[minmax(9rem,2fr)_3fr] sm:px-5">
                       <div
-                        className="mx-auto grid size-full max-w-32 aspect-square place-items-center rounded-full sm:size-36 sm:max-w-none"
+                        className="mx-auto grid aspect-square w-full max-w-[146px] place-items-center rounded-full p-[10%]"
                         style={{
-                          background: `conic-gradient(#216f55 ${processedShare}%, color-mix(in srgb, var(--color-accent) 22%, var(--color-surface)) 0)`,
+                          background: `conic-gradient(#247357 ${processedShare}%, #cfe3fb 0)`,
                         }}
                       >
-                        <div className="grid size-[73%] content-center rounded-full bg-surface text-center">
-                          <strong className="text-sm sm:text-xl">
+                        <div className="grid size-full content-center rounded-full bg-surface text-center">
+                          <strong className="text-sm tabular-nums sm:text-xl">
                             {processedCount} / {qualityCounts.total}
                           </strong>
                           <span className="text-xs text-muted">已处理</span>
                         </div>
                       </div>
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         {projectColumns
                           .filter((column) => column.key !== 'total')
                           .map((series) => {
                             const count = qualityCounts[series.key];
-                            const share = qualityCounts.total
-                              ? `${((count / qualityCounts.total) * 100).toFixed(1)}%`
-                              : '—';
+                            const share =
+                              count > 0 && qualityCounts.total
+                                ? `${((count / qualityCounts.total) * 100).toFixed(1)}%`
+                                : '';
+                            if (series.key === 'unmarked') {
+                              return count > 0 ? (
+                                <button
+                                  className="flex w-full items-center gap-2 rounded px-1.5 py-1.5 text-left text-sm hover:bg-surface-subtle"
+                                  key={series.key}
+                                  onClick={() =>
+                                    openSampleDrawer({ feedback: 'unmarked' })
+                                  }
+                                  type="button"
+                                >
+                                  <span className="size-2 rounded-full bg-[#1677ff]" />
+                                  <span>{series.label}</span>
+                                  <strong className="ml-auto text-accent tabular-nums">
+                                    {count.toLocaleString('zh-CN')} 条待反馈 ›
+                                  </strong>
+                                </button>
+                              ) : (
+                                <div
+                                  className="flex w-full items-center gap-2 px-1.5 py-1.5 text-sm"
+                                  key={series.key}
+                                >
+                                  <span className="size-2 rounded-full bg-[#1677ff]" />
+                                  <span>{series.label}</span>
+                                  <strong className="ml-auto tabular-nums">
+                                    0
+                                  </strong>
+                                </div>
+                              );
+                            }
                             return (
-                              <button
-                                className="flex w-full items-center gap-2 rounded px-1 py-1.5 text-left text-sm hover:bg-secondary"
+                              <div
+                                className="flex w-full items-center gap-2 px-1.5 py-1.5 text-sm"
                                 key={series.key}
-                                onClick={() =>
-                                  openSampleDrawer({ feedback: series.key })
-                                }
-                                type="button"
                               >
                                 <span
                                   className={cn(
@@ -799,25 +878,27 @@ export function OverviewDashboard() {
                                     series.barClass,
                                   )}
                                 />
-                                {series.label}
-                                <strong className="ml-auto text-accent">
-                                  {count}
+                                <span>{series.label}</span>
+                                <strong className="ml-auto tabular-nums">
+                                  {count.toLocaleString('zh-CN')}
                                 </strong>
-                                <span className="min-w-10 text-right text-xs text-muted">
-                                  {share}
-                                </span>
-                              </button>
+                                {share ? (
+                                  <span className="min-w-11 text-right text-xs text-muted tabular-nums">
+                                    {share}
+                                  </span>
+                                ) : null}
+                              </div>
                             );
                           })}
                       </div>
                     </CardContent>
                   </Card>
-                  <Card className="rounded-lg p-0">
-                    <CardHeader className="border-b border-border px-5 py-4">
+                  <Card className="min-w-0 rounded-xl border-card-border p-0">
+                    <CardHeader className="border-b border-border px-5 py-3.5">
                       <CardTitle className="text-base">反馈趋势</CardTitle>
                     </CardHeader>
-                    <CardContent className="space-y-3 px-4 py-3">
-                      <FeedbackTrend days={days} rows={trendRows} />
+                    <CardContent className="space-y-3 px-5 py-4">
+                      <FeedbackTrend compact days={days} rows={trendRows} />
 
                       <button
                         aria-expanded={showMethodology}
@@ -850,26 +931,24 @@ export function OverviewDashboard() {
                 </div>
               ) : null}
 
-              {sortedComparison.length > 0 || pendingSeverity !== undefined ? (
+              {sortedProjects.length > 0 || pendingSeverity !== undefined ? (
                 <div className="grid gap-4 lg:grid-cols-2">
-                  <Card className="rounded-lg p-0 lg:col-span-2">
-                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-                      <CardTitle className="text-base">
-                        {repositoryId ? '按发现类别查看' : '按项目查看'}
-                      </CardTitle>
+                  <Card className="min-w-0 rounded-xl border-card-border p-0 lg:col-span-2">
+                    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-3.5">
+                      <CardTitle className="text-base">按项目查看</CardTitle>
                       <span className="text-xs text-muted">近 {days} 天</span>
                     </CardHeader>
-                    <CardContent className="space-y-3">
-                      {sortedComparison.length === 0 ? (
+                    <CardContent className="space-y-3 p-4">
+                      {sortedProjects.length === 0 ? (
                         <p className="text-sm text-muted">本期暂无有效发现。</p>
                       ) : (
                         <>
                           <div className="overflow-x-auto">
-                            <Table>
+                            <Table className="min-w-[600px] table-fixed">
                               <TableHeader>
-                                <TableRow className="bg-secondary">
-                                  <TableHead>
-                                    {repositoryId ? '类别' : '项目'}
+                                <TableRow>
+                                  <TableHead className="w-[26%] sm:w-[30%]">
+                                    项目
                                   </TableHead>
                                   {projectColumns.map((column) => (
                                     <TableHead
@@ -880,7 +959,7 @@ export function OverviewDashboard() {
                                             : 'descending'
                                           : undefined
                                       }
-                                      className="text-right"
+                                      className="w-[14%] text-right"
                                       key={column.key}
                                     >
                                       <button
@@ -915,47 +994,43 @@ export function OverviewDashboard() {
                                 </TableRow>
                               </TableHeader>
                               <TableBody>
-                                {pagedComparison.map((row) => (
+                                {pagedProjects.map((row) => (
                                   <TableRow key={row.key}>
-                                    <TableCell className="font-medium">
-                                      {row.projectId !== undefined ? (
-                                        <button
-                                          className="text-left text-accent hover:underline"
-                                          onClick={() =>
-                                            updateParams((next) => {
-                                              next.set(
-                                                'repository_id',
-                                                String(row.projectId),
-                                              );
-                                            })
-                                          }
-                                          type="button"
-                                        >
-                                          {row.label}
-                                        </button>
-                                      ) : (
-                                        row.label
-                                      )}
+                                    <TableCell className="truncate font-medium">
+                                      <button
+                                        className="max-w-full truncate text-left text-accent hover:underline"
+                                        onClick={() =>
+                                          updateParams((next) => {
+                                            next.set(
+                                              'repository_id',
+                                              String(row.projectId),
+                                            );
+                                          })
+                                        }
+                                        title={row.label}
+                                        type="button"
+                                      >
+                                        {row.label}
+                                      </button>
                                     </TableCell>
                                     {projectColumns.map((column) => (
                                       <TableCell
-                                        className="text-right"
+                                        className="text-right tabular-nums"
                                         key={column.key}
                                       >
-                                        {column.key !== 'total' &&
-                                        row[column.key] > 0 ? (
+                                        {column.key === 'unmarked' &&
+                                        row.unmarked > 0 ? (
                                           <button
-                                            className="text-accent hover:underline"
+                                            className="font-medium text-accent hover:underline"
                                             onClick={() =>
                                               openSampleDrawer({
-                                                feedback: column.key,
+                                                feedback: 'unmarked',
                                                 repositoryId: row.projectId,
-                                                category: row.category,
                                               })
                                             }
                                             type="button"
                                           >
-                                            {row[column.key]}
+                                            {row.unmarked}
                                           </button>
                                         ) : (
                                           row[column.key]
@@ -1003,7 +1078,7 @@ export function OverviewDashboard() {
                   </Card>
 
                   {pendingSeverity ? (
-                    <Card>
+                    <Card className="rounded-xl border-card-border">
                       <CardHeader>
                         <CardTitle className="text-base">
                           待反馈严重级别
@@ -1016,19 +1091,10 @@ export function OverviewDashboard() {
                           return (
                             <div className="space-y-1" key={level.key}>
                               <div className="flex items-center justify-between text-xs">
-                                <button
-                                  className="hover:text-accent hover:underline"
-                                  onClick={() =>
-                                    openSampleDrawer({
-                                      feedback: 'unmarked',
-                                      severity: level.key,
-                                    })
-                                  }
-                                  type="button"
-                                >
-                                  {level.label}
-                                </button>
-                                <strong>{count}</strong>
+                                <span>{level.label}</span>
+                                <strong className="tabular-nums">
+                                  {count}
+                                </strong>
                               </div>
                               <div className="h-2 overflow-hidden rounded-full bg-bg">
                                 <div
@@ -1050,81 +1116,104 @@ export function OverviewDashboard() {
                 </div>
               ) : null}
 
-              {/* 可折叠「问题诊断」（8 列优化方向表：按类别/按项目） */}
-              {sortedComparison.length > 0 ? (
-                <Card className="rounded-lg bg-secondary p-4">
+              {/* 可折叠「问题诊断」（按类别 / 按项目，固定 7 列均分宽度） */}
+              {(quality?.categories?.length ?? 0) > 0 ||
+              sortedProjects.length > 0 ? (
+                <Card className="rounded-xl border-card-border bg-surface p-4">
                   <CardHeader className={showDiagnosis ? 'pb-3' : 'pb-0'}>
-                    <button
-                      aria-expanded={showDiagnosis}
-                      className="flex w-full items-center gap-2 text-left"
-                      onClick={() => setShowDiagnosis((v) => !v)}
-                      type="button"
-                    >
-                      <ChevronDown
-                        className={cn(
-                          'size-4 text-muted transition-transform',
-                          !showDiagnosis && '-rotate-90',
-                        )}
-                      />
-                      问题诊断
-                    </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        aria-expanded={showDiagnosis}
+                        className="flex items-center gap-2 text-left text-base font-semibold"
+                        onClick={() => setShowDiagnosis((v) => !v)}
+                        type="button"
+                      >
+                        <ChevronDown
+                          className={cn(
+                            'size-4 text-muted transition-transform',
+                            !showDiagnosis && '-rotate-90',
+                          )}
+                        />
+                        问题诊断
+                      </button>
+                      {showDiagnosis ? (
+                        <SegmentedNav
+                          ariaLabel="优化方向分组"
+                          items={[
+                            { value: 'category', label: '按类别' },
+                            { value: 'project', label: '按项目' },
+                          ]}
+                          onChange={(next) => {
+                            setDiagnosisMode(
+                              next === 'project' ? 'project' : 'category',
+                            );
+                            setDiagnosisPage(1);
+                          }}
+                          size="sm"
+                          value={diagnosisMode}
+                        />
+                      ) : null}
+                    </div>
                   </CardHeader>
                   {showDiagnosis ? (
-                    <CardContent className="overflow-x-auto">
-                      <Table>
+                    <CardContent className="space-y-3 overflow-x-auto">
+                      <Table className="min-w-[640px] table-fixed">
                         <TableHeader>
                           <TableRow>
-                            <TableHead>
-                              {repositoryId ? '类别' : '项目'}
+                            <TableHead className="w-[22%]">
+                              {diagnosisMode === 'category' ? '类别' : '项目'}
                             </TableHead>
-                            <TableHead className="text-right">
-                              有效发现
+                            <TableHead className="w-[13%] text-right">
+                              发现
                             </TableHead>
-                            <TableHead className="text-right">已采纳</TableHead>
-                            <TableHead className="text-right">误报</TableHead>
-                            <TableHead className="text-right">
+                            <TableHead className="w-[13%] text-right">
+                              已采纳
+                            </TableHead>
+                            <TableHead className="w-[13%] text-right">
+                              误报
+                            </TableHead>
+                            <TableHead className="w-[13%] text-right">
                               暂不处理
                             </TableHead>
-                            <TableHead className="text-right">待反馈</TableHead>
-                            <TableHead className="text-right">有效率</TableHead>
-                            <TableHead className="text-right">误报率</TableHead>
+                            <TableHead className="w-[13%] text-right">
+                              未评价
+                            </TableHead>
+                            <TableHead className="w-[13%] text-right">
+                              误报占比
+                            </TableHead>
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {sortedComparison.map((row) => {
+                          {pagedDiagnosis.map((row) => {
                             const judged = row.helpful + row.false_positive;
-                            const helpfulPct =
-                              judged > 0
-                                ? `${((row.helpful / judged) * 100).toFixed(1)}%`
-                                : '—';
                             const fpPct =
-                              judged > 0
+                              judged >= 5
                                 ? `${((row.false_positive / judged) * 100).toFixed(1)}%`
                                 : '—';
                             return (
                               <TableRow key={`diag-${row.key}`}>
-                                <TableCell className="font-medium text-xs">
+                                <TableCell
+                                  className="truncate text-xs font-medium"
+                                  title={row.label}
+                                >
                                   {row.label}
                                 </TableCell>
-                                <TableCell className="text-right text-xs">
+                                <TableCell className="text-right text-xs tabular-nums">
                                   {row.total}
                                 </TableCell>
-                                <TableCell className="text-right text-xs text-success">
+                                <TableCell className="text-right text-xs text-success tabular-nums">
                                   {row.helpful}
                                 </TableCell>
-                                <TableCell className="text-right text-xs text-danger">
+                                <TableCell className="text-right text-xs text-danger tabular-nums">
                                   {row.false_positive}
                                 </TableCell>
-                                <TableCell className="text-right text-xs text-muted">
+                                <TableCell className="text-right text-xs text-muted tabular-nums">
                                   {row.ignored}
                                 </TableCell>
-                                <TableCell className="text-right text-xs text-warning">
+                                <TableCell className="text-right text-xs text-warning tabular-nums">
                                   {row.unmarked}
                                 </TableCell>
-                                <TableCell className="text-right text-xs">
-                                  {helpfulPct}
-                                </TableCell>
-                                <TableCell className="text-right text-xs">
+                                <TableCell className="text-right text-xs tabular-nums">
                                   {fpPct}
                                 </TableCell>
                               </TableRow>
@@ -1132,6 +1221,35 @@ export function OverviewDashboard() {
                           })}
                         </TableBody>
                       </Table>
+                      {diagnosisTotalPages > 1 ? (
+                        <div className="flex items-center justify-end gap-2 text-xs text-muted">
+                          <span>
+                            第 {safeDiagnosisPage} / {diagnosisTotalPages} 页
+                          </span>
+                          <Button
+                            disabled={safeDiagnosisPage <= 1}
+                            onClick={() =>
+                              setDiagnosisPage((p) => Math.max(1, p - 1))
+                            }
+                            size="sm"
+                            variant="outline"
+                          >
+                            上一页
+                          </Button>
+                          <Button
+                            disabled={safeDiagnosisPage >= diagnosisTotalPages}
+                            onClick={() =>
+                              setDiagnosisPage((p) =>
+                                Math.min(diagnosisTotalPages, p + 1),
+                              )
+                            }
+                            size="sm"
+                            variant="outline"
+                          >
+                            下一页
+                          </Button>
+                        </div>
+                      ) : null}
                     </CardContent>
                   ) : null}
                 </Card>

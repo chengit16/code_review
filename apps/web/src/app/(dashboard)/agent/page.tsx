@@ -14,9 +14,6 @@ export default async function AgentPage({
 
   return (
     <main>
-      <h1 className="min-h-[56px] border-b border-border pb-5 text-2xl font-bold tracking-tight">
-        自建 Agent
-      </h1>
       <Suspense fallback={<Skeleton className="h-96 w-full" />}>
         <AgentCenterTabs />
       </Suspense>

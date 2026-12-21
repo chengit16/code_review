@@ -1,6 +1,7 @@
 'use client';
 
 import { usePathname, useSearchParams } from 'next/navigation';
+import { useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AgentCapabilitiesTab } from './agent-capabilities-tab';
@@ -15,6 +16,7 @@ export function AgentCenterTabs() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const session = useWorkspaceSession();
+  const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
 
   const section = searchParams.get('tab') ?? searchParams.get('agent_section');
   const rawTab =
@@ -39,6 +41,10 @@ export function AgentCenterTabs() {
 
   return (
     <Tabs onValueChange={handleTabChange} value={activeTab}>
+      <div className="mb-4 flex min-h-[70px] flex-wrap items-start justify-between gap-3 border-b border-border pb-5">
+        <h1 className="text-2xl font-bold tracking-tight">自建 Agent</h1>
+        <div className="flex items-center gap-2" ref={setActionHost} />
+      </div>
       <TabsList
         className="gap-x-3 [&>button]:h-9 [&>button]:px-0 [&>button]:py-0 [&>button]:text-xs"
         variant="underline"
@@ -55,7 +61,7 @@ export function AgentCenterTabs() {
       </TabsList>
 
       <TabsContent className="mt-4" value="schemes">
-        <AgentSchemesTab canEdit={session.canEdit} />
+        <AgentSchemesTab actionHost={actionHost} canEdit={session.canEdit} />
       </TabsContent>
       <TabsContent className="mt-4" value="capabilities">
         <AgentCapabilitiesTab canEdit={session.canEdit} />

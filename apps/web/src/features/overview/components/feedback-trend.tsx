@@ -14,10 +14,30 @@ import {
 import { cn } from '@/lib/utils';
 
 export const FEEDBACK_SERIES = [
-  { key: 'helpful', label: '已采纳', barClass: 'bg-[#216f55]' },
-  { key: 'false_positive', label: '误报', barClass: 'bg-[#d11227]' },
-  { key: 'ignored', label: '暂不处理', barClass: 'bg-[#687587]' },
-  { key: 'unmarked', label: '未评价', barClass: 'bg-accent' },
+  {
+    key: 'helpful',
+    label: '已采纳',
+    barClass: 'bg-[#247357]',
+    stroke: '#247357',
+  },
+  {
+    key: 'false_positive',
+    label: '误报',
+    barClass: 'bg-[#d11227]',
+    stroke: '#d11227',
+  },
+  {
+    key: 'ignored',
+    label: '暂不处理',
+    barClass: 'bg-[#687587]',
+    stroke: '#687587',
+  },
+  {
+    key: 'unmarked',
+    label: '未评价',
+    barClass: 'bg-[#1677ff]',
+    stroke: '#1677ff',
+  },
 ] as const;
 
 type SeriesKey = (typeof FEEDBACK_SERIES)[number]['key'];
@@ -58,9 +78,11 @@ function periodLabel(bucket: TrendBucket) {
 export function FeedbackTrend({
   days,
   rows,
+  compact = false,
 }: {
   days: number;
   rows: TrendRow[];
+  compact?: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [active, setActive] = useState<{
@@ -75,7 +97,17 @@ export function FeedbackTrend({
     1,
     ...buckets.flatMap((row) => FEEDBACK_SERIES.map(({ key }) => row[key])),
   );
-  const step = Math.max(1, Math.ceil(peak / 4));
+  const tickCount = compact ? Math.min(4, Math.max(2, peak)) : 4;
+  const step = Math.max(1, Math.ceil(peak / tickCount));
+  const axisMax = step * tickCount;
+  const ticks = Array.from({ length: tickCount + 1 }, (_, i) => tickCount - i);
+  const visibleSeries = compact
+    ? FEEDBACK_SERIES.filter(({ key }) =>
+        buckets.some((bucket) => bucket[key] > 0),
+      )
+    : FEEDBACK_SERIES;
+  const legendSeries =
+    visibleSeries.length > 0 ? visibleSeries : FEEDBACK_SERIES;
 
   useEffect(() => {
     if (!active) return;
@@ -123,7 +155,7 @@ export function FeedbackTrend({
         </Button>
       </div>
       <div className="flex flex-wrap gap-4 text-xs">
-        {FEEDBACK_SERIES.map(({ key, label, barClass }) => (
+        {legendSeries.map(({ key, label, barClass }) => (
           <span className="flex items-center gap-1.5" key={key}>
             <span className={cn('size-2.5 rounded-sm', barClass)} />
             {label}
@@ -139,32 +171,70 @@ export function FeedbackTrend({
           className="overflow-x-auto"
         >
           <span className="sr-only" id={`${tooltipId}-axis`}>
-            反馈数量，纵轴 0 至 {step * 4} 条
+            反馈数量，纵轴 0 至 {axisMax} 条
           </span>
           <div
-            className="grid h-40 grid-cols-[34px_1fr] pb-5 text-[10px] text-muted"
-            style={{ minWidth: `${buckets.length * 32 + 34}px` }}
+            className={cn(
+              'grid grid-cols-[34px_1fr] pt-2 pb-5 text-[10px] text-muted',
+              compact ? 'h-[136px]' : 'h-40',
+            )}
+            style={{
+              minWidth: `${buckets.length * (compact ? 27 : 32) + 34}px`,
+            }}
           >
             <div aria-hidden="true" className="relative mr-2 text-right">
-              {[4, 3, 2, 1, 0].map((tick) => (
+              {ticks.map((tick, index) => (
                 <span
-                  className="absolute right-0 -translate-y-1/2"
+                  className="absolute right-0 -translate-y-1/2 tabular-nums"
                   key={tick}
-                  style={{ top: `${(4 - tick) * 25}%` }}
+                  style={{ top: `${(index / tickCount) * 100}%` }}
                 >
                   {tick * step}
                 </span>
               ))}
             </div>
             <div className="relative flex min-w-0">
-              {[0, 1, 2, 3, 4].map((tick) => (
+              {ticks.map((tick, index) => (
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-x-0 border-t border-border"
                   key={tick}
-                  style={{ top: `${tick * 25}%` }}
+                  style={{ top: `${(index / tickCount) * 100}%` }}
                 />
               ))}
+              {compact ? (
+                <svg
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 size-full overflow-visible"
+                  preserveAspectRatio="none"
+                  viewBox="0 0 1000 100"
+                >
+                  {legendSeries.map(({ key, stroke }) => {
+                    const points = buckets
+                      .map((bucket, idx) => {
+                        const x =
+                          buckets.length === 1
+                            ? 500
+                            : ((idx + 0.5) / buckets.length) * 1000;
+                        const y = 100 - (bucket[key] / axisMax) * 100;
+                        return `${x},${y}`;
+                      })
+                      .join(' ');
+                    return (
+                      <polyline
+                        fill="none"
+                        key={key}
+                        points={points}
+                        stroke={stroke}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="2"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    );
+                  })}
+                </svg>
+              ) : null}
               {buckets.map((bucket, index) => {
                 const label = periodLabel(bucket);
                 const showLabel =
@@ -181,7 +251,10 @@ export function FeedbackTrend({
                         : undefined
                     }
                     aria-label={`查看 ${label} 反馈数据`}
-                    className="relative flex min-w-8 flex-1 items-end justify-center gap-px hover:bg-secondary/45"
+                    className={cn(
+                      'relative flex flex-1 items-end justify-center gap-px hover:bg-secondary/45',
+                      compact ? 'min-w-[27px]' : 'min-w-8',
+                    )}
                     key={bucket.start}
                     onBlur={() => setActive(null)}
                     onClick={(event) => showBucket(bucket, event.currentTarget)}
@@ -192,16 +265,18 @@ export function FeedbackTrend({
                     onPointerLeave={() => setActive(null)}
                     type="button"
                   >
-                    {FEEDBACK_SERIES.map(({ key, barClass }) => (
-                      <span
-                        aria-hidden="true"
-                        className={cn('w-[6px] rounded-t-sm', barClass)}
-                        key={key}
-                        style={{
-                          height: `${(bucket[key] / (step * 4)) * 100}%`,
-                        }}
-                      />
-                    ))}
+                    {!compact
+                      ? FEEDBACK_SERIES.map(({ key, barClass }) => (
+                          <span
+                            aria-hidden="true"
+                            className={cn('w-[6px] rounded-t-sm', barClass)}
+                            key={key}
+                            style={{
+                              height: `${(bucket[key] / axisMax) * 100}%`,
+                            }}
+                          />
+                        ))
+                      : null}
                     {showLabel ? (
                       <span
                         aria-hidden="true"

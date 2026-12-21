@@ -107,12 +107,8 @@ describe('RepositoriesTable', () => {
 
     const row = await screen.findByRole('row', { name: /open-code-review/ });
     expect(within(row).getByText('open-code-review')).toBeInTheDocument();
-    expect(
-      within(row).getByTitle('seakoi/open-code-review'),
-    ).toBeInTheDocument();
-    expect(
-      await within(row).findByRole('button', { name: '已验证' }),
-    ).toBeInTheDocument();
+    expect(within(row).getByText('main')).toBeInTheDocument();
+    expect(await within(row).findByText('已验证')).toBeInTheDocument();
     expect(
       await screen.findByText('https://ocr.internal/webhooks/gitlab'),
     ).toBeInTheDocument();

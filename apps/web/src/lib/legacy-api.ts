@@ -180,8 +180,13 @@ export async function legacyUploadFormData<T>(
 export async function legacyUploadBinary<T>(
   path: string,
   file: File,
+  signal?: AbortSignal,
 ): Promise<T> {
   const normalized = path.startsWith('/') ? path : `/${path}`;
+  const timeoutSignal = AbortSignal.timeout(30_000);
+  const combinedSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal;
   const response = await fetch(`${LEGACY_API_BASE_URL}${normalized}`, {
     method: 'POST',
     headers: buildLegacyHeaders({
@@ -190,7 +195,7 @@ export async function legacyUploadBinary<T>(
     }),
     body: file,
     credentials: 'include',
-    signal: AbortSignal.timeout(30_000),
+    signal: combinedSignal,
   });
   if (!response.ok) {
     let detail = `上传失败（HTTP ${response.status}）`;

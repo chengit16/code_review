@@ -53,14 +53,46 @@ export interface JobRecoveryPanelProps {
   sourceAttempt: number;
   canOperate: boolean;
   canEdit: boolean;
+  coverage?: Record<string, unknown> | null;
+  activeRecoveryId?: number | null;
+  isPartial?: boolean;
 }
 
-/** 失败文件补审与额度管理面板：支持额度调整（乐观锁）、幂等发起补审、历史取消与通知重发。 */
+interface CoverageReasonRow {
+  path: string;
+  classification: string;
+  reason: string;
+}
+
+function normalizeCoverageEntries(raw: unknown): CoverageReasonRow[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    if (typeof item === 'string') {
+      return { path: item, classification: '未提供', reason: '未提供' };
+    }
+    if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      return {
+        path: String(rec.path ?? rec.item_id ?? rec.file ?? '未提供'),
+        classification: String(
+          rec.classification ?? rec.category ?? rec.kind ?? '未提供',
+        ),
+        reason: String(rec.reason ?? rec.message ?? rec.error ?? '未提供'),
+      };
+    }
+    return { path: '未提供', classification: '未提供', reason: '未提供' };
+  });
+}
+
+/** 失败文件补审与额度管理面板：支持覆盖失败/豁免原因展示、额度调整（乐观锁）、幂等发起补审与历史折叠。 */
 export function JobRecoveryPanel({
   jobId,
   sourceAttempt,
   canOperate,
   canEdit,
+  coverage = null,
+  activeRecoveryId = null,
+  isPartial = false,
 }: JobRecoveryPanelProps) {
   const eligibilityQuery = useQuery(reviewJobRecoveryEligibilityQuery(jobId));
   const recoveriesQuery = useQuery(reviewJobRecoveriesQuery(jobId));
@@ -91,6 +123,19 @@ export function JobRecoveryPanel({
     : Array.isArray(eligibility?.failed_files)
       ? (eligibility.failed_files as string[])
       : [];
+  const coverageFailed = normalizeCoverageEntries(coverage?.failed);
+  const coverageWaived = normalizeCoverageEntries(coverage?.waived);
+  const displayFailedRows: CoverageReasonRow[] =
+    coverageFailed.length > 0
+      ? coverageFailed
+      : failedFiles.map((path) => ({
+          path,
+          classification: '未提供',
+          reason: '未提供',
+        }));
+  const remainingCount = Number(
+    eligibility?.remaining_count ?? displayFailedRows.length,
+  );
   const budgetObj =
     eligibility?.budget && typeof eligibility.budget === 'object'
       ? (eligibility.budget as Record<string, unknown>)
@@ -105,6 +150,10 @@ export function JobRecoveryPanel({
   const currentMaxTotalTokens = Number(
     budgetObj?.max_total_tokens ?? eligibility?.max_total_tokens ?? 300000,
   );
+  const remainingBatches =
+    typeof budgetObj?.remaining_batches === 'number'
+      ? budgetObj.remaining_batches
+      : Math.max(0, currentMaxBatches - recoveries.length);
   const reasonCode =
     typeof eligibility?.reason_code === 'string' ? eligibility.reason_code : '';
   const ineligibleReason =
@@ -165,7 +214,13 @@ export function JobRecoveryPanel({
     }
   }
 
-  if (!eligibility && recoveries.length === 0 && deliveries.length === 0) {
+  if (
+    !eligibility &&
+    recoveries.length === 0 &&
+    deliveries.length === 0 &&
+    displayFailedRows.length === 0 &&
+    coverageWaived.length === 0
+  ) {
     return null;
   }
 
@@ -174,11 +229,13 @@ export function JobRecoveryPanel({
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
           <div className="flex items-center gap-2">
-            <CardTitle>补审资格</CardTitle>
+            <CardTitle>
+              {isPartial || displayFailedRows.length > 0
+                ? '补审资格'
+                : '补审与历史'}
+            </CardTitle>
             {eligible ? (
-              <Badge variant="warning">
-                可补审 {failedFiles.length} 个文件
-              </Badge>
+              <Badge variant="warning">可补审 {remainingCount} 个文件</Badge>
             ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -206,7 +263,7 @@ export function JobRecoveryPanel({
                 size="sm"
               >
                 <PlayCircle className="mr-1.5 size-3.5" />
-                发起失败文件补审
+                继续审核剩余部分
               </Button>
             ) : null}
           </div>
@@ -222,8 +279,13 @@ export function JobRecoveryPanel({
             <p className="text-success">{actionSuccess}</p>
           ) : null}
 
-          {eligibility && !eligible ? (
-            <div className="space-y-2.5 text-muted" role="status">
+          {eligible ? (
+            <p className="text-muted">
+              剩余 {remainingCount} 个文件 · 还可补审 {remainingBatches}{' '}
+              批。仅补审失败文件，不影响已有初审结果。
+            </p>
+          ) : eligibility ? (
+            <div className="space-y-2 text-muted" role="status">
               <p className="font-semibold">当前无法补审：{ineligibleReason}</p>
               {[
                 'source_evidence_missing',
@@ -240,134 +302,199 @@ export function JobRecoveryPanel({
               ) : null}
             </div>
           ) : null}
-          <div className="space-y-1.5">
-            <h4 className="text-sm font-semibold">失败文件</h4>
-            <Table>
-              <TableHeader>
-                <TableRow className="bg-secondary/60">
-                  <TableHead>文件或项</TableHead>
-                  <TableHead>分类</TableHead>
-                  <TableHead>原因</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(failedFiles.length ? failedFiles : [null]).map((path) => (
-                  <TableRow key={path ?? 'empty'}>
-                    <TableCell className="break-all">
-                      {path ?? '未提供'}
-                    </TableCell>
-                    <TableCell>未提供</TableCell>
-                    <TableCell>未提供</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
 
-          {recoveries.length > 0 ? (
+          {displayFailedRows.length > 0 ? (
             <div className="space-y-1.5">
-              <div className="font-medium text-foreground">补审执行记录</div>
-              {recoveries.map((rec, idx) => {
-                const recId = Number(rec.id ?? idx);
-                const status = String(rec.status ?? 'unknown');
-                const active = status === 'queued' || status === 'running';
-                return (
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
-                    key={recId}
-                  >
-                    <div>
-                      <span className="font-medium text-foreground">
-                        补审 #{recId}
-                      </span>
-                      <span className="ml-2 text-muted">
-                        Token 预算：{String(rec.token_budget ?? '-')} · 超时：
-                        {String(rec.timeout_seconds ?? '-')}s
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge
-                        variant={
-                          status === 'complete' || status === 'completed'
-                            ? 'success'
-                            : status === 'failed'
-                              ? 'destructive'
-                              : 'secondary'
-                        }
-                      >
-                        {status}
-                      </Badge>
-                      {canOperate && active ? (
-                        <Button
-                          disabled={cancelRecovery.isPending}
-                          onClick={() =>
-                            cancelRecovery.mutate({ jobId, recoveryId: recId })
-                          }
-                          size="sm"
-                          variant="outline"
-                        >
-                          <StopCircle className="mr-1 size-3.5" />
-                          取消
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
+              <h4 className="text-sm font-semibold">
+                失败文件（{displayFailedRows.length}）
+              </h4>
+              <Table className="table-fixed">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[40%]">文件或项</TableHead>
+                    <TableHead className="w-[22%]">分类</TableHead>
+                    <TableHead className="w-[38%]">原因</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {displayFailedRows.map((row) => (
+                    <TableRow
+                      key={`${row.path}::${row.classification}::${row.reason}`}
+                    >
+                      <TableCell className="break-all font-mono text-xs">
+                        {row.path}
+                      </TableCell>
+                      <TableCell>{row.classification}</TableCell>
+                      <TableCell className="break-words text-muted">
+                        {row.reason}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </div>
           ) : null}
 
-          {deliveries.length > 0 ? (
+          {coverageWaived.length > 0 ? (
             <div className="space-y-1.5">
-              <div className="font-medium text-foreground">补审通知投递</div>
-              {deliveries.map((del, idx) => {
-                const delId = Number(del.id ?? idx);
-                const status = String(del.status ?? 'unknown');
-                return (
-                  <div
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2"
-                    key={delId}
-                  >
-                    <div>
-                      <span className="font-medium text-foreground">
-                        通知 #{delId}
-                      </span>
-                      {del.error ? (
-                        <span className="ml-2 text-danger">
-                          {String(del.error)}
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge
-                        variant={
-                          status === 'sent'
-                            ? 'success'
-                            : status === 'failed'
-                              ? 'destructive'
-                              : 'secondary'
-                        }
-                      >
-                        {status}
-                      </Badge>
-                      {canOperate && status === 'failed' ? (
-                        <Button
-                          disabled={retryDelivery.isPending}
-                          onClick={() =>
-                            retryDelivery.mutate({ jobId, deliveryId: delId })
-                          }
-                          size="sm"
-                          variant="outline"
-                        >
-                          <RefreshCw className="mr-1 size-3.5" />
-                          重发
-                        </Button>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
+              <h4 className="text-sm font-semibold">
+                豁免文件（{coverageWaived.length}）
+              </h4>
+              <Table className="table-fixed">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[40%]">文件或项</TableHead>
+                    <TableHead className="w-[22%]">分类</TableHead>
+                    <TableHead className="w-[38%]">原因</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {coverageWaived.map((row) => (
+                    <TableRow
+                      key={`waived::${row.path}::${row.classification}::${row.reason}`}
+                    >
+                      <TableCell className="break-all font-mono text-xs">
+                        {row.path}
+                      </TableCell>
+                      <TableCell>{row.classification}</TableCell>
+                      <TableCell className="break-words text-muted">
+                        {row.reason}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             </div>
+          ) : null}
+
+          {recoveries.length > 0 || deliveries.length > 0 || budgetObj ? (
+            <details
+              className="rounded-md border border-border bg-surface-subtle"
+              open={Boolean(activeRecoveryId)}
+            >
+              <summary className="cursor-pointer px-3.5 py-2.5 text-xs font-medium text-foreground">
+                补审额度、历史与补充通知（{recoveries.length} 批 /{' '}
+                {deliveries.length} 通知）
+              </summary>
+              <div className="space-y-3 border-t border-border p-3">
+                {recoveries.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-foreground">
+                      补审执行记录
+                    </div>
+                    {recoveries.map((rec, idx) => {
+                      const recId = Number(rec.id ?? idx);
+                      const status = String(rec.status ?? 'unknown');
+                      const active =
+                        status === 'queued' || status === 'running';
+                      return (
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2"
+                          key={recId}
+                        >
+                          <div>
+                            <span className="font-medium text-foreground">
+                              补审 #{recId}
+                            </span>
+                            <span className="ml-2 text-muted">
+                              Token 预算：{String(rec.token_budget ?? '-')} ·
+                              超时：{String(rec.timeout_seconds ?? '-')}s
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Badge
+                              variant={
+                                status === 'complete' || status === 'completed'
+                                  ? 'success'
+                                  : status === 'failed'
+                                    ? 'destructive'
+                                    : 'secondary'
+                              }
+                            >
+                              {status}
+                            </Badge>
+                            {canOperate && active ? (
+                              <Button
+                                disabled={cancelRecovery.isPending}
+                                onClick={() =>
+                                  cancelRecovery.mutate({
+                                    jobId,
+                                    recoveryId: recId,
+                                  })
+                                }
+                                size="sm"
+                                variant="outline"
+                              >
+                                <StopCircle className="mr-1 size-3.5" />
+                                取消
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+
+                {deliveries.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <div className="font-medium text-foreground">
+                      补审通知投递
+                    </div>
+                    {deliveries.map((del, idx) => {
+                      const delId = Number(del.id ?? idx);
+                      const status = String(del.status ?? 'unknown');
+                      return (
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-2"
+                          key={delId}
+                        >
+                          <div>
+                            <span className="font-medium text-foreground">
+                              通知 #{delId}
+                            </span>
+                            {del.error ? (
+                              <span className="ml-2 text-danger">
+                                {String(del.error)}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Badge
+                              variant={
+                                status === 'sent'
+                                  ? 'success'
+                                  : status === 'failed'
+                                    ? 'destructive'
+                                    : 'secondary'
+                              }
+                            >
+                              {status}
+                            </Badge>
+                            {canOperate && status === 'failed' ? (
+                              <Button
+                                disabled={retryDelivery.isPending}
+                                onClick={() =>
+                                  retryDelivery.mutate({
+                                    jobId,
+                                    deliveryId: delId,
+                                  })
+                                }
+                                size="sm"
+                                variant="outline"
+                              >
+                                <RefreshCw className="mr-1 size-3.5" />
+                                重发
+                              </Button>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            </details>
           ) : null}
         </CardContent>
       </Card>

@@ -10,13 +10,11 @@ import {
   LogOut,
   Menu,
   MessageSquarePlus,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
   Settings2,
   ShieldCheck,
-  Sun,
   Wrench,
   X,
 } from 'lucide-react';
@@ -32,7 +30,6 @@ import { cn } from '@/lib/utils';
 import { useWorkspaceSession } from './workspace-shell';
 
 const SIDEBAR_COLLAPSE_KEY = 'ocr.sidebar.collapsed';
-const THEME_STORAGE_KEY = 'ocr.theme';
 
 interface NavItem {
   href: string;
@@ -59,13 +56,7 @@ const MANAGEMENT_LINKS: readonly NavItem[] = [
 export function isSidebarItemActive(href: string, pathname: string): boolean {
   if (href === '/') return pathname === '/' || pathname === '/overview';
   if (href === '/jobs') {
-    return (
-      pathname.startsWith('/jobs') ||
-      pathname.startsWith('/findings') ||
-      pathname.startsWith('/issues') ||
-      pathname.startsWith('/events') ||
-      pathname.startsWith('/premerge')
-    );
+    return pathname.startsWith('/jobs') || pathname.startsWith('/premerge');
   }
   if (href === '/repositories') {
     return (
@@ -95,40 +86,91 @@ export function isSidebarItemActive(href: string, pathname: string): boolean {
 }
 
 /** 1:1 对齐 8781 的左侧可折叠侧边栏与底部运行状态栏（默认浅色主题，支持暗色切换）。 */
-export function DashboardNav() {
+export function DashboardNav({
+  onMobileOpenChange,
+}: {
+  onMobileOpenChange?: (open: boolean) => void;
+}) {
   const pathname = usePathname();
   const session = useWorkspaceSession();
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [dark, setDark] = useState(false);
+
+  const updateMobileOpen = (open: boolean, restoreFocus = false) => {
+    setMobileOpen(open);
+    onMobileOpenChange?.(open);
+    if (!open && restoreFocus) {
+      menuButtonRef.current?.focus();
+    }
+  };
 
   useEffect(() => {
     try {
       setCollapsed(window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1');
-      const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
-      if (savedTheme === 'dark') {
-        document.documentElement.dataset.theme = 'dark';
-        setDark(true);
-      } else {
-        delete document.documentElement.dataset.theme;
-        setDark(false);
-      }
     } catch {
       // 忽略受限存储环境
     }
   }, []);
 
   useEffect(() => {
+    if (pathname) {
+      setMobileOpen(false);
+      onMobileOpenChange?.(false);
+    }
+  }, [pathname, onMobileOpenChange]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const closeOnDesktop = () => {
+      if (desktop.matches) {
+        setMobileOpen(false);
+        onMobileOpenChange?.(false);
+      }
+    };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, [mobileOpen, onMobileOpenChange]);
+
+  useEffect(() => {
     if (!mobileOpen) return;
     closeButtonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMobileOpen(false);
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        onMobileOpenChange?.(false);
+        menuButtonRef.current?.focus();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusable = Array.from(
+          sidebarRef.current?.querySelectorAll<HTMLElement>(
+            'button, a[href]',
+          ) ?? [],
+        ).filter(
+          (node) =>
+            node.getClientRects().length > 0 &&
+            !node.matches(":disabled, [tabindex='-1']"),
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
+      }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [mobileOpen]);
+  }, [mobileOpen, onMobileOpenChange]);
 
   const isAdmin = session.role === 'admin';
 
@@ -184,24 +226,6 @@ export function DashboardNav() {
     });
   };
 
-  const toggleTheme = () => {
-    setDark((prev) => {
-      const next = !prev;
-      try {
-        if (next) {
-          document.documentElement.dataset.theme = 'dark';
-          window.localStorage.setItem(THEME_STORAGE_KEY, 'dark');
-        } else {
-          delete document.documentElement.dataset.theme;
-          window.localStorage.setItem(THEME_STORAGE_KEY, 'light');
-        }
-      } catch {
-        // 忽略受限存储环境
-      }
-      return next;
-    });
-  };
-
   const displayUser = session.username || '管理员';
   const roleSuffix =
     session.role === 'reviewer'
@@ -225,7 +249,7 @@ export function DashboardNav() {
         ? !workerRunning
           ? 'Worker 未运行'
           : hasActiveAlert
-            ? '存在活跃告警或投递失败'
+            ? '存在活跃告警或告警发送失败'
             : undefined
         : item.href === '/feedback' && pendingFeedbackCount > 0
           ? `${pendingFeedbackCount} 条待审核反馈`
@@ -236,25 +260,28 @@ export function DashboardNav() {
         aria-current={active ? 'page' : undefined}
         aria-label={item.label}
         className={cn(
-          'relative flex min-h-[38px] items-center gap-2.5 rounded-lg px-2.5 text-[13.5px] font-medium transition-colors',
+          'relative flex min-h-[38px] items-center gap-2.5 rounded-[7px] px-2.5 text-[13.5px] font-medium transition-colors',
           showCollapsed && 'justify-center px-0',
           active
-            ? 'bg-accent/10 font-semibold text-accent'
+            ? 'bg-accent-soft font-semibold text-accent'
             : 'text-foreground hover:bg-bg',
         )}
         href={item.href}
         key={item.href}
-        onClick={() => setMobileOpen(false)}
+        onClick={() => updateMobileOpen(false)}
         title={alertTitle ? `${item.label} · ${alertTitle}` : item.label}
       >
         {active ? (
           <span
             aria-hidden="true"
-            className="absolute inset-y-2 left-0 w-[3px] rounded-r bg-accent"
+            className={cn(
+              'absolute inset-y-2 w-[3px] rounded-r bg-accent',
+              showCollapsed ? 'left-0.5' : 'left-0',
+            )}
           />
         ) : null}
         <span className="relative inline-flex shrink-0 items-center justify-center">
-          <Icon aria-hidden="true" className="size-[17px]" />
+          <Icon aria-hidden="true" className="size-[18px]" />
           {alertTitle && showCollapsed ? (
             <span
               aria-label={alertTitle}
@@ -267,7 +294,7 @@ export function DashboardNav() {
         {alertTitle && !showCollapsed ? (
           <span
             aria-label={alertTitle}
-            className="ml-auto size-1.5 shrink-0 rounded-full bg-destructive"
+            className="ml-auto size-1.5 shrink-0 rounded-full bg-destructive ring-2 ring-surface"
             role="img"
             title={alertTitle}
           />
@@ -278,13 +305,13 @@ export function DashboardNav() {
 
   return (
     <>
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-surface px-4 py-2 lg:hidden">
+      <header className="sticky top-0 z-30 flex h-[60px] items-center justify-between border-b border-border bg-surface px-4 sm:px-5 lg:hidden">
         <Link
           className="flex items-center gap-2 font-bold text-foreground"
           href="/"
         >
-          <span className="grid size-8 place-items-center rounded-lg border border-accent/40 bg-accent/10 text-accent">
-            <ShieldCheck className="size-4" />
+          <span className="grid size-8 place-items-center rounded-lg border border-accent-border bg-accent-soft text-accent">
+            <ShieldCheck className="size-5" />
           </span>
           <span className="text-sm leading-tight">
             CR
@@ -292,10 +319,13 @@ export function DashboardNav() {
           </span>
         </Link>
         <button
+          aria-controls="sidebar-navigation"
           aria-expanded={mobileOpen}
           aria-label="打开导航"
           className="inline-flex size-11 items-center justify-center rounded-md border border-input text-muted hover:bg-bg"
-          onClick={() => setMobileOpen(true)}
+          onClick={() => updateMobileOpen(true)}
+          ref={menuButtonRef}
+          tabIndex={mobileOpen ? -1 : 0}
           type="button"
         >
           <Menu className="size-5" />
@@ -305,18 +335,21 @@ export function DashboardNav() {
       {mobileOpen ? (
         <button
           aria-label="关闭导航"
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
-          onClick={() => setMobileOpen(false)}
+          className="fixed inset-0 z-40 bg-black/45 lg:hidden"
+          onClick={() => updateMobileOpen(false, true)}
+          tabIndex={-1}
           type="button"
         />
       ) : null}
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 flex h-dvh shrink-0 flex-col border-r border-border bg-surface px-2.5 pt-[22px] pb-3.5 text-foreground transition-all lg:sticky lg:top-0 lg:z-10',
-          showCollapsed ? 'w-16' : 'w-[212px]',
+          'fixed inset-y-0 left-0 z-50 flex h-dvh shrink-0 flex-col border-r border-border bg-surface px-2.5 pt-[18px] pb-[14px] text-foreground transition-all lg:sticky lg:top-0 lg:z-10',
+          showCollapsed ? 'w-16' : 'w-[min(290px,84vw)] lg:w-[212px]',
           mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
         )}
+        id="sidebar-navigation"
+        ref={sidebarRef}
       >
         <div
           className={cn(
@@ -329,8 +362,8 @@ export function DashboardNav() {
             href="/"
             title="CR 管理台"
           >
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent/35 bg-accent/10 text-accent">
-              <ShieldCheck className="size-[18px]" />
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg border border-accent-border bg-accent-soft text-accent">
+              <ShieldCheck className="size-5" />
             </span>
             {showCollapsed ? null : (
               <span className="truncate">
@@ -344,35 +377,32 @@ export function DashboardNav() {
 
           <button
             aria-label={showCollapsed ? '展开侧边栏' : '收起侧边栏'}
-            className={cn(
-              'hidden size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground lg:inline-flex',
-              !showCollapsed && 'mr-2',
-            )}
+            className="hidden size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground lg:inline-flex"
             onClick={toggleCollapsed}
             title={showCollapsed ? '展开侧边栏' : '收起侧边栏'}
             type="button"
           >
             {showCollapsed ? (
-              <PanelLeftOpen className="size-4" />
+              <PanelLeftOpen className="size-[17px]" />
             ) : (
-              <PanelLeftClose className="size-4" />
+              <PanelLeftClose className="size-[17px]" />
             )}
           </button>
 
           <button
             aria-label="关闭导航"
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground lg:hidden"
-            onClick={() => setMobileOpen(false)}
+            onClick={() => updateMobileOpen(false, true)}
             ref={closeButtonRef}
             type="button"
           >
-            <X className="size-4" />
+            <X className="size-5" />
           </button>
         </div>
 
         <nav
           aria-label="主导航"
-          className="mt-[22px] flex flex-1 flex-col gap-0.5 overflow-y-auto"
+          className="mt-[18px] flex flex-1 flex-col gap-0.5 overflow-y-auto"
         >
           <div className="flex flex-col gap-0.5">
             {PRIMARY_LINKS.map(renderItem)}
@@ -397,10 +427,10 @@ export function DashboardNav() {
           <span
             aria-label={statusLabel}
             className={cn(
-              'inline-block size-2 shrink-0 rounded-full',
+              'inline-block size-[7px] shrink-0 rounded-full',
               workerRunning && !session.reconnecting
                 ? 'bg-success'
-                : 'bg-destructive',
+                : 'bg-destructive shadow-[0_0_0_2px_rgba(255,77,79,0.18)]',
             )}
             role="img"
           />
@@ -411,32 +441,17 @@ export function DashboardNav() {
                 : `${displayUser}${roleSuffix}`}
             </span>
           )}
-          <div className="flex items-center gap-0.5">
+          {session.authMode !== 'dev' ? (
             <button
-              aria-label={dark ? '切换浅色主题' : '切换深色主题'}
+              aria-label="退出管理台"
               className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground"
-              onClick={toggleTheme}
-              title={dark ? '切换浅色主题' : '切换深色主题'}
+              onClick={() => void session.onLogout()}
+              title="退出管理台"
               type="button"
             >
-              {dark ? (
-                <Sun className="size-3.5" />
-              ) : (
-                <Moon className="size-3.5" />
-              )}
+              <LogOut className="size-4" />
             </button>
-            {session.authMode !== 'dev' ? (
-              <button
-                aria-label="退出管理台"
-                className="inline-flex size-7 items-center justify-center rounded-md text-muted hover:bg-bg hover:text-foreground"
-                onClick={() => void session.onLogout()}
-                title="退出管理台"
-                type="button"
-              >
-                <LogOut className="size-3.5" />
-              </button>
-            ) : null}
-          </div>
+          ) : null}
         </div>
       </aside>
     </>

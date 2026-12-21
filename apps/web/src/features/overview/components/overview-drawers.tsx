@@ -2,7 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -84,6 +84,11 @@ export function QualitySamplesSheet({
   onClear,
 }: QualitySamplesSheetProps) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const returnPath = searchParams.toString()
+    ? `${pathname}?${searchParams.toString()}`
+    : pathname;
   const samples = useQuery({
     ...overviewQualitySamplesQuery({
       days,
@@ -205,7 +210,7 @@ export function QualitySamplesSheet({
                   </TableHeader>
                   <TableBody>
                     {samples.data.items.map((item) => {
-                      const targetHref = `/jobs/${item.job_id}#job-result`;
+                      const targetHref = `/jobs/${item.job_id}?finding_id=${encodeURIComponent(item.finding_id)}&review_back=${encodeURIComponent(returnPath)}#job-result`;
                       return (
                         <TableRow
                           className="cursor-pointer hover:bg-secondary/25"

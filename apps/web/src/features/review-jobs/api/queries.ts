@@ -233,13 +233,19 @@ export const reviewJobsRepositoriesQuery = (
       if (error !== undefined || !Array.isArray(data)) return [];
       return data
         .filter(
-          (item): item is { id: number; name: string } =>
+          (
+            item,
+          ): item is { id: number; name: string; enabled?: boolean | number } =>
             typeof item === 'object' &&
             item !== null &&
             typeof (item as Record<string, unknown>).id === 'number' &&
             typeof (item as Record<string, unknown>).name === 'string',
         )
-        .map((item) => ({ id: item.id, name: item.name }));
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          ...(item.enabled === undefined ? {} : { enabled: item.enabled }),
+        }));
     },
     staleTime: 60_000,
     retry: false,

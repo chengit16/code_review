@@ -53,7 +53,7 @@ export function TableRow({
     <tr
       className={cn(
         'border-b border-border transition-colors',
-        'hover:bg-secondary/50 data-[state=selected]:bg-secondary',
+        'hover:bg-surface-subtle data-[state=selected]:bg-accent-soft/70',
         className,
       )}
       {...props}
@@ -69,8 +69,8 @@ export function TableHead({
   return (
     <th
       className={cn(
-        'h-10 px-3 text-left align-middle',
-        'text-xs font-medium text-muted',
+        'h-10 bg-[#fafafa] px-3 text-left align-middle',
+        'text-[13px] font-semibold text-foreground/85',
         className,
       )}
       {...props}

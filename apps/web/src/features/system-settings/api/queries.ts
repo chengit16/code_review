@@ -20,7 +20,9 @@ export const modelProfilesQuery = (client: LegacyClient = legacyApiClient) =>
       const { data, error } = await listModelProfilesApiModelProfilesGet({
         client,
       });
-      if (error !== undefined || !Array.isArray(data)) return [];
+      if (error !== undefined || !Array.isArray(data)) {
+        throw error ?? new Error('无法读取评审模型配置');
+      }
       return data as Array<Record<string, unknown>>;
     },
     retry: false,

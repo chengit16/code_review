@@ -78,6 +78,7 @@ export function ReviewRulesEditor() {
   const [previewPath, setPreviewPath] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [draftBannerOpen, setDraftBannerOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pendingScope, setPendingScope] = useState<string | null>(null);
@@ -110,15 +111,11 @@ export function ReviewRulesEditor() {
   const restoreMutation = useRestoreReviewRuleRevisionMutation();
   const previewMutation = useEnqueueRulePreviewMutation();
 
-  const activeDoc = useMemo(() => {
+  const activeRecord = useMemo(() => {
     const data = overviewQuery.data;
     if (!data) return null;
     if (repositoryId === null) {
-      const globalRaw = (data.global ?? data.global_rule ?? null) as Record<
-        string,
-        unknown
-      > | null;
-      return (globalRaw?.content ?? globalRaw ?? null) as Record<
+      return (data.global ?? data.global_rule ?? null) as Record<
         string,
         unknown
       > | null;
@@ -126,15 +123,27 @@ export function ReviewRulesEditor() {
     const repoList = Array.isArray(data.repositories)
       ? (data.repositories as Array<Record<string, unknown>>)
       : [];
-    const found = repoList.find(
-      (item) => Number(item.repository_id ?? item.id) === repositoryId,
+    return (
+      repoList.find(
+        (item) => Number(item.repository_id ?? item.id) === repositoryId,
+      ) ?? null
     );
-    return (found?.content ??
-      found?.rule_document ??
-      found?.document ??
-      found ??
-      null) as Record<string, unknown> | null;
   }, [overviewQuery.data, repositoryId]);
+
+  const activeDoc = useMemo(() => {
+    if (!activeRecord) return null;
+    return (activeRecord.content ??
+      activeRecord.rule_document ??
+      activeRecord.document ??
+      activeRecord) as Record<string, unknown> | null;
+  }, [activeRecord]);
+
+  const updatedAt =
+    typeof activeRecord?.updated_at === 'string'
+      ? activeRecord.updated_at
+      : typeof activeDoc?.updated_at === 'string'
+        ? activeDoc.updated_at
+        : null;
 
   useEffect(() => {
     if (!overviewQuery.isSuccess) return;
@@ -175,7 +184,7 @@ export function ReviewRulesEditor() {
     };
     setRules((previous) => [...previous, draft]);
     setDirty(true);
-    setNotice('已从评审发现自动预填一条规则草稿，请核对后保存');
+    setDraftBannerOpen(true);
     const next = new URLSearchParams(searchParams.toString());
     next.delete('draft_path');
     next.delete('draft_rule');
@@ -204,7 +213,7 @@ export function ReviewRulesEditor() {
       ...prev,
       {
         uid: `new-${Date.now()}-${prev.length}`,
-        path: 'src/**/*',
+        path: '',
         rule: '',
         merge_system_rule: true,
       },
@@ -246,20 +255,32 @@ export function ReviewRulesEditor() {
     event.preventDefault();
     setNotice(null);
     setErrorMsg(null);
-    const cleaned = rules
-      .map((r) => ({
-        path: r.path.trim(),
-        rule: r.rule.trim(),
-        merge_system_rule: r.merge_system_rule !== false,
-      }))
-      .filter((r) => r.path.length > 0 && r.rule.length > 0);
+    const includes = parseLines(includeText);
+    const excludes = parseLines(excludeText);
+    const trimmed = rules.map((r) => ({
+      path: r.path.trim(),
+      rule: r.rule.trim(),
+      merge_system_rule: r.merge_system_rule !== false,
+    }));
+    if (trimmed.some((r) => !r.path || !r.rule)) {
+      setErrorMsg('每条规则都需要填写路径模式和审核内容');
+      return;
+    }
+    if (
+      trimmed.length === 0 &&
+      includes.length === 0 &&
+      excludes.length === 0
+    ) {
+      setErrorMsg('请至少配置一条规则或过滤路径');
+      return;
+    }
     try {
       await saveMutation.mutateAsync({
         repositoryId,
         body: {
-          include: parseLines(includeText),
-          exclude: parseLines(excludeText),
-          rules: cleaned,
+          include: includes,
+          exclude: excludes,
+          rules: trimmed,
         },
       });
       setDirty(false);
@@ -318,22 +339,25 @@ export function ReviewRulesEditor() {
 
   const revisions = revisionsQuery.data ?? [];
   const hasConfig = activeDoc !== null && Object.keys(activeDoc).length > 0;
-  const scopeName =
-    repositoryId === null
-      ? '全局规则'
-      : (repositories.find((repo) => repo.id === repositoryId)?.name ??
-        `项目 #${repositoryId}`);
+  const formattedUpdatedAt = updatedAt
+    ? (() => {
+        const d = new Date(updatedAt);
+        return Number.isNaN(d.getTime())
+          ? updatedAt
+          : d.toLocaleString('zh-CN');
+      })()
+    : null;
   const previews = previewsQuery.data ?? [];
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface px-4 py-3 text-xs">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-card-border bg-surface px-4 py-3 text-xs">
         <div className="flex items-center gap-2">
           <label className="text-xs font-medium" htmlFor="rule-scope-select">
             配置范围
           </label>
           <select
-            className="h-10 min-w-52 rounded-md border border-input bg-surface px-3 text-sm"
+            className="h-9 min-w-52 rounded-md border border-input bg-surface px-3 text-[13px]"
             id="rule-scope-select"
             onChange={(e) => {
               const nextVal = e.target.value;
@@ -348,35 +372,47 @@ export function ReviewRulesEditor() {
             <option value="global">全局规则</option>
             {repositories.map((repo) => (
               <option key={repo.id} value={String(repo.id)}>
-                项目：{repo.name}
+                {repo.name}
               </option>
             ))}
           </select>
         </div>
         <Badge variant={hasConfig ? 'default' : 'secondary'}>
-          {hasConfig ? '已配置' : '未配置'}
+          {hasConfig ? '已配置' : '使用下一级规则'}
         </Badge>
+        {hasConfig && formattedUpdatedAt ? (
+          <span className="text-muted tabular-nums">
+            更新于 {formattedUpdatedAt}
+          </span>
+        ) : null}
+        {dirty ? <Badge variant="warning">未保存</Badge> : null}
       </div>
 
-      {notice ? (
-        <div className="rounded-lg border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
-          {notice}
-        </div>
-      ) : null}
-      {errorMsg ? (
-        <div
-          className="rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger"
-          role="alert"
-        >
-          {errorMsg}
+      {draftBannerOpen ? (
+        <div className="flex items-start justify-between gap-3 rounded-lg border border-accent-border bg-accent-soft px-4 py-3 text-xs text-accent-text">
+          <div className="space-y-0.5">
+            <div className="font-semibold">已从误报发现带入规则草稿</div>
+            <p>
+              已追加至规则列表末尾，可将文件路径调整为通配模式（如
+              src/module/*.ts）并完善约束后点击「保存规则」。
+            </p>
+          </div>
+          <button
+            aria-label="关闭草稿提示"
+            className="shrink-0 text-accent-text/70 hover:text-accent-text"
+            onClick={() => setDraftBannerOpen(false)}
+            type="button"
+          >
+            ✕
+          </button>
         </div>
       ) : null}
 
       {overviewQuery.isPending ? (
         <Skeleton className="h-64 w-full" />
       ) : (
-        <div className="space-y-6">
-          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="space-y-4">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
             <form
               className="min-w-0 space-y-4"
               id="review-rules-editor"
@@ -458,7 +494,7 @@ export function ReviewRulesEditor() {
                             onChange={(e) =>
                               updateRuleRow(entry.uid, { path: e.target.value })
                             }
-                            placeholder="路径 Glob，如 apps/api/**/*.ts"
+                            placeholder="例如 src/**/*.go"
                             value={entry.path}
                           />
                         </div>
@@ -473,7 +509,7 @@ export function ReviewRulesEditor() {
                             onChange={(e) =>
                               updateRuleRow(entry.uid, { rule: e.target.value })
                             }
-                            placeholder="描述该路径下的审查重点、规范约束或豁免说明…"
+                            placeholder="说明要检查的内容、判断依据和输出要求。"
                             value={entry.rule}
                           />
                         </div>
@@ -516,7 +552,7 @@ export function ReviewRulesEditor() {
                         setIncludeText(e.target.value);
                         setDirty(true);
                       }}
-                      placeholder="src/**/*"
+                      placeholder="**/*.test.ts"
                       value={includeText}
                     />
                   </div>
@@ -535,31 +571,38 @@ export function ReviewRulesEditor() {
                         setExcludeText(e.target.value);
                         setDirty(true);
                       }}
-                      placeholder="**/*.generated.ts"
+                      placeholder={
+                        '**/.*/**/*\n**/node_modules/**\n**/dist/**\n**/generated/**'
+                      }
                       value={excludeText}
                     />
                   </div>
                 </CardContent>
               </Card>
             </form>
-            <aside className="min-w-0 space-y-5 pt-3">
-              <section
+            <aside className="min-w-0 space-y-4">
+              <Card
                 aria-labelledby="rule-preview-heading"
-                className="space-y-4"
+                className="space-y-3 rounded-xl border-card-border p-4"
               >
                 <h2
-                  className="flex items-center gap-2 font-semibold"
+                  className="flex items-center gap-2 text-sm font-semibold"
                   id="rule-preview-heading"
                 >
                   <Search className="size-4" /> 规则生效预览
                 </h2>
+                {dirty ? (
+                  <p className="text-xs text-warning">
+                    当前有未保存修改，预览基于已保存的规则版本执行。
+                  </p>
+                ) : null}
                 <CardContent className="space-y-3 text-xs">
                   <form className="grid gap-3" onSubmit={handlePreview}>
                     {repositoryId === null ? (
                       <label className="grid gap-1.5 text-sm font-medium">
                         目标项目
                         <select
-                          className="h-11 w-full max-w-64 rounded-md border border-input bg-surface px-2.5 font-normal"
+                          className="h-10 w-full rounded-md border border-input bg-surface px-2.5 font-normal"
                           onChange={(e) => setPreviewRepoId(e.target.value)}
                           value={String(effectivePreviewRepoId ?? '')}
                         >
@@ -637,8 +680,8 @@ export function ReviewRulesEditor() {
                     </div>
                   ) : null}
                 </CardContent>
-              </section>
-              <Card className="rounded-lg p-4 text-xs">
+              </Card>
+              <Card className="rounded-xl border-card-border p-4 text-xs">
                 <CardTitle className="pb-2 text-sm">规则优先级</CardTitle>
                 <ol className="list-decimal space-y-1.5 pl-5 text-muted">
                   <li>项目页面规则</li>
@@ -647,7 +690,7 @@ export function ReviewRulesEditor() {
                   <li>OCR 内置规则</li>
                 </ol>
               </Card>
-              <Card className="rounded-lg p-4">
+              <Card className="rounded-xl border-card-border p-4">
                 <button
                   aria-expanded={historyOpen}
                   className="flex w-full items-center gap-2 text-left text-sm"
@@ -659,7 +702,9 @@ export function ReviewRulesEditor() {
                   ) : (
                     <ChevronDown className="size-4 -rotate-90" />
                   )}
-                  版本历史 · 最近 50 次变更
+                  {revisions.length > 0
+                    ? `版本历史（最近 ${revisions.length} 条）`
+                    : '版本历史 · 最近 50 次变更'}
                 </button>
                 {historyOpen ? (
                   <CardContent className="mt-3 space-y-2 text-xs">
@@ -774,17 +819,28 @@ export function ReviewRulesEditor() {
               </Card>
             </aside>
           </div>
+          {notice ? (
+            <div className="rounded-lg border border-success-border bg-success-soft px-3 py-2 text-xs text-success">
+              {notice}
+            </div>
+          ) : null}
+          {errorMsg ? (
+            <div
+              className="rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger"
+              role="alert"
+            >
+              {errorMsg}
+            </div>
+          ) : null}
           {session.canEdit ? (
-            <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-input bg-surface px-4 py-2.5">
-              <div className="flex items-center gap-2 text-xs">
-                <strong>{scopeName}</strong>
-                <span className="text-muted">{rules.length} 条规则</span>
-                {dirty ? (
-                  <Badge variant="warning">存在未保存的规则改动</Badge>
-                ) : (
-                  <span className="text-muted">当前配置已保存</span>
-                )}
-              </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-card-border bg-surface px-4 py-2.5 shadow-sm">
+              <span className="text-xs text-muted" role="status">
+                {saveMutation.isPending
+                  ? '正在保存规则…'
+                  : dirty
+                    ? `${rules.length} 条规则 · 有未保存的更改`
+                    : `${rules.length} 条规则 · 当前配置已保存`}
+              </span>
               <div className="flex items-center gap-2">
                 <Button
                   disabled={deleteMutation.isPending || !hasConfig}

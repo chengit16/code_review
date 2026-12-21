@@ -2,18 +2,19 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
+  ClipboardCheck,
   ExternalLink,
-  Upload,
+  Eye,
   Paperclip,
   Plus,
   RefreshCw,
+  Upload,
   X,
 } from 'lucide-react';
 import Image from 'next/image';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
-import { cn } from '@/lib/utils';
 import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -26,7 +27,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { TableIconActions, TableIconButton } from '@/components/ui/icon-action';
 import { Input } from '@/components/ui/input';
+import { SegmentedNav } from '@/components/ui/segmented-nav';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -36,6 +39,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
 import type { FeedbackFilterKey } from '../api/keys';
 import {
   useCreateFeedbackIssue,
@@ -70,7 +74,7 @@ const STATUS_RANK: Record<string, number> = {
 };
 
 const KIND_LABELS: Record<string, string> = {
-  bug: '缺陷',
+  bug: '功能缺陷',
   optimization: '体验优化',
   feature: '新需求',
 };
@@ -81,6 +85,21 @@ const PRIORITY_LABELS = {
   P2: 'P2 中',
   P3: 'P3 低',
 } as const;
+
+function formatFeedbackTime(raw?: string | null): string {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString('zh-CN', {
+    ...(sameYear ? {} : { year: 'numeric' }),
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
 
 const MAX_ATTACHMENTS = 5;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -126,6 +145,7 @@ function statusBadgeVariant(status: string) {
 function priorityBadgeVariant(priority: string | null | undefined) {
   if (priority === 'P0') return 'destructive' as const;
   if (priority === 'P1') return 'warning' as const;
+  if (priority === 'P2') return 'default' as const;
   return 'secondary' as const;
 }
 
@@ -140,45 +160,42 @@ function MiniProgress({
   const label = STATUS_TABS.find((t) => t.value === status)?.label ?? status;
 
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-2">
+    <div className="min-w-0 space-y-1">
+      <div>
         <Badge variant={statusBadgeVariant(status)}>{label}</Badge>
-        <div aria-hidden="true" className="flex w-20 gap-0.5">
-          {[1, 2, 3, 4, 5].map((index) => {
-            let colorClass = 'bg-border';
-            if (status === 'rejected') {
-              colorClass =
-                index === 1
-                  ? 'bg-accent'
-                  : index === 2
-                    ? 'bg-danger'
-                    : 'bg-border';
-            } else if (status === 'resolved') {
-              colorClass = 'bg-success';
-            } else if (index < rank) {
-              colorClass = 'bg-accent';
-            } else if (index === rank) {
-              colorClass =
-                status === 'analyzing'
-                  ? 'bg-purple-500'
-                  : status === 'verifying'
-                    ? 'bg-cyan-500'
-                    : 'bg-accent';
-            }
-            return (
-              <span
-                className={`h-1.5 flex-1 rounded-full ${colorClass}`}
-                key={index}
-              />
-            );
-          })}
-        </div>
+      </div>
+      <div aria-hidden="true" className="flex max-w-[140px] gap-0.5">
+        {[1, 2, 3, 4, 5].map((index) => {
+          let colorClass = 'bg-border';
+          if (status === 'rejected') {
+            colorClass =
+              index === 1
+                ? 'bg-accent'
+                : index === 2
+                  ? 'bg-danger'
+                  : 'bg-border';
+          } else if (status === 'resolved') {
+            colorClass = 'bg-success';
+          } else if (index < rank) {
+            colorClass = 'bg-accent';
+          } else if (index === rank) {
+            colorClass =
+              status === 'analyzing'
+                ? 'bg-purple-500'
+                : status === 'verifying'
+                  ? 'bg-cyan-500'
+                  : 'bg-accent';
+          }
+          return (
+            <span
+              className={`h-1.5 flex-1 rounded-full ${colorClass}`}
+              key={index}
+            />
+          );
+        })}
       </div>
       {summary ? (
-        <div
-          className="max-w-[240px] truncate text-[11px] text-muted"
-          title={summary}
-        >
+        <div className="truncate text-[11.5px] text-subtle" title={summary}>
           {summary}
         </div>
       ) : null}
@@ -214,21 +231,45 @@ export function FeedbackWorkbench() {
   const [priority, setPriority] =
     useState<(typeof FEEDBACK_PRIORITIES)[number]>('P2');
   const [attachments, setAttachments] = useState<UploadedDraft[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitNotice, setSubmitNotice] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const draftSessionRef = useRef(0);
+  const attachmentsRef = useRef<UploadedDraft[]>([]);
+  attachmentsRef.current = attachments;
 
-  // 关闭弹窗时释放本地缩略图 ObjectURL
-  useEffect(() => {
-    if (createOpen) return;
+  const resetCreateDraft = useCallback(() => {
+    draftSessionRef.current += 1;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    setUploading(false);
+    setTitle('');
+    setDescription('');
+    setTargetValue('platform');
+    setKind('optimization');
+    setModuleName('评审任务');
+    setPriority('P2');
+    setFormError(null);
+    setDragOver(false);
     setAttachments((prev) => {
       for (const item of prev) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       }
       return [];
     });
-  }, [createOpen]);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      uploadAbortRef.current?.abort();
+      for (const item of attachmentsRef.current) {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      }
+    };
+  }, []);
 
   const listQuery = useQuery({
     ...feedbackListQuery(filter),
@@ -277,38 +318,95 @@ export function FeedbackWorkbench() {
     });
   }
 
-  async function uploadImageFiles(files: File[]) {
-    setFormError(null);
-    let currentCount = attachments.length;
-    for (const file of files) {
-      if (currentCount >= MAX_ATTACHMENTS) {
-        setFormError(`最多上传 ${MAX_ATTACHMENTS} 张截图`);
-        break;
-      }
-      if (!file.type.startsWith('image/')) {
-        setFormError('仅支持上传图片格式截图');
-        continue;
-      }
-      if (file.size > MAX_FILE_BYTES) {
-        setFormError('单张截图大小不能超过 5 MB');
-        continue;
-      }
+  const uploadImageFiles = useCallback(
+    async (files: File[]) => {
+      setFormError(null);
+      const sessionId = draftSessionRef.current;
+      const controller = new AbortController();
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = controller;
+      setUploading(true);
+      let currentCount = attachmentsRef.current.length;
       try {
-        const res = await uploadMutation.mutateAsync(file);
-        const previewUrl =
-          typeof URL.createObjectURL === 'function'
-            ? URL.createObjectURL(file)
-            : '';
-        setAttachments((prev) => [
-          ...prev,
-          { id: res.id, name: res.filename ?? file.name, previewUrl },
-        ]);
-        currentCount += 1;
-      } catch (err) {
-        setFormError(err instanceof Error ? err.message : '截图上传失败');
+        for (const file of files) {
+          if (
+            controller.signal.aborted ||
+            draftSessionRef.current !== sessionId
+          ) {
+            break;
+          }
+          if (currentCount >= MAX_ATTACHMENTS) {
+            setFormError(`最多上传 ${MAX_ATTACHMENTS} 张截图`);
+            break;
+          }
+          if (!file.type.startsWith('image/')) {
+            setFormError('仅支持上传图片格式截图');
+            continue;
+          }
+          if (file.size > MAX_FILE_BYTES) {
+            setFormError('单张截图大小不能超过 5 MB');
+            continue;
+          }
+          try {
+            const res = await uploadMutation.mutateAsync({
+              file,
+              signal: controller.signal,
+            });
+            if (
+              controller.signal.aborted ||
+              draftSessionRef.current !== sessionId
+            ) {
+              break;
+            }
+            const previewUrl =
+              typeof URL.createObjectURL === 'function'
+                ? URL.createObjectURL(file)
+                : '';
+            setAttachments((prev) => [
+              ...prev,
+              { id: res.id, name: res.filename ?? file.name, previewUrl },
+            ]);
+            currentCount += 1;
+          } catch (err) {
+            if (
+              controller.signal.aborted ||
+              draftSessionRef.current !== sessionId
+            ) {
+              break;
+            }
+            setFormError(err instanceof Error ? err.message : '截图上传失败');
+          }
+        }
+      } finally {
+        if (uploadAbortRef.current === controller) {
+          uploadAbortRef.current = null;
+          setUploading(false);
+        }
       }
-    }
-  }
+    },
+    [uploadMutation],
+  );
+
+  useEffect(() => {
+    if (!createOpen) return;
+    const onWindowPaste = (event: ClipboardEvent) => {
+      const itemsList = event.clipboardData?.items;
+      if (!itemsList) return;
+      const pastedImages: File[] = [];
+      for (const item of Array.from(itemsList)) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) pastedImages.push(file);
+        }
+      }
+      if (pastedImages.length > 0) {
+        event.preventDefault();
+        void uploadImageFiles(pastedImages);
+      }
+    };
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [createOpen, uploadImageFiles]);
 
   function removeAttachment(id: number) {
     setAttachments((prev) => {
@@ -318,24 +416,25 @@ export function FeedbackWorkbench() {
     });
   }
 
-  function handlePaste(event: React.ClipboardEvent) {
-    const itemsList = event.clipboardData?.items;
-    if (!itemsList) return;
-    const pastedImages: File[] = [];
-    for (const item of Array.from(itemsList)) {
-      if (item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) pastedImages.push(file);
-      }
+  function requestCloseCreate() {
+    if (createMutation.isPending) return;
+    const hasDraft = Boolean(
+      title.trim() || description.trim() || attachments.length > 0 || uploading,
+    );
+    if (
+      hasDraft &&
+      typeof window !== 'undefined' &&
+      !window.confirm('当前反馈草稿尚未提交，确定放弃并关闭吗？')
+    ) {
+      return;
     }
-    if (pastedImages.length > 0) {
-      event.preventDefault();
-      void uploadImageFiles(pastedImages);
-    }
+    resetCreateDraft();
+    setCreateOpen(false);
   }
 
   async function handleCreateSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (uploading || createMutation.isPending) return;
     setFormError(null);
     const parsed = createFeedbackFormSchema.safeParse({
       title,
@@ -357,9 +456,7 @@ export function FeedbackWorkbench() {
         repository_id: repositoryId,
         attachment_ids: attachments.map((item) => item.id),
       });
-      setTitle('');
-      setDescription('');
-      setTargetValue('platform');
+      resetCreateDraft();
       setCreateOpen(false);
       const createdId = Number((created as Record<string, unknown>)?.id ?? 0);
       setSubmitNotice(
@@ -380,13 +477,31 @@ export function FeedbackWorkbench() {
       ? 'platform'
       : filter.repositoryId
         ? `repo:${filter.repositoryId}`
-        : filter.targetScope === 'repository'
-          ? 'repository'
-          : '';
+        : '';
 
   function openCreate() {
-    setFormError(null);
+    resetCreateDraft();
     setCreateOpen(true);
+  }
+
+  function clearFilters() {
+    setKeywordDraft('');
+    updateUrl((next) => {
+      for (const key of [
+        'status',
+        'target',
+        'target_scope',
+        'repository_id',
+        'priority',
+        'kind',
+        'module',
+        'q',
+        'mine',
+        'page',
+      ]) {
+        next.delete(key);
+      }
+    });
   }
 
   return (
@@ -418,35 +533,29 @@ export function FeedbackWorkbench() {
         </div>
       ) : null}
 
-      <Card className="rounded-lg p-4">
-        <CardContent className="space-y-3">
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-secondary/60 p-1">
-            {STATUS_TABS.map((tab) => {
-              const count = tab.value
-                ? counts[tab.value]
-                : (counts.total ?? counts.all);
-              return (
-                <Button
-                  aria-pressed={filter.status === tab.value}
-                  key={tab.value || 'all'}
-                  onClick={() =>
-                    updateUrl((next) => {
-                      next.delete('page');
-                      if (tab.value) next.set('status', tab.value);
-                      else next.delete('status');
-                    })
-                  }
-                  className="h-10 px-4"
-                  variant={filter.status === tab.value ? 'default' : 'ghost'}
-                >
-                  {tab.label}
-                  <span className="ml-1.5 text-xs font-normal opacity-80">
-                    {count ?? '—'}
-                  </span>
-                </Button>
-              );
+      <Card className="rounded-xl border-card-border p-4 sm:px-[18px]">
+        <CardContent className="space-y-3.5">
+          <SegmentedNav
+            ariaLabel="优化反馈状态筛选"
+            items={STATUS_TABS.map((tab) => {
+              const hasCounts = Object.keys(counts).length > 0;
+              return {
+                value: tab.value,
+                label: tab.label,
+                count: tab.value
+                  ? (counts[tab.value] ?? (hasCounts ? 0 : null))
+                  : (counts.total ?? counts.all ?? (hasCounts ? 0 : null)),
+              };
             })}
-          </div>
+            onChange={(val) =>
+              updateUrl((next) => {
+                next.delete('page');
+                if (val) next.set('status', val);
+                else next.delete('status');
+              })
+            }
+            value={filter.status}
+          />
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
@@ -461,7 +570,7 @@ export function FeedbackWorkbench() {
             {repositories.length > 0 || currentTargetFilter ? (
               <select
                 aria-label="目标项目筛选"
-                className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
+                className="h-9 min-w-[140px] rounded-md border border-input bg-surface px-2.5 text-[13px]"
                 onChange={(e) => {
                   const v = e.target.value;
                   updateUrl((next) => {
@@ -474,9 +583,8 @@ export function FeedbackWorkbench() {
                 }}
                 value={currentTargetFilter}
               >
-                <option value="">全部范围</option>
+                <option value="">全部反馈目标</option>
                 <option value="platform">平台本身</option>
-                <option value="repository">全部业务项目</option>
                 {filter.repositoryId &&
                 !repositories.some(
                   ({ id }) => String(id) === filter.repositoryId,
@@ -487,7 +595,7 @@ export function FeedbackWorkbench() {
                 ) : null}
                 {repositories.map((repo) => (
                   <option key={repo.id} value={`repo:${repo.id}`}>
-                    业务项目 · {repo.name}
+                    {repo.name}
                   </option>
                 ))}
               </select>
@@ -495,7 +603,7 @@ export function FeedbackWorkbench() {
 
             <select
               aria-label="优先级筛选"
-              className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
+              className="h-9 min-w-[120px] rounded-md border border-input bg-surface px-2.5 text-[13px]"
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
@@ -505,17 +613,17 @@ export function FeedbackWorkbench() {
               }
               value={filter.priority}
             >
-              <option value="">优先级</option>
+              <option value="">全部优先级</option>
               {FEEDBACK_PRIORITIES.map((p) => (
                 <option key={p} value={p}>
-                  {p}
+                  {PRIORITY_LABELS[p]}
                 </option>
               ))}
             </select>
 
             <select
               aria-label="类型筛选"
-              className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
+              className="h-9 min-w-[120px] rounded-md border border-input bg-surface px-2.5 text-[13px]"
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
@@ -525,7 +633,7 @@ export function FeedbackWorkbench() {
               }
               value={filter.kind}
             >
-              <option value="">类型</option>
+              <option value="">全部类型</option>
               {FEEDBACK_KINDS.map((k) => (
                 <option key={k} value={k}>
                   {KIND_LABELS[k] ?? k}
@@ -535,7 +643,7 @@ export function FeedbackWorkbench() {
 
             <select
               aria-label="模块筛选"
-              className="h-10 min-w-35 rounded-md border border-input bg-surface px-2.5 text-sm"
+              className="h-9 min-w-[120px] rounded-md border border-input bg-surface px-2.5 text-[13px]"
               onChange={(e) =>
                 updateUrl((next) => {
                   next.delete('page');
@@ -545,7 +653,7 @@ export function FeedbackWorkbench() {
               }
               value={filter.module}
             >
-              <option value="">模块</option>
+              <option value="">全部模块</option>
               {FEEDBACK_MODULES.map((m) => (
                 <option key={m} value={m}>
                   {m}
@@ -555,19 +663,19 @@ export function FeedbackWorkbench() {
 
             <Input
               aria-label="搜索反馈"
-              className="h-10 w-65 max-w-full rounded-md border-input bg-surface text-sm"
+              className="h-9 w-[260px] max-w-full rounded-md border-input bg-surface text-[13px]"
               onChange={(e) => setKeywordDraft(e.target.value)}
               placeholder="搜索标题、描述或编号…"
               value={keywordDraft}
             />
 
-            <Button className="h-10" type="submit" variant="outline">
+            <Button className="h-9" size="sm" type="submit" variant="outline">
               搜索
             </Button>
-            <label className="flex items-center gap-2 text-sm">
+            <label className="flex items-center gap-2 text-[13px]">
               <input
                 checked={filter.mine}
-                className="size-5 accent-primary"
+                className="size-4 accent-primary"
                 onChange={(e) =>
                   updateUrl((next) => {
                     next.delete('page');
@@ -591,13 +699,17 @@ export function FeedbackWorkbench() {
               读取优化反馈列表失败。
             </div>
           ) : items.length === 0 ? (
-            <div className="space-y-2 px-4 py-8 text-center sm:py-8">
+            <div className="space-y-2 px-4 py-10 text-center">
               <h2 className="font-semibold">
-                {hasFilters ? '暂无符合条件的优化反馈' : '暂无优化反馈'}
+                {hasFilters ? '没有符合条件的优化反馈' : '暂无优化反馈'}
               </h2>
-              {hasFilters ? null : (
+              {hasFilters ? (
+                <Button onClick={clearFilters} size="sm" variant="outline">
+                  清空筛选
+                </Button>
+              ) : (
                 <>
-                  <p className="text-muted">
+                  <p className="text-sm text-muted">
                     提交评审体验或项目协作中的问题，可在这里跟进处理进度。
                   </p>
                   <Button className="mt-1 h-10" onClick={openCreate}>
@@ -608,13 +720,15 @@ export function FeedbackWorkbench() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="min-w-[820px] table-fixed">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>议题与联动</TableHead>
-                    <TableHead className="w-[240px]">进度</TableHead>
-                    <TableHead className="w-[150px]">提交人</TableHead>
-                    <TableHead className="w-[110px] text-right">操作</TableHead>
+                    <TableHead className="w-[30%]">议题 / 模块</TableHead>
+                    <TableHead className="w-[16%]">反馈目标</TableHead>
+                    <TableHead className="w-[11%]">优先级</TableHead>
+                    <TableHead className="w-[21%]">进度</TableHead>
+                    <TableHead className="w-[15%]">提交人</TableHead>
+                    <TableHead className="w-[76px] text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -643,45 +757,33 @@ export function FeedbackWorkbench() {
                       rec.reporter_name ?? rec.author ?? '-',
                     );
                     const isPendingReview = item.status === 'pending_review';
+                    const targetText =
+                      targetScope === 'repository'
+                        ? repoName || '项目名称待确认'
+                        : '平台本身';
 
                     return (
                       <TableRow
-                        className="cursor-pointer hover:bg-secondary/30"
+                        className="cursor-pointer"
                         key={item.id}
                         onClick={() => selectIssue(item.id)}
                       >
-                        <TableCell>
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="font-mono text-xs text-muted">
-                                #{item.id}
-                              </span>
-                              {(repositories.length > 0 ||
-                                targetScope === 'repository') && (
-                                <Badge variant="outline">
-                                  {targetScope === 'repository' && repoName
-                                    ? repoName
-                                    : '平台本身'}
-                                </Badge>
-                              )}
-                              {item.priority ? (
-                                <Badge
-                                  variant={priorityBadgeVariant(item.priority)}
-                                >
-                                  {item.priority}
-                                </Badge>
-                              ) : null}
+                        <TableCell className="py-3 align-top">
+                          <div className="min-w-0 space-y-1">
+                            <strong
+                              className="block truncate text-[13.5px] font-semibold text-foreground"
+                              title={item.title}
+                            >
+                              {item.title}
+                            </strong>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted">
+                              <span className="font-mono">#{item.id}</span>
+                              <span>{item.module ?? '其他'}</span>
                               <Badge variant="outline">
                                 {KIND_LABELS[item.kind ?? ''] ??
                                   item.kind ??
                                   '优化'}
                               </Badge>
-                              <span className="font-medium text-foreground">
-                                {item.title}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
-                              <span>{item.module ?? '其他'}</span>
                               {attachmentCount > 0 ? (
                                 <span className="inline-flex items-center gap-0.5">
                                   <Paperclip className="size-3" />
@@ -733,40 +835,61 @@ export function FeedbackWorkbench() {
                             </div>
                           </div>
                         </TableCell>
-                        <TableCell>
+                        <TableCell
+                          className="truncate py-3 align-top text-[13px] text-foreground"
+                          title={targetText}
+                        >
+                          {targetText}
+                        </TableCell>
+                        <TableCell className="py-3 align-top">
+                          {item.priority ? (
+                            <Badge
+                              variant={priorityBadgeVariant(item.priority)}
+                            >
+                              {item.priority}
+                            </Badge>
+                          ) : (
+                            <span className="text-xs text-subtle">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="py-3 align-top">
                           <MiniProgress
                             status={item.status}
                             summary={progressSummary}
                           />
                         </TableCell>
-                        <TableCell className="text-xs">
-                          <div className="font-medium text-foreground">
+                        <TableCell className="py-3 align-top text-xs">
+                          <div className="truncate font-medium text-foreground">
                             {reporterName}
                           </div>
-                          <div className="text-[11px] text-muted">
-                            {item.created_at ?? '-'}
+                          <div className="mt-0.5 text-[11.5px] text-subtle tabular-nums">
+                            {formatFeedbackTime(item.created_at)}
                           </div>
                         </TableCell>
                         <TableCell
-                          className="text-right"
+                          className="py-3 text-right align-top"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {session.canEdit && isPendingReview ? (
-                            <Button
-                              onClick={() => selectIssue(item.id)}
-                              size="sm"
-                            >
-                              去审核
-                            </Button>
-                          ) : (
-                            <Button
-                              onClick={() => selectIssue(item.id)}
-                              size="sm"
-                              variant="ghost"
-                            >
-                              查看详情
-                            </Button>
-                          )}
+                          <TableIconActions className="justify-end">
+                            {session.canEdit && isPendingReview ? (
+                              <TableIconButton
+                                hint="去审核"
+                                icon={
+                                  <ClipboardCheck className="size-[15px]" />
+                                }
+                                label="去审核"
+                                onClick={() => selectIssue(item.id)}
+                                tone="primary"
+                              />
+                            ) : (
+                              <TableIconButton
+                                hint="查看详情"
+                                icon={<Eye className="size-[15px]" />}
+                                label="查看详情"
+                                onClick={() => selectIssue(item.id)}
+                              />
+                            )}
+                          </TableIconActions>
                         </TableCell>
                       </TableRow>
                     );
@@ -804,12 +927,14 @@ export function FeedbackWorkbench() {
         }}
       />
 
-      {/* 提交优化反馈弹窗（560px，支持拖拽/选择/Ctrl+V 粘贴截图与缩略图预览） */}
-      <Dialog onOpenChange={setCreateOpen} open={createOpen}>
-        <DialogContent
-          className="top-[min(108px,13dvh)] max-h-[calc(100dvh-124px)] w-[calc(100%-1rem)] max-w-[560px] translate-y-0 gap-2 rounded-lg py-5 sm:top-[min(100px,10dvh)] sm:max-h-[85dvh]"
-          onPaste={handlePaste}
-        >
+      {/* 提交优化反馈弹窗（560px，支持拖拽/选择/全局 Ctrl+V 粘贴截图、取消中断与草稿防丢） */}
+      <Dialog
+        onOpenChange={(next) => {
+          if (!next) requestCloseCreate();
+        }}
+        open={createOpen}
+      >
+        <DialogContent className="top-[min(108px,13dvh)] max-h-[calc(100dvh-124px)] w-[calc(100%-1rem)] max-w-[560px] translate-y-0 gap-2 rounded-lg py-5 sm:top-[min(100px,10dvh)] sm:max-h-[85dvh]">
           <DialogHeader>
             <DialogTitle>提交优化反馈</DialogTitle>
             <DialogDescription className="sr-only">
@@ -944,10 +1069,7 @@ export function FeedbackWorkbench() {
                     ? 'border-accent bg-accent/5 text-accent'
                     : 'border-input bg-secondary/50 hover:border-accent/60'
                 }`}
-                disabled={
-                  uploadMutation.isPending ||
-                  attachments.length >= MAX_ATTACHMENTS
-                }
+                disabled={uploading || attachments.length >= MAX_ATTACHMENTS}
                 onClick={() => fileInputRef.current?.click()}
                 onDragLeave={() => setDragOver(false)}
                 onDragOver={(e) => {
@@ -964,7 +1086,7 @@ export function FeedbackWorkbench() {
               >
                 <Upload className="size-4" />
                 <span>
-                  {uploadMutation.isPending
+                  {uploading
                     ? '正在上传截图…'
                     : '点击选择图片，或直接 Ctrl/Cmd + V 粘贴截图'}
                 </span>
@@ -1028,14 +1150,15 @@ export function FeedbackWorkbench() {
 
             <DialogFooter className="pt-0">
               <Button
-                onClick={() => setCreateOpen(false)}
+                disabled={createMutation.isPending}
+                onClick={requestCloseCreate}
                 type="button"
                 variant="outline"
               >
                 取消
               </Button>
               <Button
-                disabled={createMutation.isPending || uploadMutation.isPending}
+                disabled={createMutation.isPending || uploading}
                 type="submit"
               >
                 {createMutation.isPending ? '提交中…' : '提交反馈'}

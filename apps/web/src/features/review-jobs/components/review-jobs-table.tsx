@@ -2,11 +2,13 @@
 
 import { useQuery } from '@tanstack/react-query';
 import {
+  Eye,
+  GitBranch,
   Plus,
   RefreshCw,
-  Search,
   RotateCcw,
-  StopCircle,
+  Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -14,9 +16,8 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { useWorkspaceSession } from '@/components/layout/workspace-shell';
-import { ReviewWorkbenchNav } from '@/components/layout/review-workbench-nav';
-import { ListPagination } from '@/components/shared/list-pagination';
 import { CommitAuthorSelect } from '@/components/shared/commit-author-select';
+import { ListPagination } from '@/components/shared/list-pagination';
 import { RowActionsMenu } from '@/components/shared/row-actions-menu';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,6 +30,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  IconAction,
+  TableIconActions,
+  TableIconButton,
+  TableIconDivider,
+  TableIconLink,
+} from '@/components/ui/icon-action';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -39,11 +47,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { cn } from '@/lib/utils';
 import {
   useBatchRetryReviewJobs,
   useCancelReviewJob,
   useDeleteReviewJob,
-  useRetryReviewJob,
 } from '../api/mutations';
 import {
   reviewJobsRepositoriesQuery,
@@ -136,16 +144,49 @@ function jobRawStatus(item: LegacyJobItem): string {
   ).toLowerCase();
 }
 
-function formatDateTime(value?: string | null): string {
+const STAGE_LABELS: Record<string, string> = {
+  configuration: '配置校验',
+  git: 'Git 准备',
+  ocr_configuration: 'OCR 配置',
+  preflight: '范围预检',
+  preview: '范围预览',
+  review: '模型评审',
+  validation: '结果校验',
+};
+
+function shortCreatedAt(value?: string | null): string {
   if (!value) return '—';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
+  const now = new Date();
+  const sameYear = date.getFullYear() === now.getFullYear();
   return date.toLocaleString('zh-CN', {
+    ...(sameYear ? {} : { year: 'numeric' }),
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
+    hour12: false,
   });
+}
+
+function localDateRangeToUtc(dateStr: string): {
+  since: string;
+  until: string;
+} {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const start = new Date(y ?? 2026, (m ?? 1) - 1, d ?? 1, 0, 0, 0, 0);
+  const end = new Date(y ?? 2026, (m ?? 1) - 1, d ?? 1, 23, 59, 59, 999);
+  return { since: start.toISOString(), until: end.toISOString() };
+}
+
+function parseDateFromIso(value: string | null): string {
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function buildSearchParams(params: URLSearchParams): TaskSearchQueryParams {
@@ -155,6 +196,7 @@ function buildSearchParams(params: URLSearchParams): TaskSearchQueryParams {
     Math.max(10, Number(params.get('page_size')) || 25),
   );
   const repoId = params.get('repository_id');
+  const eventId = params.get('event_id');
   const status = params.get('status');
   const view = params.get('view');
   const feedbackState = params.get('feedback_state');
@@ -167,12 +209,13 @@ function buildSearchParams(params: URLSearchParams): TaskSearchQueryParams {
   const until = params.get('until');
   const includeSuperseded = params.get('include_superseded') === 'true';
 
-  return {
+  const result: TaskSearchQueryParams & { event_id?: number } = {
     page,
     page_size: pageSize,
     ...(repoId && /^\d+$/.test(repoId)
       ? { repository_id: Number(repoId) }
       : {}),
+    ...(eventId && /^\d+$/.test(eventId) ? { event_id: Number(eventId) } : {}),
     ...(status
       ? {
           status: status as TaskSearchQueryParams['status'],
@@ -194,6 +237,7 @@ function buildSearchParams(params: URLSearchParams): TaskSearchQueryParams {
     ...(until ? { until } : {}),
     ...(includeSuperseded ? { include_superseded: true } : {}),
   };
+  return result;
 }
 
 /** 评审任务检索、快捷筛选与批量操作。 */
@@ -213,15 +257,19 @@ export function ReviewJobsTable() {
   } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<LegacyJobItem | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [refError, setRefError] = useState<string | null>(null);
+  const [moreFiltersOpen, setMoreFiltersOpen] = useState(() =>
+    Boolean(searchParams.get('since') || searchParams.get('until')),
+  );
 
-  const [branchDraft, setBranchDraft] = useState(
-    searchParams.get('target_branch') ?? '',
+  const [refDraft, setRefDraft] = useState(() => {
+    const mr = searchParams.get('mr_iid');
+    if (mr) return `!${mr}`;
+    return searchParams.get('sha') ?? '';
+  });
+  const [createdDateDraft, setCreatedDateDraft] = useState(() =>
+    parseDateFromIso(searchParams.get('since')),
   );
-  const [refDraft, setRefDraft] = useState(
-    searchParams.get('mr_iid') ?? searchParams.get('sha') ?? '',
-  );
-  const [sinceDraft, setSinceDraft] = useState(searchParams.get('since') ?? '');
-  const [untilDraft, setUntilDraft] = useState(searchParams.get('until') ?? '');
 
   const queryParams = useMemo(
     () => buildSearchParams(searchParams),
@@ -231,7 +279,6 @@ export function ReviewJobsTable() {
   const jobsQuery = useQuery(reviewJobsSearchQuery(queryParams));
   const repositoriesQuery = useQuery(reviewJobsRepositoriesQuery());
 
-  const retryMutation = useRetryReviewJob();
   const batchRetryMutation = useBatchRetryReviewJobs();
   const cancelMutation = useCancelReviewJob();
   const deleteMutation = useDeleteReviewJob();
@@ -304,30 +351,41 @@ export function ReviewJobsTable() {
 
   function applyTextFilters(event: React.FormEvent) {
     event.preventDefault();
+    const rawRef = refDraft.trim();
+    if (rawRef) {
+      const mrMatch = /^!?(\d+)$/.exec(rawRef);
+      const shaMatch = /^[0-9a-fA-F]{4,40}$/.test(rawRef);
+      if (!mrMatch && !shaMatch) {
+        setRefError('请输入 MR 编号（如 !128）或 4–40 位提交 SHA');
+        return;
+      }
+    }
+    setRefError(null);
     updateUrl((next) => {
       next.delete('page');
-      const b = branchDraft.trim();
-      const refVal = refDraft.trim().replace(/^!/, '');
-      if (b) next.set('target_branch', b);
-      else next.delete('target_branch');
       next.delete('mr_iid');
       next.delete('sha');
-      if (refVal) {
-        if (/^\d+$/.test(refVal)) next.set('mr_iid', refVal);
-        else next.set('sha', refVal);
+      if (rawRef) {
+        const mrMatch = /^!?(\d+)$/.exec(rawRef);
+        if (mrMatch?.[1]) next.set('mr_iid', mrMatch[1]);
+        else next.set('sha', rawRef);
       }
-      if (sinceDraft) next.set('since', sinceDraft);
-      else next.delete('since');
-      if (untilDraft) next.set('until', untilDraft);
-      else next.delete('until');
+      if (createdDateDraft) {
+        const { since, until } = localDateRangeToUtc(createdDateDraft);
+        next.set('since', since);
+        next.set('until', until);
+      } else {
+        next.delete('since');
+        next.delete('until');
+      }
     });
   }
 
   function resetAllFilters() {
-    setBranchDraft('');
     setRefDraft('');
-    setSinceDraft('');
-    setUntilDraft('');
+    setCreatedDateDraft('');
+    setRefError(null);
+    setMoreFiltersOpen(false);
     setSelectedIds([]);
     router.replace(pathname, { scroll: false });
   }
@@ -419,124 +477,76 @@ export function ReviewJobsTable() {
   const activeStatus =
     searchParams.get('view') ?? searchParams.get('status') ?? '';
   const activeFeedback = searchParams.get('feedback_state') ?? '';
-
-  const primaryFilters = (
-    <>
-      <select
-        aria-label="来源筛选"
-        className="h-10 min-w-0 rounded-md border border-input bg-surface px-2.5 text-sm text-foreground outline-none focus:border-accent"
-        onChange={(e) =>
-          updateUrl((next) => {
-            next.delete('page');
-            if (e.target.value) next.set('source', e.target.value);
-            else next.delete('source');
-          })
-        }
-        value={searchParams.get('source') ?? ''}
-      >
-        <option value="">全部来源</option>
-        <option value="premerge">合并前 MR</option>
-        <option value="mr">合并后 MR</option>
-        <option value="push">目标分支 Push</option>
-      </select>
-
-      <select
-        aria-label="项目筛选"
-        className="h-10 min-w-0 rounded-md border border-input bg-surface px-2.5 text-sm text-foreground outline-none focus:border-accent"
-        onChange={(e) =>
-          updateUrl((next) => {
-            next.delete('page');
-            if (e.target.value) next.set('repository_id', e.target.value);
-            else next.delete('repository_id');
-          })
-        }
-        value={searchParams.get('repository_id') ?? ''}
-      >
-        <option value="">全部项目</option>
-        {repositories.map((repo) => (
-          <option key={repo.id} value={String(repo.id)}>
-            {repo.name}
-          </option>
-        ))}
-      </select>
-
-      <CommitAuthorSelect
-        className="h-10 min-w-0 rounded-md text-sm"
-        onChange={(val) =>
-          updateUrl((next) => {
-            next.delete('page');
-            if (val) next.set('commit_author', val);
-            else next.delete('commit_author');
-          })
-        }
-        repositoryId={searchParams.get('repository_id') ?? ''}
-        scope="tasks"
-        value={searchParams.get('commit_author') ?? ''}
-      />
-    </>
+  const hasDateFilter = Boolean(
+    createdDateDraft || searchParams.get('since') || searchParams.get('until'),
   );
 
   return (
-    <div className="space-y-2.5 md:space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border md:min-h-[70px] md:items-start md:pb-5">
+    <div className="space-y-3 md:space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-4 md:min-h-[70px] md:items-start md:pb-5">
         <h1 className="text-xl font-bold tracking-tight md:text-2xl">
           评审任务
         </h1>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <IconAction
+            disabled={jobsQuery.isFetching || batchRetryMutation.isPending}
+            hint="刷新任务"
+            icon={
+              <RefreshCw
+                className={cn('size-4', jobsQuery.isFetching && 'animate-spin')}
+              />
+            }
+            label="刷新任务"
+            onClick={() => void jobsQuery.refetch()}
+          />
           {session.canOperate ? (
             <Button
+              className="h-10 rounded-md px-4 text-sm"
               disabled={batchRetryMutation.isPending}
               onClick={() => setMrSheetOpen(true)}
-              size="sm"
-              className="h-10 rounded-md px-4 text-sm"
+              size="default"
             >
               <Plus className="size-4" />
               补触发 MR
             </Button>
           ) : null}
-
-          <Button
-            aria-label="刷新任务"
-            className="h-11 w-11 rounded-md bg-surface md:size-10"
-            disabled={jobsQuery.isFetching || batchRetryMutation.isPending}
-            onClick={() => void jobsQuery.refetch()}
-            size="icon"
-            variant="outline"
-          >
-            <RefreshCw
-              className={`size-4 ${jobsQuery.isFetching ? 'animate-spin' : ''}`}
-            />
-          </Button>
         </div>
       </div>
 
-      <ReviewWorkbenchNav current="/jobs" />
-
-      <Card className="rounded-lg p-2.5 md:p-4">
-        <CardContent className="space-y-4">
-          {/* 状态与反馈快捷条 */}
-          <div className="relative flex items-center justify-between gap-2 overflow-x-auto rounded-lg bg-secondary px-1 py-1 md:flex-wrap md:overflow-visible md:px-2">
-            <div className="flex shrink-0 items-center gap-0.5 md:gap-1">
+      <Card className="rounded-xl border-card-border p-3 md:p-[18px]">
+        <CardContent className="space-y-3.5">
+          {/* 快捷状态槽（左）+ 反馈与门禁快捷组（右） */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-card-border bg-[#f2f4f7] p-[3px]">
               {STATUS_FILTERS.slice(0, 6).map((item) => {
                 const isActive = activeStatus === item.value;
                 const count = item.value
                   ? statusCounts[item.value]
                   : (statusCounts.total ?? total);
                 return (
-                  <Button
+                  <button
                     aria-pressed={isActive}
-                    className="h-[30px] gap-1.5 rounded-sm px-2 text-sm font-medium"
+                    className={cn(
+                      'inline-flex h-7 shrink-0 items-center rounded-[6px] px-2.5 text-[13px] whitespace-nowrap transition-colors',
+                      isActive
+                        ? 'bg-surface font-semibold text-accent shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                        : 'font-medium text-muted hover:bg-surface/55 hover:text-foreground',
+                    )}
                     disabled={batchRetryMutation.isPending}
                     key={item.value || 'all'}
                     onClick={() => applyStatus(item.value)}
-                    size="sm"
-                    variant={isActive ? 'default' : 'ghost'}
+                    type="button"
                   >
-                    {item.label}
-                    <span className="text-xs tabular-nums opacity-85">
+                    <span>{item.label}</span>
+                    <span
+                      className={cn(
+                        'ml-[5px] text-xs tabular-nums',
+                        isActive ? 'text-accent opacity-90' : 'opacity-70',
+                      )}
+                    >
                       {count ?? '—'}
                     </span>
-                  </Button>
+                  </button>
                 );
               })}
 
@@ -559,24 +569,9 @@ export function ReviewJobsTable() {
                   ))
                 }
               </RowActionsMenu>
-              <Button
-                aria-pressed={activeStatus === 'gate_blocked'}
-                disabled={batchRetryMutation.isPending}
-                onClick={toggleGateBlocked}
-                size="sm"
-                variant={
-                  activeStatus === 'gate_blocked' ? 'destructive' : 'ghost'
-                }
-              >
-                门禁阻断
-                <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
-                  {gateBlockedCount}
-                </span>
-              </Button>
             </div>
 
-            <fieldset className="flex shrink-0 items-center gap-1.5 border-border border-l pl-1">
-              <legend className="sr-only">反馈状态快捷筛选</legend>
+            <div className="flex flex-wrap items-center gap-1">
               {(
                 [
                   ['pending', '待反馈'],
@@ -584,108 +579,217 @@ export function ReviewJobsTable() {
                 ] as const
               ).map(([value, label]) => {
                 const isActive = activeFeedback === value;
+                const count = feedbackCounts[value];
+                const isHighlight =
+                  value === 'pending' && typeof count === 'number' && count > 0;
                 return (
-                  <Button
+                  <button
                     aria-pressed={isActive}
+                    className={cn(
+                      'inline-flex h-7 items-center rounded-[6px] px-2.5 text-[13px] transition-colors',
+                      isActive
+                        ? 'bg-accent-soft font-semibold text-accent-text'
+                        : isHighlight
+                          ? 'font-medium text-accent hover:bg-accent-soft/60'
+                          : 'font-medium text-muted hover:bg-surface-subtle hover:text-foreground',
+                    )}
                     disabled={batchRetryMutation.isPending}
                     key={value}
                     onClick={() => toggleFeedbackState(value)}
-                    size="sm"
-                    variant={isActive ? 'default' : 'ghost'}
+                    type="button"
                   >
-                    {label}
-                    <span className="ml-1.5 rounded bg-black/10 px-1 text-[11px]">
-                      {feedbackCounts[value] ?? '—'}
+                    <span>{label}</span>
+                    <span className="ml-1 text-xs tabular-nums opacity-85">
+                      {count ?? '—'}
                     </span>
-                  </Button>
+                  </button>
                 );
               })}
-            </fieldset>
+
+              <span aria-hidden="true" className="mx-1 text-xs text-[#e2e6ec]">
+                |
+              </span>
+
+              <button
+                aria-pressed={activeStatus === 'gate_blocked'}
+                className={cn(
+                  'inline-flex h-7 items-center rounded-[6px] px-2.5 text-[13px] transition-colors',
+                  activeStatus === 'gate_blocked'
+                    ? 'bg-danger-soft font-semibold text-danger ring-1 ring-danger-border'
+                    : gateBlockedCount > 0
+                      ? 'bg-danger-soft font-medium text-danger hover:bg-[#ffebe8]'
+                      : 'font-medium text-muted hover:bg-surface-subtle hover:text-foreground',
+                )}
+                disabled={batchRetryMutation.isPending}
+                onClick={toggleGateBlocked}
+                type="button"
+              >
+                <span>门禁阻断</span>
+                <span className="ml-1 text-xs tabular-nums">
+                  {gateBlockedCount}
+                </span>
+              </button>
+            </div>
           </div>
 
-          {/* 组合筛选表单 */}
-          <form
-            className="flex items-center gap-1.5 lg:gap-2"
-            onSubmit={applyTextFilters}
-          >
-            <Input
-              aria-label="MR 编号或提交 SHA"
-              className="h-10 min-w-0 flex-1 rounded-md bg-surface text-xs md:text-sm lg:flex-[1.25]"
-              onChange={(e) => setRefDraft(e.target.value)}
-              placeholder="MR 编号或 SHA"
-              value={refDraft}
-            />
+          {/* 紧凑组合筛选栏 */}
+          <form className="space-y-2" onSubmit={applyTextFilters}>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-[224px]">
+                <Search
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-subtle"
+                />
+                <Input
+                  aria-label="MR 编号或提交 SHA"
+                  className="h-9 rounded-[7px] bg-surface pr-7 pl-8 text-[13px]"
+                  onChange={(e) => {
+                    setRefDraft(e.target.value);
+                    if (refError) setRefError(null);
+                  }}
+                  placeholder="MR 编号或提交 SHA"
+                  value={refDraft}
+                />
+                {refDraft ? (
+                  <button
+                    aria-label="清空 MR 或 SHA 输入"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 text-subtle hover:text-foreground"
+                    onClick={() => {
+                      setRefDraft('');
+                      setRefError(null);
+                    }}
+                    type="button"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                ) : null}
+              </div>
 
-            <div className="hidden min-w-0 flex-[3] grid-cols-3 items-center gap-2 md:grid">
-              {primaryFilters}
+              <select
+                aria-label="项目筛选"
+                className="h-9 w-full rounded-[7px] border border-input bg-surface px-2.5 text-[13px] text-foreground outline-none focus:border-accent sm:w-[170px]"
+                onChange={(e) =>
+                  updateUrl((next) => {
+                    next.delete('page');
+                    if (e.target.value)
+                      next.set('repository_id', e.target.value);
+                    else next.delete('repository_id');
+                  })
+                }
+                value={searchParams.get('repository_id') ?? ''}
+              >
+                <option value="">全部项目</option>
+                {repositories.map((repo) => (
+                  <option key={repo.id} value={String(repo.id)}>
+                    {repo.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="来源筛选"
+                className="h-9 w-full rounded-[7px] border border-input bg-surface px-2.5 text-[13px] text-foreground outline-none focus:border-accent sm:w-[140px]"
+                onChange={(e) =>
+                  updateUrl((next) => {
+                    next.delete('page');
+                    if (e.target.value) next.set('source', e.target.value);
+                    else next.delete('source');
+                  })
+                }
+                value={searchParams.get('source') ?? ''}
+              >
+                <option value="">全部来源</option>
+                <option value="premerge">合并前 MR</option>
+                <option value="mr">合并后 MR</option>
+                <option value="push">目标分支 Push</option>
+              </select>
+
+              <CommitAuthorSelect
+                className="h-9 w-full rounded-[7px] text-[13px] sm:w-[158px]"
+                onChange={(val) =>
+                  updateUrl((next) => {
+                    next.delete('page');
+                    if (val) next.set('commit_author', val);
+                    else next.delete('commit_author');
+                  })
+                }
+                repositoryId={searchParams.get('repository_id') ?? ''}
+                scope="tasks"
+                value={searchParams.get('commit_author') ?? ''}
+              />
+
+              <Button
+                aria-expanded={moreFiltersOpen}
+                className="h-9 shrink-0 rounded-[7px] px-3 text-[13px] font-medium"
+                onClick={() => setMoreFiltersOpen((open) => !open)}
+                size="sm"
+                type="button"
+                variant="outline"
+              >
+                <SlidersHorizontal className="size-3.5" />
+                <span>更多筛选{hasDateFilter ? ' · 1' : ''}</span>
+              </Button>
+
+              <div className="ml-auto flex items-center gap-2">
+                <Button
+                  className="h-9 rounded-[7px] px-4 text-[13px]"
+                  size="sm"
+                  type="submit"
+                >
+                  查询
+                </Button>
+                <Button
+                  aria-label="清空筛选"
+                  className="h-9 px-2 text-[13px]"
+                  onClick={resetAllFilters}
+                  size="sm"
+                  type="button"
+                  variant="link"
+                >
+                  重置
+                </Button>
+              </div>
             </div>
 
-            <details className="relative">
-              <summary className="flex h-10 cursor-pointer list-none items-center whitespace-nowrap rounded-md border border-input bg-surface px-2 text-xs md:px-3 md:text-sm">
-                更多筛选
-              </summary>
-              <fieldset className="absolute top-full -right-14 z-20 mt-1 flex w-[min(440px,80vw)] md:right-0 flex-wrap items-center gap-2 rounded-lg border border-border bg-surface p-3 shadow">
-                <legend className="sr-only">其他任务条件</legend>
-                <div className="flex w-full flex-wrap gap-2 md:hidden">
-                  {primaryFilters}
-                </div>
-                <Input
-                  aria-label="目标分支"
-                  className="h-9 w-28 text-xs"
-                  onChange={(e) => setBranchDraft(e.target.value)}
-                  placeholder="目标分支"
-                  value={branchDraft}
-                />
-                <Input
-                  aria-label="创建起始日期"
-                  className="h-9 w-34 text-xs"
-                  onChange={(e) => setSinceDraft(e.target.value)}
-                  type="date"
-                  value={sinceDraft}
-                />
-                <Input
-                  aria-label="创建结束日期"
-                  className="h-9 w-34 text-xs"
-                  onChange={(e) => setUntilDraft(e.target.value)}
-                  type="date"
-                  value={untilDraft}
-                />
+            {refError ? (
+              <p className="text-xs text-danger" role="alert">
+                {refError}
+              </p>
+            ) : null}
 
-                <label className="flex items-center gap-1.5 text-xs text-muted">
-                  <input
-                    checked={searchParams.get('include_superseded') === 'true'}
-                    onChange={(e) =>
+            {moreFiltersOpen ? (
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <div className="flex items-center gap-2">
+                  <label
+                    className="text-xs text-muted"
+                    htmlFor="jobs-created-date"
+                  >
+                    创建日期
+                  </label>
+                  <Input
+                    className="h-9 w-[180px] rounded-[7px] text-[13px]"
+                    id="jobs-created-date"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCreatedDateDraft(val);
                       updateUrl((next) => {
                         next.delete('page');
-                        if (e.target.checked)
-                          next.set('include_superseded', 'true');
-                        else next.delete('include_superseded');
-                      })
-                    }
-                    type="checkbox"
+                        if (val) {
+                          const { since, until } = localDateRangeToUtc(val);
+                          next.set('since', since);
+                          next.set('until', until);
+                        } else {
+                          next.delete('since');
+                          next.delete('until');
+                        }
+                      });
+                    }}
+                    type="date"
+                    value={createdDateDraft}
                   />
-                  含失效版本
-                </label>
-              </fieldset>
-            </details>
-
-            <Button
-              className="h-10 shrink-0 rounded-md px-2 md:px-4 md:text-sm"
-              size="sm"
-              type="submit"
-            >
-              <Search className="hidden size-4 md:block" /> 查询
-            </Button>
-            <Button
-              aria-label="清空筛选"
-              className="size-10 shrink-0 rounded-md"
-              onClick={resetAllFilters}
-              size="icon"
-              type="button"
-              variant="outline"
-            >
-              <X className="size-4" />
-            </Button>
+                </div>
+              </div>
+            ) : null}
           </form>
 
           {/* 已启用筛选条件标签条 */}
@@ -701,6 +805,14 @@ export function ReviewJobsTable() {
                 key: 'repository_id',
                 label: '项目',
                 value: repoName,
+              });
+            }
+            const eventVal = searchParams.get('event_id');
+            if (eventVal) {
+              chips.push({
+                key: 'event_id',
+                label: '合并事件',
+                value: `#${eventVal}`,
               });
             }
             const srcVal = searchParams.get('source');
@@ -738,27 +850,31 @@ export function ReviewJobsTable() {
             }
             const sinceVal = searchParams.get('since');
             if (sinceVal) {
-              chips.push({ key: 'since', label: '起始', value: sinceVal });
-            }
-            const untilVal = searchParams.get('until');
-            if (untilVal) {
-              chips.push({ key: 'until', label: '结束', value: untilVal });
+              chips.push({
+                key: 'since',
+                label: '创建日期',
+                value: parseDateFromIso(sinceVal) || sinceVal,
+              });
             }
             if (chips.length === 0) return null;
             return (
               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 {chips.map((chip) => (
                   <span
-                    className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/40 px-2 py-0.5 text-foreground"
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-subtle px-2 py-0.5 text-foreground"
                     key={chip.key}
                   >
                     {chip.label}：{chip.value}
                     <button
-                      aria-label={`移除${chip.label}筛选`}
+                      aria-label={`清除${chip.label}筛选`}
                       className="text-muted hover:text-foreground"
                       onClick={() =>
                         updateUrl((next) => {
                           next.delete(chip.key);
+                          if (chip.key === 'since') {
+                            next.delete('until');
+                            setCreatedDateDraft('');
+                          }
                           next.delete('page');
                         })
                       }
@@ -847,11 +963,11 @@ export function ReviewJobsTable() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <Table>
+              <Table className="md:min-w-[1020px] md:table-fixed">
                 <TableHeader>
-                  <TableRow className="bg-secondary/60">
+                  <TableRow>
                     {session.canOperate ? (
-                      <TableHead className="w-10">
+                      <TableHead className="w-10 md:w-[42px]">
                         <input
                           aria-label="全选当前页可重审任务"
                           checked={
@@ -865,26 +981,30 @@ export function ReviewJobsTable() {
                       </TableHead>
                     ) : null}
                     <TableHead className="md:hidden">任务与评审摘要</TableHead>
-                    <TableHead className="hidden md:table-cell">
-                      任务 / 分支
+                    <TableHead className="hidden w-[22%] md:table-cell">
+                      任务 / 目标分支
                     </TableHead>
-                    <TableHead className="hidden md:table-cell">
+                    <TableHead className="hidden w-[13%] md:table-cell">
                       提交人
                     </TableHead>
-                    <TableHead className="hidden md:table-cell">
+                    <TableHead className="hidden w-[15%] md:table-cell">
                       评审状态
                     </TableHead>
-                    <TableHead className="hidden md:table-cell">
-                      发现 / 价值反馈
+                    <TableHead className="hidden w-[19%] md:table-cell">
+                      发现与反馈
                     </TableHead>
-                    <TableHead className="hidden md:table-cell">飞书</TableHead>
-                    <TableHead className="hidden md:table-cell">
-                      耗时 / 尝试
+                    <TableHead className="hidden w-[11%] md:table-cell">
+                      飞书
                     </TableHead>
-                    <TableHead className="hidden md:table-cell">
-                      创建时间
+                    <TableHead className="hidden w-[12%] md:table-cell">
+                      创建 / 执行
                     </TableHead>
-                    <TableHead className="hidden text-right md:table-cell">
+                    <TableHead
+                      className={cn(
+                        'sticky right-0 hidden bg-[#fafafa] text-left shadow-[-5px_0_7px_-7px_#d9d9d9] md:table-cell',
+                        session.canDelete ? 'w-[96px]' : 'w-[64px]',
+                      )}
+                    >
                       操作
                     </TableHead>
                   </TableRow>
@@ -897,6 +1017,7 @@ export function ReviewJobsTable() {
                       variant: 'secondary' as const,
                     };
                     const gateDecision = job.gate_decision ?? '';
+                    const isBlocked = gateDecision.startsWith('blocked_');
                     const gateMeta = GATE_LABELS[gateDecision];
                     const isTerminal =
                       TERMINAL_STATUSES.has(status) && !job.active_recovery_id;
@@ -925,24 +1046,90 @@ export function ReviewJobsTable() {
                       timingObj?.execution_seconds ??
                       rec.execution_seconds ??
                       rec.duration_seconds;
-                    const taskSource =
-                      job.source === 'push'
-                        ? 'Push'
-                        : job.mr_iid
-                          ? `MR !${job.mr_iid}`
-                          : job.target_branch;
+                    const firstQueueSec = timingObj?.first_queue_seconds;
+                    const recoveryCount = Number(
+                      rec.recovery_execution_count ?? 0,
+                    );
+                    const activeRecoveryStatus =
+                      typeof rec.active_recovery_status === 'string'
+                        ? rec.active_recovery_status
+                        : null;
+                    const failureStage =
+                      typeof rec.failure_stage === 'string'
+                        ? rec.failure_stage
+                        : null;
+                    const jobReason =
+                      typeof rec.reason === 'string' ? rec.reason : null;
+                    const attemptsCount = job.attempts ?? 1;
                     const recoveryFailed = Number(
                       rec.recovery_delivery_failed_count ?? 0,
                     );
+                    const isMrSource =
+                      job.source !== 'push' &&
+                      typeof job.mr_iid === 'number' &&
+                      job.mr_iid > 0;
+                    const mrSourcePrefix =
+                      job.source === 'premerge' ? '合并前 MR' : '合并后 MR';
+                    const taskSourceText = isMrSource
+                      ? `${mrSourcePrefix} !${job.mr_iid}${job.target_branch ? ` · ${job.target_branch}` : ''}`
+                      : `Push${job.target_branch ? ` · ${job.target_branch}` : ''}${job.commit_sha ? ` · ${job.commit_sha.slice(0, 8)}` : ''}`;
+
+                    const dotColor = isBlocked
+                      ? 'bg-[#ff4d4f]'
+                      : status === 'complete' || status === 'succeeded'
+                        ? 'bg-[#22c55e]'
+                        : status === 'running'
+                          ? 'bg-accent'
+                          : status === 'partial'
+                            ? 'bg-[#faad14]'
+                            : status === 'failed'
+                              ? 'bg-[#ff4d4f]'
+                              : 'bg-[#9ca3af]';
+                    const statusTextClass = isBlocked
+                      ? 'font-semibold text-danger'
+                      : status === 'complete' || status === 'succeeded'
+                        ? 'text-foreground'
+                        : status === 'running'
+                          ? 'text-accent-text'
+                          : status === 'partial'
+                            ? 'font-semibold text-warning'
+                            : status === 'failed'
+                              ? 'font-semibold text-danger'
+                              : 'text-muted';
+                    const secondaryStatusLine = isBlocked
+                      ? statusMeta.label
+                      : [
+                          gateDecision === 'pass' ? '门禁放行' : '',
+                          status === 'partial' ? '覆盖不完整' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+
+                    const deleteDisabled =
+                      !isTerminal ||
+                      Boolean(job.active_recovery_id) ||
+                      batchRetryMutation.isPending;
+                    const deleteTooltip = !TERMINAL_STATUSES.has(status)
+                      ? '请先取消任务或等待执行结束'
+                      : job.active_recovery_id || batchRetryMutation.isPending
+                        ? '请等待当前操作或补审结束'
+                        : '删除任务';
 
                     return (
                       <TableRow
-                        className="cursor-pointer hover:bg-secondary/25"
+                        className={cn(
+                          'cursor-pointer',
+                          isBlocked &&
+                            'bg-[#fff9f8] hover:bg-[#fff2f0] [&>td:first-child]:shadow-[inset_3px_0_0_#ff4d4f]',
+                        )}
                         key={job.id}
                         onClick={() => router.push(detailHref(job.id))}
                       >
                         {session.canOperate ? (
-                          <TableCell onClick={(e) => e.stopPropagation()}>
+                          <TableCell
+                            className="py-[11px]"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <input
                               aria-label={`选择任务 #${job.id}`}
                               checked={activeSelected.includes(job.id)}
@@ -975,12 +1162,7 @@ export function ReviewJobsTable() {
                               </Badge>
                             ) : null}
                           </div>
-                          <p className="text-xs text-muted">
-                            {taskSource ?? '—'}
-                            {job.commit_sha
-                              ? ` · ${job.commit_sha.slice(0, 8)}`
-                              : ''}
-                          </p>
+                          <p className="text-xs text-muted">{taskSourceText}</p>
                           <div className="text-xs">
                             <TaskIssueSummary job={job} />
                           </div>
@@ -994,37 +1176,43 @@ export function ReviewJobsTable() {
                               <dt>耗时 / 尝试</dt>
                               <dd>
                                 {formatDurationCompact(durationSec)} /{' '}
-                                {job.attempts ?? 1} 次
+                                {attemptsCount} 次
                               </dd>
                               <dt>飞书</dt>
                               <dd>{deliveryMeta?.label ?? '未创建'}</dd>
                               <dt>创建时间</dt>
                               <dd>
-                                {formatDateTime(
+                                {shortCreatedAt(
                                   job.created_at ?? job.finished_at,
                                 )}
                               </dd>
                             </dl>
                           </details>
-                          <div className="flex flex-wrap items-center gap-3 text-sm">
-                            <Link
-                              className="text-accent hover:underline"
-                              href={detailHref(job.id)}
-                            >
-                              查看详情
-                            </Link>
-                            {session.canDelete && isTerminal ? (
-                              <button
-                                className="text-danger hover:underline"
-                                onClick={() => setDeleteTarget(job)}
-                                type="button"
-                              >
-                                删除
-                              </button>
-                            ) : null}
+                          <div className="flex items-center justify-between border-t border-border pt-2">
+                            <TableIconActions>
+                              <TableIconLink
+                                hint="查看详情"
+                                href={detailHref(job.id)}
+                                icon={<Eye className="size-[15px]" />}
+                                label={`查看任务 ${job.id} 详情`}
+                                tone="primary"
+                              />
+                              {session.canDelete && isTerminal ? (
+                                <>
+                                  <TableIconDivider />
+                                  <TableIconButton
+                                    hint="删除任务"
+                                    icon={<Trash2 className="size-[15px]" />}
+                                    label={`删除任务 ${job.id}`}
+                                    onClick={() => setDeleteTarget(job)}
+                                    tone="danger"
+                                  />
+                                </>
+                              ) : null}
+                            </TableIconActions>
                             {session.canOperate && isActive ? (
                               <button
-                                className="text-muted hover:underline"
+                                className="text-xs text-muted hover:underline"
                                 disabled={
                                   cancelMutation.isPending ||
                                   Boolean(job.cancel_requested)
@@ -1037,153 +1225,241 @@ export function ReviewJobsTable() {
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="hidden md:table-cell">
-                          <div className="flex flex-wrap items-center gap-1.5">
+
+                        {/* 列 1：任务 / 目标分支 */}
+                        <TableCell className="hidden py-[11px] md:table-cell">
+                          <div className="flex min-w-0 items-center gap-1.5">
                             <Link
-                              className="font-semibold text-accent hover:underline"
+                              className="flex min-w-0 items-center gap-1.5 truncate text-[13px] font-medium hover:underline"
                               href={detailHref(job.id)}
                               onClick={(e) => e.stopPropagation()}
+                              title={`#${job.id} ${repoLabel}`}
                             >
-                              {repoLabel}
+                              <span className="shrink-0 font-mono text-muted">
+                                #{job.id}
+                              </span>
+                              <span className="truncate font-semibold text-accent">
+                                {repoLabel}
+                              </span>
                             </Link>
-                            <span className="rounded bg-secondary px-1.5 font-mono text-xs text-muted">
-                              #{job.id}
-                            </span>
+                            {isMrSource ? (
+                              <span className="shrink-0 rounded bg-[#f2f4f7] px-[5px] font-mono text-[11px] leading-[18px] text-muted">
+                                !{job.mr_iid}
+                              </span>
+                            ) : null}
                             {job.superseded ? (
-                              <Badge variant="outline">已失效</Badge>
-                            ) : null}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted">
-                            {taskSource}
-                            {job.commit_sha ? (
-                              <span>· {job.commit_sha.slice(0, 8)}</span>
-                            ) : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="hidden text-xs text-muted md:table-cell">
-                          {job.commit_author || '未记录'}
-                        </TableCell>
-                        <TableCell className="hidden md:table-cell">
-                          <div className="flex flex-col items-start gap-1">
-                            <div className="flex flex-wrap items-center gap-1">
-                              <Badge variant={statusMeta.variant}>
-                                {statusMeta.label}
+                              <Badge className="shrink-0" variant="outline">
+                                已失效
                               </Badge>
-                              {gateMeta ? (
-                                <Badge variant={gateMeta.variant}>
-                                  {gateMeta.label}
-                                </Badge>
-                              ) : null}
+                            ) : null}
+                          </div>
+                          <div
+                            className="mt-0.5 flex min-w-0 items-center truncate text-xs text-muted"
+                            title={taskSourceText}
+                          >
+                            {isMrSource ? (
+                              <>
+                                <span className="shrink-0">
+                                  {mrSourcePrefix}
+                                </span>
+                                {job.target_branch ? (
+                                  <span className="ml-2 inline-flex min-w-0 items-center gap-1 truncate font-mono">
+                                    <GitBranch
+                                      aria-hidden="true"
+                                      className="size-[11px] shrink-0 text-subtle"
+                                    />
+                                    <span className="truncate">
+                                      {job.target_branch}
+                                    </span>
+                                  </span>
+                                ) : null}
+                              </>
+                            ) : (
+                              <span className="truncate font-mono">
+                                {taskSourceText}
+                              </span>
+                            )}
+                          </div>
+                        </TableCell>
+
+                        {/* 列 2：提交人 */}
+                        <TableCell
+                          className="hidden truncate py-[11px] text-[13px] md:table-cell"
+                          title={job.commit_author || '未记录'}
+                        >
+                          {job.commit_author ? (
+                            <span className="text-foreground">
+                              {job.commit_author}
+                            </span>
+                          ) : (
+                            <span className="text-subtle">未记录</span>
+                          )}
+                        </TableCell>
+
+                        {/* 列 3：评审状态（统一圆点 + 次行 pl-3 对齐） */}
+                        <TableCell className="hidden py-[11px] md:table-cell">
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5 text-[13px]">
+                              <span
+                                aria-hidden="true"
+                                className={cn(
+                                  'size-1.5 shrink-0 rounded-full',
+                                  dotColor,
+                                )}
+                              />
+                              <span className={cn('truncate', statusTextClass)}>
+                                {isBlocked ? '门禁阻断' : statusMeta.label}
+                              </span>
                             </div>
+                            {secondaryStatusLine ? (
+                              <div className="truncate pl-3 text-xs text-subtle">
+                                {secondaryStatusLine}
+                              </div>
+                            ) : null}
+                            {!isBlocked && gateDecision === 'overridden' ? (
+                              <div className="pl-3">
+                                <Badge variant="warning">人工放行</Badge>
+                              </div>
+                            ) : null}
                             {job.active_recovery_id ? (
-                              <span className="text-[11px] text-accent">
-                                补审中
-                              </span>
-                            ) : status === 'partial' ? (
-                              <span className="text-[11px] text-warning">
-                                覆盖不完整
-                              </span>
+                              <div className="truncate pl-3 text-xs text-accent">
+                                {activeRecoveryStatus === 'running'
+                                  ? '补审运行中'
+                                  : '补审排队中'}
+                              </div>
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="hidden text-xs md:table-cell">
+
+                        {/* 列 4：发现与反馈 */}
+                        <TableCell className="hidden py-[11px] text-xs md:table-cell">
                           <TaskIssueSummary job={job} />
                         </TableCell>
-                        <TableCell className="hidden text-xs md:table-cell">
-                          {deliveryMeta ? (
-                            <Badge variant={deliveryMeta.variant}>
-                              {deliveryMeta.label}
-                            </Badge>
+
+                        {/* 列 5：飞书 */}
+                        <TableCell className="hidden py-[11px] text-[13px] md:table-cell">
+                          {!notifyStatus ? (
+                            <span className="inline-flex items-center gap-1.5 text-subtle">
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full bg-[#d1d5db]"
+                              />
+                              <span>未创建</span>
+                            </span>
+                          ) : notifyStatus === 'sent' ? (
+                            <span className="inline-flex items-center gap-1.5 text-foreground">
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full bg-[#22c55e]"
+                              />
+                              <span>已发送</span>
+                            </span>
+                          ) : notifyStatus === 'pending' ||
+                            notifyStatus === 'sending' ||
+                            notifyStatus === 'queued' ? (
+                            <span className="inline-flex items-center gap-1.5 text-accent-text">
+                              <span
+                                aria-hidden="true"
+                                className="size-1.5 shrink-0 rounded-full bg-accent"
+                              />
+                              <span>{deliveryMeta?.label ?? notifyStatus}</span>
+                            </span>
                           ) : (
-                            <span className="text-muted">未创建</span>
+                            <Badge
+                              variant={deliveryMeta?.variant ?? 'secondary'}
+                            >
+                              {deliveryMeta?.label ?? notifyStatus}
+                            </Badge>
                           )}
                           {recoveryFailed > 0 ? (
-                            <div className="mt-0.5 text-[11px] text-danger">
-                              补充失败 {recoveryFailed}
+                            <div className="mt-0.5 pl-3 text-xs text-danger">
+                              补充通知失败 {recoveryFailed} 条
                             </div>
                           ) : null}
                         </TableCell>
-                        <TableCell className="hidden whitespace-nowrap text-xs text-muted md:table-cell">
-                          <div className="font-medium text-foreground">
-                            {formatDurationCompact(durationSec)}
+
+                        {/* 列 6：创建 / 执行 */}
+                        <TableCell className="hidden py-[11px] md:table-cell">
+                          <div className="text-[13px] text-foreground tabular-nums">
+                            {shortCreatedAt(job.created_at ?? job.finished_at)}
                           </div>
-                          <div className="text-[11px]">
-                            {job.attempts ?? 1} 次
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-subtle">
+                            {status === 'running' ? (
+                              <span className="truncate">
+                                {failureStage
+                                  ? `${STAGE_LABELS[failureStage] ?? failureStage} · `
+                                  : ''}
+                                {typeof durationSec === 'number'
+                                  ? `已开始 ${formatDurationCompact(durationSec)}`
+                                  : '开始时间待核对'}
+                              </span>
+                            ) : status === 'queued' ? (
+                              <span className="truncate">
+                                {attemptsCount <= 1 &&
+                                typeof firstQueueSec === 'number'
+                                  ? `已排队 ${formatDurationCompact(firstQueueSec)}`
+                                  : jobReason || '等待 Worker 领取'}
+                              </span>
+                            ) : (
+                              <div className="space-y-1">
+                                <div className="tabular-nums">
+                                  {formatDurationCompact(durationSec)}
+                                </div>
+                                {attemptsCount > 1 || recoveryCount > 0 ? (
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    {attemptsCount > 1 ? (
+                                      <Badge
+                                        className="px-1 py-0 text-[10.5px]"
+                                        variant="warning"
+                                      >
+                                        重试 {attemptsCount} 次
+                                      </Badge>
+                                    ) : null}
+                                    {recoveryCount > 0 ? (
+                                      <Badge
+                                        className="px-1 py-0 text-[10.5px]"
+                                        variant="default"
+                                      >
+                                        补审 {recoveryCount} 次
+                                      </Badge>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            )}
                           </div>
                         </TableCell>
-                        <TableCell className="hidden whitespace-nowrap text-xs text-muted md:table-cell">
-                          {formatDateTime(job.created_at ?? job.finished_at)}
-                        </TableCell>
+
+                        {/* 列 7：统一 30×30 图标操作（右置 sticky） */}
                         <TableCell
-                          className="hidden text-right md:table-cell"
+                          className={cn(
+                            'sticky right-0 hidden py-[11px] text-left shadow-[-5px_0_7px_-7px_#d9d9d9] md:table-cell',
+                            isBlocked ? 'bg-[#fff9f8]' : 'bg-surface',
+                          )}
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="flex justify-end gap-1.5">
-                            <Button asChild size="sm" variant="link">
-                              <Link href={detailHref(job.id)}>详情</Link>
-                            </Button>
-                            {(session.canOperate && (isTerminal || isActive)) ||
-                            (session.canDelete && isTerminal) ? (
-                              <RowActionsMenu label={`任务 ${job.id} 更多操作`}>
-                                {(close) => (
-                                  <>
-                                    {session.canOperate && isTerminal ? (
-                                      <Button
-                                        disabled={retryMutation.isPending}
-                                        onClick={() => {
-                                          close();
-                                          if (
-                                            window.confirm(
-                                              `重新评审任务 #${job.id}？将再次调用模型并可能产生费用。`,
-                                            )
-                                          ) {
-                                            retryMutation.mutate(job.id);
-                                          }
-                                        }}
-                                        size="sm"
-                                        variant="outline"
-                                      >
-                                        重新评审
-                                      </Button>
-                                    ) : null}
-                                    {session.canOperate && isActive ? (
-                                      <Button
-                                        disabled={
-                                          cancelMutation.isPending ||
-                                          Boolean(job.cancel_requested)
-                                        }
-                                        onClick={() => {
-                                          close();
-                                          cancelMutation.mutate(job.id);
-                                        }}
-                                        size="sm"
-                                        variant="outline"
-                                      >
-                                        <StopCircle className="mr-1 size-3.5" />
-                                        {job.cancel_requested
-                                          ? '停止中'
-                                          : '停止'}
-                                      </Button>
-                                    ) : null}
-                                    {session.canDelete && isTerminal ? (
-                                      <Button
-                                        aria-label={`删除任务 #${job.id}`}
-                                        onClick={() => {
-                                          close();
-                                          setDeleteTarget(job);
-                                        }}
-                                        size="sm"
-                                        variant="ghost"
-                                      >
-                                        <Trash2 className="size-3.5 text-danger" />{' '}
-                                        删除
-                                      </Button>
-                                    ) : null}
-                                  </>
-                                )}
-                              </RowActionsMenu>
+                          <TableIconActions>
+                            <TableIconLink
+                              hint="查看详情"
+                              href={detailHref(job.id)}
+                              icon={<Eye className="size-[15px]" />}
+                              label={`查看任务 ${job.id} 详情`}
+                              tone="primary"
+                            />
+                            {session.canDelete ? (
+                              <>
+                                <TableIconDivider />
+                                <TableIconButton
+                                  disabled={deleteDisabled}
+                                  hint={deleteTooltip}
+                                  icon={<Trash2 className="size-[15px]" />}
+                                  label={`删除任务 ${job.id}`}
+                                  onClick={() => setDeleteTarget(job)}
+                                  tone="danger"
+                                />
+                              </>
                             ) : null}
-                          </div>
+                          </TableIconActions>
                         </TableCell>
                       </TableRow>
                     );
@@ -1214,6 +1490,7 @@ export function ReviewJobsTable() {
       </Card>
 
       <MrTriggerSheet
+        canBatchById={session.canDelete}
         disabled={batchRetryMutation.isPending}
         onOpenChange={setMrSheetOpen}
         open={mrSheetOpen}

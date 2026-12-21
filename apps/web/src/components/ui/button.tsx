@@ -14,13 +14,13 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'border-transparent bg-primary text-primary-foreground hover:opacity-90',
+          'border-transparent bg-primary text-primary-foreground hover:opacity-90 disabled:border-[#d9d9d9] disabled:bg-[#f5f5f5] disabled:text-black/35 disabled:opacity-100',
         primary:
-          'border-transparent bg-accent text-accent-foreground hover:opacity-90',
+          'border-transparent bg-accent text-accent-foreground hover:opacity-90 disabled:border-[#d9d9d9] disabled:bg-[#f5f5f5] disabled:text-black/35 disabled:opacity-100',
         secondary:
-          'border-border bg-surface text-foreground hover:bg-border/50',
+          'border-[#d9d9d9] bg-surface text-foreground hover:bg-border/50 disabled:bg-[#f5f5f5] disabled:text-black/35 disabled:opacity-100',
         outline:
-          'border-border bg-transparent text-foreground hover:bg-surface',
+          'border-[#d9d9d9] bg-surface text-foreground hover:border-accent hover:text-accent disabled:bg-[#f5f5f5] disabled:text-black/35 disabled:opacity-100',
         ghost:
           'border-transparent bg-transparent text-foreground hover:bg-surface',
         destructive:

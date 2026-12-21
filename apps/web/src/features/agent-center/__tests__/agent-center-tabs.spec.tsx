@@ -99,7 +99,7 @@ describe('AgentCenterTabs', () => {
   it('渲染 8781 的三个工作台标签和版本化评审方案', async () => {
     renderWithQuery(<AgentCenterTabs />);
 
-    expect(await screen.findByText('安全审查基线 v1')).toBeInTheDocument();
+    expect(await screen.findByText(/安全审查基线 v1/)).toBeInTheDocument();
     expect(screen.getByText('平台默认')).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: '能力库' })).toBeInTheDocument();
     expect(

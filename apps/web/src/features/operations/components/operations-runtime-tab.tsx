@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, ChevronDown, Save } from 'lucide-react';
+import { AlertTriangle, ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
 import { useSaveWorkerSchedulerMutation } from '../api/mutations';
 import { workerSchedulerQuery } from '../api/queries';
 
@@ -172,9 +173,10 @@ export function OperationsRuntimeTab({
     );
   }
   const extraAlerts = alertsList.filter(
-    (item) => !((attentionCount ?? 0) > 0 && item.includes('失败或部分完成')),
+    (item) =>
+      !((attentionCount ?? 0) > 0 && item.includes('失败或部分完成')) &&
+      !(!backupHealthy && item.startsWith('备份缺失、损坏或超过 48 小时')),
   );
-  const hasAttention = (attentionCount ?? 0) > 0 || failedDeliveries > 0;
 
   const serverConcurrency =
     schedulerQuery.data?.model_task_concurrency ??
@@ -222,13 +224,87 @@ export function OperationsRuntimeTab({
 
   return (
     <div className="space-y-4">
+      {/* 告警与基础设施风险提示条（置于 4 张 KPI 卡片上方，对齐 8781 r2） */}
+      {data &&
+      (failedDeliveries > 0 ||
+        infraRisks.length > 0 ||
+        extraAlerts.length > 0) ? (
+        <div className="space-y-2 text-xs">
+          {failedDeliveries > 0 ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#ffd591] bg-[#fff7e6] px-3.5 py-2.5 text-[#ad4e00]"
+              role="status"
+            >
+              <span className="flex items-center gap-2 font-medium">
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-[#fa8c16]"
+                />
+                <span>通知失败 {failedDeliveries} 项</span>
+              </span>
+              <Link
+                className="font-medium text-accent hover:underline"
+                href="/jobs?view=notification_failed"
+              >
+                查看通知失败 ›
+              </Link>
+            </div>
+          ) : null}
+
+          {infraRisks.length > 0 ? (
+            <div
+              className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-warning-border bg-warning-soft px-3.5 py-2.5 text-foreground"
+              role="alert"
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold">
+                  <AlertTriangle className="size-3.5 text-warning" />
+                  <span>运维风险待核对</span>
+                </div>
+                {infraRisks.map((risk) => (
+                  <div className="text-muted" key={risk}>
+                    {risk}
+                  </div>
+                ))}
+              </div>
+              <Link
+                className="shrink-0 font-medium text-accent hover:underline"
+                href="/operations?tab=maintenance"
+              >
+                进入维护与审计
+              </Link>
+            </div>
+          ) : null}
+
+          {extraAlerts.length > 0 ? (
+            <div
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning-border bg-warning-soft px-3.5 py-2.5 text-foreground"
+              role="alert"
+            >
+              <div>
+                <strong className="mr-1.5">
+                  运行告警（{extraAlerts.length} 项）：
+                </strong>
+                {extraAlerts.join('；')}
+              </div>
+              <Link
+                className="shrink-0 font-medium text-accent hover:underline"
+                href="/operations?tab=alerts"
+              >
+                查看告警设置
+              </Link>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* 4 张核心运行 KPI 卡片 */}
       <section
         aria-label="运行指标"
         className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
       >
-        <Card>
-          <CardContent className="space-y-1 p-4">
+        <Card className="rounded-xl border-card-border">
+          <CardContent className="space-y-1 px-4 py-3">
             <div className="flex items-center justify-between text-xs text-muted">
               <span>初审排队</span>
               {queuedCount !== null && queuedCount > 0 ? (
@@ -240,21 +316,19 @@ export function OperationsRuntimeTab({
                 </Link>
               ) : null}
             </div>
-            <div className="text-2xl font-bold text-foreground">
+            <div className="text-2xl font-bold text-foreground tabular-nums">
               {queuedCount ?? '未知'}
             </div>
-            <div className="text-[11px] text-muted">
-              {data?.oldest_pending_at
-                ? `最早 ${formatTime(data.oldest_pending_at)}`
-                : queuedCount === 0
-                  ? '当前无等待任务'
-                  : '等待调度领取'}
-            </div>
+            {data?.oldest_pending_at ? (
+              <div className="text-[11px] text-muted">
+                最早 {formatTime(data.oldest_pending_at)}
+              </div>
+            ) : null}
           </CardContent>
         </Card>
 
-        <Card>
-          <CardContent className="space-y-1 p-4">
+        <Card className="rounded-xl border-card-border">
+          <CardContent className="space-y-1 px-4 py-3">
             <div className="flex items-center justify-between text-xs text-muted">
               <span>初审运行</span>
               {runningCount !== null && runningCount > 0 ? (
@@ -266,19 +340,16 @@ export function OperationsRuntimeTab({
                 </Link>
               ) : null}
             </div>
-            <div className="text-2xl font-bold text-foreground">
+            <div className="text-2xl font-bold text-foreground tabular-nums">
               {runningCount ?? '未知'}
-            </div>
-            <div className="text-[11px] text-muted">
-              {runningCount === 0 ? '空闲待命' : '正在执行中'}
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardContent className="space-y-1 p-4">
+        <Card className="rounded-xl border-card-border">
+          <CardContent className="space-y-1 px-4 py-3">
             <div className="text-xs text-muted">模型执行 / 并发上限</div>
-            <div className="text-2xl font-bold text-foreground">
+            <div className="text-2xl font-bold text-foreground tabular-nums">
               {runningModelTasks} /{' '}
               {appliedConcurrency != null ? String(appliedConcurrency) : '未知'}
             </div>
@@ -290,14 +361,10 @@ export function OperationsRuntimeTab({
           </CardContent>
         </Card>
 
-        <Card
-          className={
-            (attentionCount ?? 0) > 0 ? 'border-warning/50 bg-warning/5' : ''
-          }
-        >
-          <CardContent className="space-y-1 p-4">
+        <Card className="rounded-xl border-card-border">
+          <CardContent className="space-y-1 px-4 py-3">
             <div className="flex items-center justify-between text-xs text-muted">
-              <span>待关注评审</span>
+              <span>历史待关注评审</span>
               {(attentionCount ?? 0) > 0 ? (
                 <Link
                   className="text-accent hover:underline"
@@ -307,7 +374,14 @@ export function OperationsRuntimeTab({
                 </Link>
               ) : null}
             </div>
-            <div className="text-2xl font-bold text-foreground">
+            <div
+              className={cn(
+                'text-2xl font-bold tabular-nums',
+                (attentionCount ?? 0) > 0
+                  ? 'text-[#d46b08]'
+                  : 'text-foreground',
+              )}
+            >
               {attentionCount ?? '未知'}
             </div>
             <div className="text-[11px] text-muted">
@@ -320,81 +394,6 @@ export function OperationsRuntimeTab({
           </CardContent>
         </Card>
       </section>
-
-      {/* 告警与基础设施风险提示条 */}
-      {data &&
-      (hasAttention || infraRisks.length > 0 || extraAlerts.length > 0) ? (
-        <div className="space-y-2 text-xs">
-          {hasAttention ||
-          (alertsList.length > 0 && extraAlerts.length === 0) ? (
-            <div
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-foreground"
-              role="status"
-            >
-              <span className="flex items-center gap-2 font-medium">
-                <AlertTriangle className="size-4 text-warning" />
-                {alertsList.length > 0 ? '运行告警已触发 · ' : ''}
-                历史评审待关注 {attentionCount ?? 0} 项
-                {failedDeliveries > 0
-                  ? ` · 通知失败 ${failedDeliveries} 项`
-                  : ''}
-              </span>
-              <span className="flex flex-wrap items-center gap-3">
-                {failedDeliveries > 0 ? (
-                  <Link
-                    className="text-accent hover:underline"
-                    href="/jobs?view=notification_failed"
-                  >
-                    查看通知失败 ›
-                  </Link>
-                ) : null}
-                {alertsList.length > 0 ? (
-                  <Link
-                    className="text-accent hover:underline"
-                    href="/operations?tab=alerts"
-                  >
-                    告警设置 ›
-                  </Link>
-                ) : null}
-              </span>
-            </div>
-          ) : null}
-
-          {infraRisks.length > 0 ? (
-            <div
-              className="rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-foreground"
-              role="alert"
-            >
-              <strong className="mr-1.5">运维风险待核对：</strong>
-              {infraRisks.join('；')}。
-              <Link
-                className="ml-1.5 text-accent hover:underline"
-                href="/operations?tab=maintenance"
-              >
-                进入维护与审计
-              </Link>
-            </div>
-          ) : null}
-
-          {extraAlerts.length > 0 ? (
-            <div
-              className="rounded-lg border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-foreground"
-              role="alert"
-            >
-              <strong className="mr-1.5">
-                运行告警（{extraAlerts.length} 项）：
-              </strong>
-              {extraAlerts.join('；')} ·{' '}
-              <Link
-                className="text-accent hover:underline"
-                href="/operations?tab=alerts"
-              >
-                查看告警设置
-              </Link>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
 
       {/* 主体两列：Worker 节点/执行槽 + 并发度设置 */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -434,6 +433,16 @@ export function OperationsRuntimeTab({
                     0,
                     Math.round(Number(node.heartbeat_age_seconds ?? 0)),
                   );
+                  const activeLeases = Array.isArray(node.active_leases)
+                    ? (node.active_leases as Array<Record<string, unknown>>)
+                    : null;
+                  const nodeStatusLabel = !alive
+                    ? '心跳过期'
+                    : activeLeases !== null
+                      ? activeLeases.length > 0
+                        ? '在线 · 执行中'
+                        : '在线 · 空闲'
+                      : '在线';
                   return (
                     <div
                       className="space-y-1.5 rounded-lg border border-border bg-secondary/15 p-3"
@@ -447,11 +456,7 @@ export function OperationsRuntimeTab({
                           {String(node.worker_id ?? 'worker')}
                         </span>
                         <Badge variant={alive ? 'success' : 'warning'}>
-                          {alive
-                            ? Number(scheduler?.running_model_tasks ?? 0) > 0
-                              ? '在线 · 运行中'
-                              : '在线 · 空闲'
-                            : '心跳过期'}
+                          {nodeStatusLabel}
                         </Badge>
                       </div>
                       <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted">
@@ -469,6 +474,42 @@ export function OperationsRuntimeTab({
                         </span>
                         <span>心跳 {age} 秒前</span>
                       </div>
+                      {activeLeases && activeLeases.length > 0 ? (
+                        <div className="space-y-1 border-t border-border pt-1.5">
+                          {activeLeases.map((lease) => {
+                            const tid = Number(lease.task_id ?? 0);
+                            const remaining = Number(
+                              lease.remaining_seconds ?? 1,
+                            );
+                            const leaseKey = String(
+                              lease.lease_id ??
+                                lease.task_id ??
+                                lease.started_at ??
+                                'lease',
+                            );
+                            return (
+                              <div
+                                className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]"
+                                key={leaseKey}
+                              >
+                                {tid > 0 ? (
+                                  <Link
+                                    className="text-accent hover:underline"
+                                    href={`/jobs/${tid}#job-execution`}
+                                  >
+                                    评审任务 #{tid} · 查看阶段
+                                  </Link>
+                                ) : (
+                                  <span className="text-muted">执行中任务</span>
+                                )}
+                                {remaining === 0 ? (
+                                  <Badge variant="warning">租约待核对</Badge>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}
@@ -515,8 +556,8 @@ export function OperationsRuntimeTab({
 
             {/* 基础设施摘要条 */}
             {data ? (
-              <div className="grid grid-cols-1 gap-2.5 border-t border-border pt-3 sm:grid-cols-3">
-                <div className="space-y-0.5 rounded-lg border border-border px-3 py-2">
+              <div className="grid grid-cols-1 gap-4 border-t border-border pt-3.5 sm:grid-cols-3">
+                <div className="space-y-0.5">
                   <div className="text-[11px] text-muted">可用磁盘空间</div>
                   <div className="flex items-center gap-1.5 font-semibold text-foreground">
                     <span>
@@ -529,7 +570,7 @@ export function OperationsRuntimeTab({
                     ) : null}
                   </div>
                 </div>
-                <div className="space-y-0.5 rounded-lg border border-border px-3 py-2">
+                <div className="space-y-0.5">
                   <div className="text-[11px] text-muted">
                     PostgreSQL 最近备份
                   </div>
@@ -542,7 +583,7 @@ export function OperationsRuntimeTab({
                     ) : null}
                   </div>
                 </div>
-                <div className="space-y-0.5 rounded-lg border border-border px-3 py-2">
+                <div className="space-y-0.5">
                   <div className="text-[11px] text-muted">飞书通知投递</div>
                   <div className="font-semibold text-foreground">
                     已发送 {sentDeliveries} · 失败 {failedDeliveries}
@@ -611,7 +652,6 @@ export function OperationsRuntimeTab({
                     size="sm"
                     type="submit"
                   >
-                    <Save className="mr-1 size-3.5" />
                     保存上限
                   </Button>
                 ) : null}
@@ -656,7 +696,7 @@ export function OperationsRuntimeTab({
 
             <div className="border-t border-border pt-2">
               <button
-                className="flex w-full items-center justify-between text-left font-medium text-foreground"
+                className="flex w-full items-center gap-1.5 text-left font-normal text-muted hover:text-foreground"
                 onClick={() => setShowHelp((v) => !v)}
                 type="button"
               >

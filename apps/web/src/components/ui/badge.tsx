@@ -10,12 +10,12 @@ export const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: 'border-transparent bg-primary/15 text-primary',
-        secondary: 'border-transparent bg-secondary text-secondary-foreground',
+        default: 'border-transparent bg-accent-soft text-accent-text',
+        secondary: 'border-transparent bg-[#f5f6f8] text-muted',
         outline: 'border-border text-foreground',
-        destructive: 'border-danger/30 bg-danger/15 text-danger',
-        success: 'border-success/30 bg-success/15 text-success',
-        warning: 'border-warning/30 bg-warning/15 text-warning',
+        destructive: 'border-transparent bg-danger-soft text-danger',
+        success: 'border-transparent bg-success-soft text-success',
+        warning: 'border-transparent bg-warning-soft text-warning',
       },
     },
     defaultVariants: {

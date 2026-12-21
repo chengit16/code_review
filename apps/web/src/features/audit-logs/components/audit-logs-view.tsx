@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { RefreshCw, RotateCcw } from 'lucide-react';
+import { RefreshCw, RotateCcw, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -9,7 +9,16 @@ import { ListPagination } from '@/components/shared/list-pagination';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { IconAction } from '@/components/ui/icon-action';
 import { Input } from '@/components/ui/input';
+import { SegmentedNav } from '@/components/ui/segmented-nav';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import {
   Table,
   TableBody,
@@ -19,6 +28,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { parseProblemDetails } from '@/lib/api';
+import { cn } from '@/lib/utils';
 import { legacyAuditLogsQuery } from '../api/queries';
 
 const CATEGORIES = {
@@ -69,8 +79,20 @@ function formatAuditTime(value: string | null | undefined) {
       });
 }
 
+function outcomeVariant(result: string): 'success' | 'destructive' | 'warning' {
+  if (result === 'success') return 'success';
+  if (
+    result === 'http_401' ||
+    result.startsWith('http_5') ||
+    result === 'failed'
+  ) {
+    return 'destructive';
+  }
+  return 'warning';
+}
+
 const SELECT_CLASS =
-  'h-9 rounded-lg border border-input bg-surface px-2.5 text-xs';
+  'h-9 rounded-[7px] border border-input bg-surface px-2.5 text-[13px]';
 
 export function AuditLogsView() {
   const pathname = usePathname();
@@ -88,6 +110,8 @@ export function AuditLogsView() {
 
   const [searchDraft, setSearchDraft] = useState(q);
   const [dateError, setDateError] = useState('');
+  const [selectedId, setSelectedId] = useState<string | number | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   useEffect(() => setSearchDraft(q), [q]);
 
   const query = useQuery(
@@ -102,12 +126,20 @@ export function AuditLogsView() {
       ...(to ? { until: utcBoundary(to, true) } : {}),
     }),
   );
+  const items = query.data?.items ?? [];
   const actors = [...new Set([...(query.data?.actors ?? []), actor])].filter(
     Boolean,
   );
   const hasFilters = Boolean(
     q || actor || category || outcome || from || to || dateError,
   );
+  const selectedEntry =
+    selectedId !== null
+      ? (items.find(
+          (item) =>
+            (item.id ?? `${item.created_at}-${item.action}`) === selectedId,
+        ) ?? null)
+      : null;
 
   function update(filter: Record<string, string>) {
     const next = new URLSearchParams(window.location.search);
@@ -116,6 +148,8 @@ export function AuditLogsView() {
       if (value) next.set(`audit_${key}`, value);
       else next.delete(`audit_${key}`);
     }
+    setSelectedId(null);
+    setMobileDetailOpen(false);
     const search = next.toString();
     window.history.pushState(
       null,
@@ -136,8 +170,95 @@ export function AuditLogsView() {
     update({ [field]: value });
   }
 
+  function renderObjectContent(item: (typeof items)[number], compact: boolean) {
+    const objectLabel = item.object_type_label ?? item.object_type;
+    const object =
+      objectLabel && item.object_id != null
+        ? `${objectLabel} #${item.object_id}`
+        : objectLabel;
+    const target = item.target_path;
+    return (
+      <div className="grid gap-0.5">
+        {object ? (
+          target && /^\/(?![\\/])/.test(target) ? (
+            <Link
+              className="text-accent hover:underline"
+              href={target}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {object}
+            </Link>
+          ) : (
+            <span className="font-medium text-foreground">{object}</span>
+          )
+        ) : null}
+        {item.summary ? (
+          <span
+            className={cn('text-muted', compact && 'line-clamp-2')}
+            title={item.summary}
+          >
+            {item.summary}
+          </span>
+        ) : null}
+        {!object && !item.summary ? (
+          <span className="text-subtle">—</span>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderEvidence(entry: (typeof items)[number]) {
+    const result = entry.outcome || 'failed';
+    const outcomeLabel =
+      OUTCOMES[result] ?? (result.startsWith('http_5') ? '服务异常' : result);
+    const actorDisplay = entry.actor_name || entry.actor || '匿名';
+    const role = entry.actor_role ? ROLES[entry.actor_role] : undefined;
+    return (
+      <dl className="divide-y divide-border text-xs">
+        <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 py-2">
+          <dt className="text-muted">对象</dt>
+          <dd className="min-w-0 break-words">
+            {renderObjectContent(entry, false)}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 py-2">
+          <dt className="text-muted">操作人</dt>
+          <dd className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
+              <span>{actorDisplay}</span>
+              {role ? <Badge variant="outline">{role}</Badge> : null}
+            </div>
+            {entry.client_ip ? (
+              <div className="font-mono text-subtle">{entry.client_ip}</div>
+            ) : null}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 py-2">
+          <dt className="text-muted">时间</dt>
+          <dd className="tabular-nums text-foreground">
+            {formatAuditTime(entry.created_at)}
+          </dd>
+        </div>
+        <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 py-2">
+          <dt className="text-muted">请求</dt>
+          <dd className="min-w-0 break-all">
+            <code className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11.5px]">
+              {entry.action || '—'}
+            </code>
+          </dd>
+        </div>
+        <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-2 py-2">
+          <dt className="text-muted">结果</dt>
+          <dd>
+            <Badge variant={outcomeVariant(result)}>{outcomeLabel}</Badge>
+          </dd>
+        </div>
+      </dl>
+    );
+  }
+
   return (
-    <Card className="space-y-4">
+    <Card className="space-y-3.5 rounded-xl border-card-border p-4 sm:px-[18px]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <form
           className="flex flex-wrap items-center gap-2"
@@ -171,33 +292,23 @@ export function AuditLogsView() {
               </option>
             ))}
           </select>
-          <select
-            aria-label="操作结果"
-            className={SELECT_CLASS}
-            onChange={(event) => update({ outcome: event.target.value })}
-            value={outcome}
-          >
-            <option value="">全部结果</option>
-            <option value="success">成功</option>
-            <option value="failed">失败</option>
-          </select>
           <Input
             aria-label="开始日期"
-            className="h-9 w-34 text-xs"
+            className="h-9 w-34 rounded-[7px] text-xs"
             onChange={(event) => updateDate('from', event.target.value)}
             type="date"
             value={from}
           />
           <Input
             aria-label="结束日期"
-            className="h-9 w-34 text-xs"
+            className="h-9 w-34 rounded-[7px] text-xs"
             onChange={(event) => updateDate('to', event.target.value)}
             type="date"
             value={to}
           />
           <Input
             aria-label="搜索操作日志"
-            className="h-9 w-44 text-xs"
+            className="h-9 w-48 rounded-[7px] text-[13px]"
             onChange={(event) => setSearchDraft(event.target.value)}
             placeholder="搜索操作人、动作或 IP"
             value={searchDraft}
@@ -207,6 +318,11 @@ export function AuditLogsView() {
           </Button>
         </form>
         <div className="flex items-center gap-2">
+          {query.isSuccess ? (
+            <span className="text-xs text-muted tabular-nums">
+              共 {query.data.total.toLocaleString('zh-CN')} 条
+            </span>
+          ) : null}
           {hasFilters ? (
             <Button
               onClick={() => {
@@ -229,18 +345,36 @@ export function AuditLogsView() {
               重置
             </Button>
           ) : null}
-          <Button
+          <IconAction
             disabled={query.isFetching}
+            hint="刷新日志"
+            icon={
+              <RefreshCw
+                className={cn('size-3.5', query.isFetching && 'animate-spin')}
+              />
+            }
+            label="刷新日志"
             onClick={() => void query.refetch()}
             size="sm"
-            type="button"
-            variant="outline"
-          >
-            <RefreshCw className="size-3.5" />
-            刷新
-          </Button>
+          />
         </div>
       </div>
+
+      {/* 操作结果分段筛选条（对齐 8781 Segmented） */}
+      <div>
+        <SegmentedNav
+          ariaLabel="操作结果筛选"
+          items={[
+            { value: '', label: '全部结果' },
+            { value: 'success', label: '成功' },
+            { value: 'failed', label: '失败' },
+          ]}
+          onChange={(val) => update({ outcome: val })}
+          size="sm"
+          value={outcome}
+        />
+      </div>
+
       {dateError ? (
         <p className="text-sm text-danger" role="alert">
           {dateError}
@@ -251,104 +385,182 @@ export function AuditLogsView() {
           {parseProblemDetails(query.error).message}
         </p>
       ) : null}
-      <Table aria-busy={query.isFetching} className="min-w-168">
-        <TableHeader>
-          <TableRow>
-            <TableHead>时间</TableHead>
-            <TableHead>操作人</TableHead>
-            <TableHead>操作</TableHead>
-            <TableHead>结果</TableHead>
-            <TableHead>对象</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {query.data?.items.map((item) => {
-            const result = item.outcome || 'failed';
-            const outcomeLabel =
-              OUTCOMES[result] ??
-              (result.startsWith('http_5') ? '服务异常' : result);
-            const actorDisplay = item.actor_name || item.actor || '匿名';
-            const role = item.actor_role ? ROLES[item.actor_role] : undefined;
-            const objectLabel = item.object_type_label ?? item.object_type;
-            const object =
-              objectLabel && item.object_id != null
-                ? `${objectLabel} #${item.object_id}`
-                : objectLabel;
-            const target = item.target_path;
-            const action = item.action_label || item.action || '—';
-            return (
-              <TableRow key={item.id ?? `${item.created_at}-${action}`}>
-                <TableCell className="whitespace-nowrap text-xs">
-                  {formatAuditTime(item.created_at)}
-                </TableCell>
-                <TableCell className="text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                    {actorDisplay}
-                    {role ? <Badge variant="outline">{role}</Badge> : null}
-                  </div>
-                  {item.client_ip ? (
-                    <div className="font-mono text-muted">{item.client_ip}</div>
-                  ) : null}
-                </TableCell>
-                <TableCell className="text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {item.category_label ? (
-                      <Badge variant="outline">{item.category_label}</Badge>
-                    ) : null}
-                    <span>{action}</span>
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <Badge variant={result === 'success' ? 'success' : 'warning'}>
-                    {outcomeLabel}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-xs">
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    {object && target && /^\/(?![\\/])/.test(target) ? (
-                      <Link
-                        className="text-accent hover:underline"
-                        href={target}
-                      >
-                        {object}
-                      </Link>
-                    ) : (
-                      object
-                    )}
-                    {item.summary ? (
-                      <span className="text-muted">{item.summary}</span>
-                    ) : null}
-                    {!object && !item.summary ? '—' : null}
-                  </div>
-                </TableCell>
+
+      <div
+        className={cn(
+          'grid items-start gap-4',
+          selectedEntry && 'xl:grid-cols-[minmax(0,60fr)_minmax(0,40fr)]',
+        )}
+      >
+        <div className="min-w-0 space-y-3">
+          <Table
+            aria-busy={query.isFetching}
+            className={cn(
+              'table-fixed',
+              selectedEntry ? 'min-w-[470px]' : 'min-w-[570px]',
+            )}
+          >
+            <TableHeader>
+              <TableRow>
+                <TableHead className={selectedEntry ? 'w-[124px]' : 'w-[17%]'}>
+                  时间
+                </TableHead>
+                <TableHead className={selectedEntry ? 'w-[102px]' : 'w-[20%]'}>
+                  操作人
+                </TableHead>
+                <TableHead className={selectedEntry ? 'w-[100px]' : 'w-[19%]'}>
+                  操作
+                </TableHead>
+                <TableHead className={selectedEntry ? 'w-[78px]' : 'w-[12%]'}>
+                  结果
+                </TableHead>
+                <TableHead className={selectedEntry ? '' : 'w-[32%]'}>
+                  对象
+                </TableHead>
               </TableRow>
-            );
-          })}
-          {!query.data?.items.length ? (
-            <TableRow>
-              <TableCell
-                className="py-8 text-center text-sm text-muted"
-                colSpan={5}
-              >
-                {query.isPending
-                  ? '正在读取操作日志…'
-                  : query.isError
-                    ? '无法读取操作日志'
-                    : '暂无匹配记录'}
-              </TableCell>
-            </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.map((item) => {
+                const rowKey = item.id ?? `${item.created_at}-${item.action}`;
+                const isSelected = selectedId === rowKey;
+                const result = item.outcome || 'failed';
+                const outcomeLabel =
+                  OUTCOMES[result] ??
+                  (result.startsWith('http_5') ? '服务异常' : result);
+                const actorDisplay = item.actor_name || item.actor || '匿名';
+                const role = item.actor_role
+                  ? ROLES[item.actor_role]
+                  : undefined;
+                const hasHumanAction = Boolean(
+                  item.action_label && item.action_label !== item.action,
+                );
+                const actionDisplay = item.action_label || item.action || '—';
+
+                return (
+                  <TableRow
+                    className={cn(
+                      'cursor-pointer',
+                      isSelected && 'bg-[#eaf4ff] hover:bg-[#e3efff]',
+                    )}
+                    data-state={isSelected ? 'selected' : undefined}
+                    key={rowKey}
+                    onClick={() => {
+                      setSelectedId(rowKey);
+                      if (
+                        typeof window !== 'undefined' &&
+                        window.innerWidth < 1280
+                      ) {
+                        setMobileDetailOpen(true);
+                      }
+                    }}
+                  >
+                    <TableCell className="whitespace-nowrap py-3 align-top text-xs tabular-nums">
+                      {formatAuditTime(item.created_at)}
+                    </TableCell>
+                    <TableCell className="py-3 align-top text-xs">
+                      <div className="flex flex-wrap items-center gap-1 font-medium">
+                        <span className="truncate">{actorDisplay}</span>
+                        {role ? <Badge variant="outline">{role}</Badge> : null}
+                      </div>
+                      {item.client_ip && !selectedEntry ? (
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-subtle">
+                          {item.client_ip}
+                        </div>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="py-3 align-top text-xs">
+                      {hasHumanAction ? (
+                        <span className="text-foreground">{actionDisplay}</span>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {item.category_label ? (
+                            <Badge variant="outline">
+                              {item.category_label}
+                            </Badge>
+                          ) : null}
+                          <span className="truncate">{actionDisplay}</span>
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="py-3 align-top">
+                      <Badge variant={outcomeVariant(result)}>
+                        {outcomeLabel}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="py-3 align-top text-xs">
+                      {renderObjectContent(item, true)}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {!items.length ? (
+                <TableRow>
+                  <TableCell
+                    className="py-8 text-center text-sm text-muted"
+                    colSpan={5}
+                  >
+                    {query.isPending
+                      ? '正在读取操作日志…'
+                      : query.isError
+                        ? '无法读取操作日志'
+                        : '暂无匹配记录'}
+                  </TableCell>
+                </TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+
+          <ListPagination
+            disabled={!query.isSuccess || query.isFetching}
+            label="操作日志分页"
+            onPage={(value) => update({ page: String(value) })}
+            onPageSize={(value) => update({ page_size: String(value) })}
+            page={page}
+            pageSize={pageSize}
+            total={query.isSuccess ? query.data.total : undefined}
+          />
+        </div>
+
+        {/* 桌面端 xl 右侧吸顶详情面板 */}
+        {selectedEntry ? (
+          <aside className="hidden rounded-lg border border-border bg-surface p-4 xl:sticky xl:top-3 xl:block xl:max-h-[calc(100dvh-24px)] xl:overflow-y-auto">
+            <div className="mb-3 flex items-center justify-between gap-2 border-b border-border pb-2.5">
+              <h2 className="text-sm font-semibold">
+                日志 #{String(selectedEntry.id ?? '—')}
+              </h2>
+              <IconAction
+                hint="关闭日志详情"
+                icon={<X className="size-4" />}
+                label="关闭"
+                onClick={() => setSelectedId(null)}
+                size="sm"
+              />
+            </div>
+            {renderEvidence(selectedEntry)}
+          </aside>
+        ) : null}
+      </div>
+
+      {/* 窄屏 <xl 日志详情抽屉 */}
+      <Sheet
+        onOpenChange={(open) => {
+          setMobileDetailOpen(open);
+          if (!open) setSelectedId(null);
+        }}
+        open={mobileDetailOpen && selectedEntry !== null}
+      >
+        <SheetContent className="max-w-[378px] overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>日志 #{String(selectedEntry?.id ?? '—')}</SheetTitle>
+            <SheetDescription className="sr-only">
+              查看操作日志详细审计信息。
+            </SheetDescription>
+          </SheetHeader>
+          {selectedEntry ? (
+            <div className="mt-4">{renderEvidence(selectedEntry)}</div>
           ) : null}
-        </TableBody>
-      </Table>
-      <ListPagination
-        disabled={!query.isSuccess || query.isFetching}
-        label="操作日志分页"
-        onPage={(value) => update({ page: String(value) })}
-        onPageSize={(value) => update({ page_size: String(value) })}
-        page={page}
-        pageSize={pageSize}
-        total={query.isSuccess ? query.data.total : undefined}
-      />
+        </SheetContent>
+      </Sheet>
     </Card>
   );
 }
