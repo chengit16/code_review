@@ -1,7 +1,7 @@
 /** @description 任务 Ant Design 表格；桌面扫描主结论，窄屏使用摘要列，选择范围由父页维护。 */
-import { Button, Checkbox, Grid, Popover, Table, Tag } from "antd";
+import { Checkbox, Divider, Grid, Table, Tag, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
-import { Ellipsis, GitBranch } from "lucide-react";
+import { Eye, GitBranch } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import type { ReviewJob } from "../../api/types";
@@ -38,7 +38,7 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
   const cell = (label: string) => ({ className: "jobs-fact-cell", "data-label": label });
   const desktop: TableColumnsType<ReviewJob> = [
     {
-      title: "任务 / 目标分支", key: "source", width: "24%", onCell: () => cell("任务 / 目标分支"),
+      title: "任务 / 目标分支", key: "source", width: "22%", onCell: () => cell("任务 / 目标分支"),
       render: (_, job) => <div className="jobs-source">
         <div className="jobs-source-heading">
           <Link aria-label={`查看任务 ${job.id}`} title={`${job.repository_name} #${job.id}`} to={detailPath(job.id)}>
@@ -50,11 +50,11 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
         <TaskSource job={job} />
       </div>,
     },
-    { title: "提交人", dataIndex: "commit_author", width: "11%", ellipsis: { showTitle: true }, onCell: () => cell("提交人"), render: (value: string | null) => value?.trim() || <span className="jobs-muted-text">未记录</span> },
-    { title: "评审状态", key: "result", width: "14%", onCell: () => cell("评审状态"), render: (_, job) => <ReviewState job={job} /> },
-    { title: "发现与反馈", key: "issues", width: "21%", onCell: () => cell("发现与反馈"), render: (_, job) => <IssueSummary job={job} /> },
-    { title: "飞书", key: "notification", width: "9%", onCell: () => cell("飞书"), render: (_, job) => <Notification job={job} /> },
-    { title: "创建 / 执行", key: "created", width: "11%", onCell: () => cell("创建 / 执行"), render: (_, job) => <div className="jobs-time-stack">
+    { title: "提交人", dataIndex: "commit_author", width: "13%", ellipsis: { showTitle: true }, onCell: () => cell("提交人"), render: (value: string | null) => value?.trim() || <span className="jobs-muted-text">未记录</span> },
+    { title: "评审状态", key: "result", width: "15%", onCell: () => cell("评审状态"), render: (_, job) => <ReviewState job={job} /> },
+    { title: "发现与反馈", key: "issues", width: "19%", onCell: () => cell("发现与反馈"), render: (_, job) => <IssueSummary job={job} /> },
+    { title: "飞书", key: "notification", width: "11%", onCell: () => cell("飞书"), render: (_, job) => <Notification job={job} /> },
+    { title: "创建 / 执行", key: "created", width: "12%", onCell: () => cell("创建 / 执行"), render: (_, job) => <div className="jobs-time-stack">
       <time className="jobs-created-time" title={formatTime(job.created_at)}>{shortCreatedAt(job.created_at)}</time>
       <JobTimeFacts job={job} compact />
     </div> },
@@ -62,14 +62,14 @@ export function JobsTable({ token, items, canEdit, canDelete = canEdit, selectab
   const mobile: TableColumnsType<ReviewJob> = [{ title: "任务与评审摘要", key: "summary", render: (_, job) => <div className="task-mobile-summary jobs-mobile-summary">
     <div className="jobs-mobile-heading"><Link aria-label={`查看任务 ${job.id}`} to={detailPath(job.id)}>任务 #{job.id} · {job.repository_name}</Link><ReviewState job={job} /></div>
     <TaskSource job={job} /><IssueSummary job={job} />{["running", "queued"].includes(job.status) && <JobTimeFacts job={job} compact />}<details><summary>提交、耗时与通知</summary><span>提交人：{job.commit_author?.trim() || "未记录"}</span>{!["running", "queued"].includes(job.status) && <JobTimeFacts job={job} compact />}<span>创建：{formatTime(job.created_at)}</span><Notification job={job} /></details>
-    {canEdit && <div className="row-actions"><Link to={detailPath(job.id)}>查看详情</Link>{canDelete && deleteAction(job)}</div>}
+    {canEdit && <div className="table-icon-actions"><Tooltip title="查看详情"><Link className="table-icon-link" aria-label={`查看任务 ${job.id} 详情`} to={detailPath(job.id)}><Eye size={15} /></Link></Tooltip>{canDelete && <><Divider type="vertical" className="table-icon-divider" />{deleteAction(job)}</>}</div>}
   </div> }];
   const selection: TableColumnsType<ReviewJob> = canEdit ? [{ key: "selection", width: compact ? 40 : 42,
     title: <Checkbox aria-label="全选本页可重审任务" checked={targets.length > 0 && targets.length === selectable.length} indeterminate={targets.length > 0 && targets.length < selectable.length} disabled={disabled || !selectable.length} onChange={(event) => onSelect(event.target.checked ? selectable : [])} />,
     render: (_, job) => <Checkbox aria-label={`选择任务 ${job.id}`} checked={targets.includes(job.id)} disabled={disabled || !selectable.includes(job.id)} onChange={(event) => onSelect(event.target.checked ? [...targets, job.id] : targets.filter((id) => id !== job.id))} />,
   }] : [];
-  const actions: TableColumnsType<ReviewJob> = canEdit && !compact ? [{ title: "操作", key: "actions", width: canDelete ? 94 : 68,
-    fixed: "right", render: (_, job) => <div className="row-actions jobs-row-actions"><Link to={detailPath(job.id)} onClick={(event) => event.stopPropagation()}>详情</Link>{canDelete && <Popover trigger="click" placement="bottomRight" content={deleteAction(job)}><Button size="small" type="text" icon={<Ellipsis size={16} />} aria-label={`任务 ${job.id} 更多操作`} onClick={(event) => event.stopPropagation()} /></Popover>}</div> }] : [];
+  const actions: TableColumnsType<ReviewJob> = canEdit && !compact ? [{ title: "操作", key: "actions", width: canDelete ? 96 : 64,
+    fixed: "right", render: (_, job) => <div className="table-icon-actions jobs-row-actions"><Tooltip title="查看详情"><Link className="table-icon-link" aria-label={`查看任务 ${job.id} 详情`} to={detailPath(job.id)} onClick={(event) => event.stopPropagation()}><Eye size={15} /></Link></Tooltip>{canDelete && <><Divider type="vertical" className="table-icon-divider" />{deleteAction(job)}</>}</div> }] : [];
   return <section aria-label="评审任务列表" className="jobs-table"><Table<ReviewJob> rowKey="id" columns={[...selection, ...(compact ? mobile : desktop), ...actions]}
     rowClassName={(job) => (job.gate_decision?.startsWith("blocked_") ? "jobs-row-blocked" : "")}
     onRow={(job) => detailRowProps(() => navigate(detailPath(job.id)), `查看任务 ${job.id}`)}

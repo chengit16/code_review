@@ -103,7 +103,7 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   listParams.delete("finding_state");
   listParams.delete("agent_comparison");
   const back = listParams.size ? `/jobs?${listParams}` : typeof location.state?.back === "string" && location.state.back.startsWith("/jobs?") ? location.state.back : "/jobs";
-  const source = typeof location.state?.reviewBack === "string" && /^\/(findings|issues|events)?(\?|$)/.test(location.state.reviewBack)
+  const source = typeof location.state?.reviewBack === "string" && /^\/(\?|$)/.test(location.state.reviewBack)
     ? location.state.reviewBack : undefined;
   const download = useMutation({ mutationFn: () => downloadTaskReport(token, Number(id)) });
   const queryClient = useQueryClient();
@@ -152,14 +152,6 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   const summaryTokens = modelUsageTotal(job?.result ?? null);
   const findingPending = job?.status === "queued" || job?.status === "running";
   const comments = job?.result?.comments ?? [];
-  const issueIds = { ...job?.issue_ids };
-  const issueStatuses = { ...job?.issue_statuses };
-  if (job?.resolved_finding_issues) {
-    comments.forEach((_, index) => {
-      const issue = job.resolved_finding_issues?.[`j${job.id}:a${job.attempts}:c${index}`];
-      if (issue) { issueIds[index] = issue.id; issueStatuses[index] = issue.status; }
-    });
-  }
   const excluded = job?.result?.preview?.files.filter((file) => !file.will_review) ?? [];
   const repoName = job?.repository_name
     ?? repositories.data?.find((item) => item.id === job?.repository_id)?.name
@@ -277,7 +269,7 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
           }}
         />
         <div className="job-result-layout"><section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
-          {job.effective_document ? <EffectiveReview highlightedFinding={highlightedFinding} token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel highlightedFinding={highlightedFinding} findingIds={comments.map((_, index) => `j${job.id}:a${job.attempts}:c${index}`)} initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} feedbackReasons={job.feedback_reasons} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict, reason) => feedback.mutate({ index, verdict, reason, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
+          {job.effective_document ? <EffectiveReview highlightedFinding={highlightedFinding} token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel highlightedFinding={highlightedFinding} findingIds={comments.map((_, index) => `j${job.id}:a${job.attempts}:c${index}`)} initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} feedbackReasons={job.feedback_reasons} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict, reason) => feedback.mutate({ index, verdict, reason, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
         </section>
         <aside className="job-result-aside">
       <section className="detail-summary job-summary-card job-summary-compact" aria-label="任务执行摘要"><h2>执行摘要</h2>

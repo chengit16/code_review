@@ -1,9 +1,9 @@
 /** @description 同页维护 GitLab 项目、Webhook 与评审开关；飞书和模型配置独立。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Checkbox, Divider, Drawer, Dropdown, Select, Switch, Tag, Tooltip } from "antd";
+import { Button, Card, Checkbox, Divider, Drawer, Select, Switch, Tag, Tooltip } from "antd";
 import type { TableColumnsType } from "antd";
-import { Check, ChevronDown, ChevronUp, ClipboardList, Copy, Ellipsis, GitBranch, HelpCircle, Plus, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, ClipboardList, Copy, GitBranch, HelpCircle, Info, Pencil, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
@@ -12,6 +12,7 @@ import { Link, UNSAFE_DataRouterContext, useSearchParams } from "react-router-do
 import { apiRequest } from "../api/client";
 import type { NotificationTarget, Repository, RepositoryInput, RepositoryUpdateInput } from "../api/types";
 import { RepositoryCreateForm } from "./RepositoryCreateForm";
+import { IconAction } from "../ui/IconAction";
 import { ListSearch, ListStatusNav, ListSelect } from "../ui/ListControls";
 import { ListTable as Table } from "../ui/ListTable";
 import { Modal } from "../ui/Modal";
@@ -239,9 +240,9 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   const list = useLocalList(scoped, (item) => `${item.name} ${item.path_with_namespace} ${item.project_id}`, (item) => item.enabled ? "enabled" : "disabled", "repo_");
   const [info, setInfo] = useState<Repository | null>(null);
   const repositoryColumns: TableColumnsType<Repository> = [
-    { title: "仓库 / 分支", key: "name", render: (_, repo) => <div className="repository-name-cell"><strong>{repo.name}</strong><div className="repository-branch-line"><GitBranch size={12} aria-hidden="true" /><span className="mono">{(repo.target_branches ?? [repo.target_branch]).join("、")}</span></div></div> },
-    { title: "连接验证", key: "readiness", width: 148, render: (_: unknown, repo) => { const result = !readiness.error ? readiness.data?.find((item) => item.repository_id === repo.id) : undefined; const label = readiness.isSuccess && !readiness.error ? result ? ({ ready: "已验证", needs_check: "待重新测试", paused: "已暂停" } as Record<string, string>)[result.status] : "接入状态未知" : "接入状态待确认"; const dotTone = result?.status === "ready" ? "is-ready" : result?.status === "needs_check" ? "is-warn" : "is-muted"; return <div className="repository-readiness-cell"><span className={`repository-dot-status ${dotTone}`}>{label}</span>{result?.status === "needs_check" && <Button type="link" size="small" className="repository-diagnosis-link" onClick={() => beginEdit(repo, "diagnosis")}>接入诊断 →</Button>}</div>; } },
-    { title: "评审触发", key: "triggers", width: 150, render: (_: unknown, repo) => {
+    { title: "仓库 / 分支", key: "name", width: "24%", render: (_, repo) => <div className="repository-name-cell"><strong>{repo.name}</strong><div className="repository-branch-line"><GitBranch size={12} aria-hidden="true" /><span className="mono">{(repo.target_branches ?? [repo.target_branch]).join("、")}</span></div></div> },
+    { title: "连接验证", key: "readiness", width: "16%", render: (_: unknown, repo) => { const result = !readiness.error ? readiness.data?.find((item) => item.repository_id === repo.id) : undefined; const label = readiness.isSuccess && !readiness.error ? result ? ({ ready: "已验证", needs_check: "待重新测试", paused: "已暂停" } as Record<string, string>)[result.status] : "接入状态未知" : "接入状态待确认"; const dotTone = result?.status === "ready" ? "is-ready" : result?.status === "needs_check" ? "is-warn" : "is-muted"; return <div className="repository-readiness-cell"><span className={`repository-dot-status ${dotTone}`}>{label}</span>{result?.status === "needs_check" && <Button type="link" size="small" className="repository-diagnosis-link" onClick={() => beginEdit(repo, "diagnosis")}>接入诊断 →</Button>}</div>; } },
+    { title: "评审触发", key: "triggers", width: "16%", render: (_: unknown, repo) => {
       const premerge = Boolean(repo.premerge_enabled);
       const push = Boolean(repo.enable_default_branch_pushes);
       if (!premerge && !push) return <span className="repository-muted-cell">未启用</span>;
@@ -250,21 +251,23 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
         {push && <Tag>Push</Tag>}
       </div>;
     } },
-    { title: "飞书通道", key: "feishu", width: 126, render: (_: unknown, repo) => repo.feishu_target_id == null ? <span className="repository-muted-cell">未配置</span> : !targets.isSuccess ? "飞书配置待确认" : targets.data.find((target) => target.id === repo.feishu_target_id)?.name ?? "关联通道不存在，请核对" },
+    { title: "飞书通道", key: "feishu", width: "15%", render: (_: unknown, repo) => repo.feishu_target_id == null ? <span className="repository-muted-cell">未配置</span> : !targets.isSuccess ? "飞书配置待确认" : targets.data.find((target) => target.id === repo.feishu_target_id)?.name ?? "关联通道不存在，请核对" },
     {
       title: <span className="repository-switch-th">Webhook 接收 <Tooltip title="关闭后将暂停接收该仓库的全部 MR 与 Push Webhook 事件"><HelpCircle size={14} className="repository-hint-icon" aria-label="Webhook 接收说明" /></Tooltip></span>,
-      dataIndex: "enabled", key: "enabled", width: 140,
+      dataIndex: "enabled", key: "enabled", width: "16%",
       render: (enabled: number, repo) => <div className="repository-switch-status"><Switch checked={Boolean(enabled)} disabled={toggle.isPending} onChange={(checked) => toggle.mutate({ id: repo.id, name: repo.name, enabled: checked })} aria-label={`${repo.name} 接收 webhook`} /><span>{enabled ? "已启用" : "已暂停"}</span></div>,
     },
     {
-      title: "操作", key: "actions", width: 176,
-      render: (_: unknown, repo) => <div className="row-actions repository-row-actions">
-        <Button type="link" size="small" aria-label={`编辑 ${repo.name}`} onClick={() => beginEdit(repo)}>编辑</Button>
-        <Divider type="vertical" />
-        <Button type="link" size="small" onClick={() => setInfo(repo)}>接入信息</Button>
-        <Dropdown menu={{ items: [{ key: "delete", label: "删除", danger: true, disabled: remove.isPending }], onClick: () => deleteRepository(repo) }} trigger={["click"]}>
-          <Button type="text" size="small" icon={<Ellipsis size={16} />} aria-label={`${repo.name} 更多操作`} />
-        </Dropdown>
+      title: "操作", key: "actions", width: 132,
+      render: (_: unknown, repo) => <div className="table-icon-actions">
+        <IconAction className="table-icon-btn" label={`编辑 ${repo.name}`} hint="编辑仓库" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(repo)} />
+        <IconAction className="table-icon-btn" label={`查看 ${repo.name} 接入信息`} hint="接入信息" type="text" size="small" icon={<Info size={15} />} onClick={() => setInfo(repo)} />
+        <Divider type="vertical" className="table-icon-divider" />
+        <Tooltip title="删除仓库">
+          <span>
+            <Button type="text" size="small" danger className="table-icon-btn is-danger" icon={<Trash2 size={15} />} aria-label={`删除 ${repo.name}`} disabled={remove.isPending} onClick={() => deleteRepository(repo)} />
+          </span>
+        </Tooltip>
       </div>,
     },
   ];
@@ -298,7 +301,7 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
       </div>
       {feedback && <p className="form-success repository-inline-feedback" role="status">{feedback}</p>}
       {(toggle.error || remove.error) && <p className="form-error repository-inline-feedback" role="alert">{(toggle.error || remove.error)?.message}</p>}
-      <Table rowKey="id" columns={repositoryColumns} dataSource={list.filtered ?? []} loading={query.isFetching} locale={{ emptyText: query.error ? "无法读取项目配置" : query.data?.length ? <span>没有符合条件的仓库 <Button type="link" onClick={() => { const next = new URLSearchParams(listParams); for (const key of ["repo_q", "repo_status", "repo_target", "repo_readiness", "repo_page"]) next.delete(key); setListParams(next); }}>清空筛选</Button></span> : "尚未接入仓库" }} scroll={{ x: 865 }} pagination={list.pagination} />
+      <Table rowKey="id" tableLayout="fixed" columns={repositoryColumns} dataSource={list.filtered ?? []} loading={query.isFetching} locale={{ emptyText: query.error ? "无法读取项目配置" : query.data?.length ? <span>没有符合条件的仓库 <Button type="link" onClick={() => { const next = new URLSearchParams(listParams); for (const key of ["repo_q", "repo_status", "repo_target", "repo_readiness", "repo_page"]) next.delete(key); setListParams(next); }}>清空筛选</Button></span> : "尚未接入仓库" }} scroll={{ x: 865 }} pagination={list.pagination} />
     </Card></>}
   <Drawer open={info !== null} title={info ? `${info.name} · 接入信息` : "接入信息"} onClose={() => setInfo(null)} destroyOnHidden>
     {info && <><WebhookTokenCell key={`${info.id}-${tokenRevision}`} token={token} repositoryId={info.id} repositoryName={info.name} /><p>最近 Token 验证：{formatTime(info.last_webhook_at)}</p></>}

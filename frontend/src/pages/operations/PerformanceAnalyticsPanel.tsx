@@ -163,6 +163,7 @@ export function PerformanceAnalyticsPanel({ token, active = true }: {
     {
       title: "任务 / 项目",
       key: "job",
+      width: "26%",
       render: (_, row) => (
         <div className="perf-job-cell">
           <Link to={`/jobs/${row.job_id}`} className="perf-job-link">
@@ -177,13 +178,13 @@ export function PerformanceAnalyticsPanel({ token, active = true }: {
     {
       title: "状态",
       dataIndex: "status",
-      width: 96,
+      width: "11%",
       render: (status: string) => <Status value={status} />,
     },
     {
       title: "端到端耗时",
       key: "total",
-      width: 170,
+      width: "20%",
       render: (_, row) => (
         <>
           <strong>{secondsText(row.total_seconds)}</strong>
@@ -196,7 +197,7 @@ export function PerformanceAnalyticsPanel({ token, active = true }: {
     {
       title: "最慢阶段",
       key: "slowest_stage",
-      width: 180,
+      width: "19%",
       render: (_, row) => (
         <Space size={6} wrap>
           <Tag color={STAGE_COLORS[row.slowest_stage]?.tag ?? "default"} style={{ marginInlineEnd: 0 }}>
@@ -209,14 +210,14 @@ export function PerformanceAnalyticsPanel({ token, active = true }: {
     {
       title: "重试",
       dataIndex: "attempts",
-      width: 84,
+      width: "9%",
       render: (attempts: number) =>
         attempts > 1 ? <Tag color="orange" style={{ marginInlineEnd: 0 }}>{attempts} 次</Tag> : `${attempts} 次`,
     },
     {
       title: "Token / 费用",
       key: "usage",
-      width: 150,
+      width: "15%",
       render: (_, row) => (
         <>
           <span>{row.tokens > 0 ? row.tokens.toLocaleString("zh-CN") : "—"}</span>
@@ -351,6 +352,7 @@ export function PerformanceAnalyticsPanel({ token, active = true }: {
           <Card size="small" title="最慢任务 Top 10" extra={<span className="operations-caption">按端到端总耗时降序</span>}>
             <Table
               rowKey="job_id"
+              tableLayout="fixed"
               columns={slowestColumns}
               dataSource={data.slowest_jobs}
               size="small"

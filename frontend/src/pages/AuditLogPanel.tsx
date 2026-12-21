@@ -253,13 +253,13 @@ export function AuditLogPanel({ token, active = true }: {
           {
             title: "时间",
             key: "time",
-            width: 124,
+            width: wide && selected ? 124 : "17%",
             render: (_, entry) => <ListTime value={entry.created_at} />,
           },
           {
             title: "操作人",
             key: "actor",
-            width: wide && selected ? 102 : 150,
+            width: wide && selected ? 102 : "20%",
             render: (_, entry) => {
               const roleMeta = entry.actor_role ? ROLE_LABELS[entry.actor_role] : undefined;
               return (
@@ -276,7 +276,7 @@ export function AuditLogPanel({ token, active = true }: {
           {
             title: "操作",
             key: "action",
-            width: wide && selected ? 100 : 150,
+            width: wide && selected ? 100 : "19%",
             render: (_, entry) => entry.action_label && entry.action_label !== entry.action
               ? <span>{entry.action_label}</span>
               : <Tag color={CATEGORY_COLORS[entry.category ?? ""] ?? "default"}>{entry.category_label || "管理操作"}</Tag>,
@@ -284,7 +284,7 @@ export function AuditLogPanel({ token, active = true }: {
           {
             title: "结果",
             key: "outcome",
-            width: wide && selected ? 78 : 100,
+            width: wide && selected ? 78 : "12%",
             render: (_, entry) => {
               const badge = formatOutcome(entry.outcome);
               return (
@@ -297,6 +297,7 @@ export function AuditLogPanel({ token, active = true }: {
           {
             title: "对象",
             key: "object",
+            width: wide && selected ? undefined : "32%",
             render: (_, entry) => renderObject(entry, true),
           },
         ]}

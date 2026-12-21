@@ -9,7 +9,6 @@ import { apiRequest } from "../api/client";
 import { searchTasks } from "../api/tasks";
 import type { Repository } from "../api/types";
 import { IconAction } from "../ui/IconAction";
-import { ReviewNavigation } from "./ReviewNavigation";
 import { PageHeader } from "../ui/PageHeader";
 import { ReadFeedback } from "../ui/ReadFeedback";
 
@@ -76,7 +75,6 @@ function JobsContent({ token, canEdit, canDelete }: { token: string; canEdit: bo
   return <div className="page jobs-migration"><PageHeader title="评审任务" inlineActions actions={
     <div className="row-actions"><IconAction label="刷新任务" icon={<RefreshCw size={16} />} disabled={batchPending} loading={jobs.isFetching} onClick={() => void jobs.refetch()} />{canEdit && <Button disabled={batchPending} type="primary" icon={<Plus size={16} />} onClick={() => setMrDrawerOpen(true)}>补触发 MR</Button>}</div>
   } />
-    <ReviewNavigation />
     <Card size="small" className="jobs-search-card">
       <div className="jobs-quick-filters" aria-label="任务快捷筛选"><div className="jobs-status-filters">{[["", "全部"], ["queued", "排队中"], ["running", "运行中"], ["complete", "已完成"], ["partial", "部分完成"], ["failed", "失败"]].map(([value, label]) => {
         const active = (params.get("view") ?? params.get("status") ?? "") === value;

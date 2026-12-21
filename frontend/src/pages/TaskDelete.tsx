@@ -1,6 +1,7 @@
 /** @description 单任务危险操作确认；冻结目标并显示服务端冲突，删除成功后刷新统计及返回列表。 */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Modal } from "antd";
+import { Alert, Button, Modal, Tooltip } from "antd";
+import { Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -39,12 +40,31 @@ export function TaskDelete({ token, target, back, disabled = false, compact = fa
     mutation.mutate(frozen);
   }
   const terminal = ["complete", "partial", "failed", "skipped", "cancelled"].includes(target.status);
+  const triggerDisabled = disabled || !terminal || frozen !== null;
+  const triggerHint = !terminal ? "请先取消任务或等待执行结束" : disabled ? "请等待当前操作或补审结束" : "删除任务";
   // 弹窗 Portal 的事件也会冒泡到表格行；隔离删除交互，避免点击说明时打开详情。
-  return <span onClick={(event) => event.stopPropagation()}><Button danger
-    type={compact ? "text" : "default"} size={compact ? "small" : "middle"}
-    aria-label={compact ? `删除任务 ${target.id}` : "删除任务"}
-    title={!terminal ? "请先取消任务或等待执行结束" : disabled ? "请等待当前操作或补审结束" : undefined}
-    disabled={disabled || !terminal || frozen !== null} onClick={() => { mutation.reset(); setFrozen({ ...target }); }}>{compact ? "删除" : "删除任务"}</Button>
+  return <span onClick={(event) => event.stopPropagation()}>{compact ? (
+    <Tooltip title={triggerHint}>
+      <span>
+        <Button
+          danger={!triggerDisabled}
+          type="text"
+          size="small"
+          className="table-icon-btn is-danger"
+          icon={<Trash2 size={15} />}
+          aria-label={`删除任务 ${target.id}`}
+          disabled={triggerDisabled}
+          onClick={() => { mutation.reset(); setFrozen({ ...target }); }}
+        />
+      </span>
+    </Tooltip>
+  ) : (
+    <Button danger
+      type="default" size="middle"
+      aria-label="删除任务"
+      title={!terminal || disabled ? triggerHint : undefined}
+      disabled={triggerDisabled} onClick={() => { mutation.reset(); setFrozen({ ...target }); }}>删除任务</Button>
+  )}
     <Modal title={`删除任务 #${frozen?.id ?? target.id}`} open={frozen !== null} onOk={submit}
       onCancel={() => { if (!submitting.current) setFrozen(null); }}
       okText="确认删除" cancelText="取消" confirmLoading={mutation.isPending}

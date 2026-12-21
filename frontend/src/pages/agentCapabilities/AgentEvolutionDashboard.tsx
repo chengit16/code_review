@@ -13,6 +13,7 @@ import {
   Col,
   Collapse,
   Descriptions,
+  Divider,
   Drawer,
   Empty,
   Progress,
@@ -22,10 +23,14 @@ import {
   Statistic,
   Table,
   Tag,
+  Tooltip,
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
+import { ArrowUpCircle, Ban, ExternalLink, Eye } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+
+import { IconAction } from "../../ui/IconAction";
 
 import { agentCatalogKey } from "../../api/agentCapabilities";
 import {
@@ -279,6 +284,7 @@ function ObservationPoolDrawer({
     {
       title: "仓库与位置",
       key: "location",
+      width: "34%",
       render: (_, item) => (
         <div>
           <strong>{item.repository_name}</strong>
@@ -292,6 +298,7 @@ function ObservationPoolDrawer({
     {
       title: "模式摘要与依据",
       key: "pattern",
+      width: "48%",
       render: (_, item) => (
         <div className="agent-break">
           <div>{item.abstracted_pattern ?? "—"}</div>
@@ -304,26 +311,37 @@ function ObservationPoolDrawer({
     {
       title: "操作",
       key: "actions",
-      width: 210,
+      width: 124,
       render: (_, item) => (
-        <Space wrap size="small">
-          <Link to={`/jobs/${item.job_id}`}>任务 #{item.job_id}</Link>
-          <Button
+        <div className="table-icon-actions">
+          <Tooltip title={`查看任务 #${item.job_id}`}>
+            <Link className="table-icon-link" aria-label={`查看任务 #${item.job_id}`} to={`/jobs/${item.job_id}`}>
+              <ExternalLink size={15} />
+            </Link>
+          </Tooltip>
+          <IconAction
+            className="table-icon-btn"
+            label="升入全局池"
+            hint="升入全局池"
+            type="text"
             size="small"
+            icon={<ArrowUpCircle size={15} />}
             loading={update.isPending}
             onClick={() => update.mutate({ id: item.id, status: "generalizable" })}
-          >
-            升入全局池
-          </Button>
-          <Button
+          />
+          <Divider type="vertical" className="table-icon-divider" />
+          <IconAction
+            className="table-icon-btn is-danger"
+            label="忽略"
+            hint="忽略样本"
+            type="text"
             size="small"
             danger
+            icon={<Ban size={15} />}
             loading={update.isPending}
             onClick={() => update.mutate({ id: item.id, status: "ignored" })}
-          >
-            忽略
-          </Button>
-        </Space>
+          />
+        </div>
       ),
     },
   ];
@@ -338,6 +356,7 @@ function ObservationPoolDrawer({
       {samples.data && (
         <Table
           size="small"
+          tableLayout="fixed"
           rowKey="id"
           columns={columns}
           dataSource={samples.data}
@@ -386,16 +405,17 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
       : 0;
 
   const runColumns: ColumnsType<EvolutionRunSummary> = [
-    { title: "批次", dataIndex: "id", width: 72, render: (id: number) => `#${id}` },
+    { title: "批次", dataIndex: "id", width: "10%", render: (id: number) => `#${id}` },
     {
       title: "触发",
       dataIndex: "trigger_source",
-      width: 84,
+      width: "12%",
       render: (src: string) => (src === "scheduled" ? "每日定时" : "手动"),
     },
     {
       title: "方案变更",
       key: "scheme",
+      width: "18%",
       render: (_, row) =>
         row.candidate_scheme_id
           ? `#${row.basis_scheme_id ?? "—"} → #${row.candidate_scheme_id}`
@@ -404,7 +424,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
     {
       title: "状态",
       dataIndex: "status",
-      width: 110,
+      width: "13%",
       render: (status: EvolutionRunSummary["status"]) => (
         <Tag color={runStatusMeta[status].color}>{runStatusMeta[status].label}</Tag>
       ),
@@ -412,6 +432,7 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
     {
       title: "门禁摘要",
       key: "gates",
+      width: "23%",
       render: (_, row) => {
         const g = row.gate_metrics as Record<string, unknown>;
         if (!g || g.missed_total === undefined) {
@@ -432,16 +453,24 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
     {
       title: "开始时间",
       dataIndex: "started_at",
-      width: 168,
+      width: "17%",
     },
     {
       title: "操作",
       key: "action",
-      width: 88,
+      width: 72,
       render: (_, row) => (
-        <Button size="small" onClick={() => setSelectedRunId(row.id)}>
-          详情
-        </Button>
+        <div className="table-icon-actions">
+          <IconAction
+            className="table-icon-btn"
+            label="详情"
+            hint="查看进化详情"
+            type="text"
+            size="small"
+            icon={<Eye size={15} />}
+            onClick={() => setSelectedRunId(row.id)}
+          />
+        </div>
       ),
     },
   ];
@@ -593,10 +622,12 @@ export function AgentEvolutionDashboard({ token }: AgentEvolutionDashboardProps)
           <Card size="small" title="自动进化版本时间轴">
             <Table
               size="small"
+              tableLayout="fixed"
               rowKey="id"
               columns={runColumns}
               dataSource={data.recent_runs}
               pagination={false}
+              scroll={{ x: 760 }}
               locale={{ emptyText: "尚未执行自动进化批次" }}
             />
           </Card>

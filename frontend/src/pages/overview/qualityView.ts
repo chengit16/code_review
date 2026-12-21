@@ -36,18 +36,6 @@ export function qualityBuckets(rows: ReviewQuality["trend"], days: number) {
   return result;
 }
 
-/** 保留项目与显式 UTC 窗口，数量下钻进入同集合发现列表。旧处置参数不映射为反馈。 */
-export function qualitySampleHref(params: URLSearchParams, quality: ReviewQuality,
-  filters: { feedback?: FeedbackKind; status?: string; handling?: "all" | "pending" | "handled"; severity?: string; category?: string; repositoryId?: number } = {}) {
-  const next = new URLSearchParams({ handling: filters.handling ?? "all", since: quality.since, until: quality.until });
-  const repository = filters.repositoryId ? String(filters.repositoryId) : params.get("repository_id");
-  if (repository) next.set("repository_id", repository);
-  if (filters.feedback) next.set("feedback", filters.feedback);
-  if (filters.category) next.set("category", filters.category);
-  if (filters.severity) next.set("severity", filters.severity);
-  return `/findings?${next}`;
-}
-
 /** 打开当前页待反馈样本，冻结与来源计数相同的 UTC 窗口。 */
 export function pendingQualitySampleHref(params: URLSearchParams, quality: ReviewQuality,
   filters: { repositoryId?: number; category?: string } = {}) {

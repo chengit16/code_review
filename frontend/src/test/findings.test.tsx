@@ -8,34 +8,33 @@ import type { ReviewJobDetail } from "../api/types";
 import { DesignProvider } from "../app/DesignProvider";
 import { FindingsPanel } from "../pages/FindingsPanel";
 
-function renderFindings(feedback: ReviewJobDetail["feedback"], issueStatuses: ReviewJobDetail["issue_statuses"], pending = false, canEdit = true) {
+function renderFindings(feedback: ReviewJobDetail["feedback"], pending = false, canEdit = true) {
   const onFeedback = vi.fn();
   render(<DesignProvider><MemoryRouter><FindingsPanel comments={[{ path: "app.py", content: "合成发现" }]}
-    feedback={feedback} issueIds={{ 0: 42 }} issueStatuses={issueStatuses}
+    feedback={feedback}
     status="complete" coverageWaived={false} pending={pending} canEdit={canEdit} onFeedback={onFeedback} /></MemoryRouter></DesignProvider>);
   return onFeedback;
 }
 
 describe("发现价值反馈", () => {
-  it("有帮助与撤销按已保存反馈更新处理状态，不由关联问题修复状态推断，未处置 open 问题不强推链接", () => {
-    const props = { comments: [{ path: "app.py", content: "合成发现" }], issueIds: { 0: 42 },
+  it("有帮助与撤销按已保存反馈更新处理状态，不渲染已下线的历史问题跳转入口", () => {
+    const props = { comments: [{ path: "app.py", content: "合成发现" }],
       status: "complete", coverageWaived: false, pending: false, onFeedback: vi.fn() };
-    const show = (feedback: ReviewJobDetail["feedback"], status: "open" | "fixed") =>
-      <MemoryRouter><FindingsPanel {...props} feedback={feedback} issueStatuses={{ 0: status }} /></MemoryRouter>;
-    const view = render(show({}, "fixed"));
+    const show = (feedback: ReviewJobDetail["feedback"]) =>
+      <MemoryRouter><FindingsPanel {...props} feedback={feedback} /></MemoryRouter>;
+    const view = render(show({}));
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("待处理");
-    expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
-    view.rerender(show({ 0: "helpful" }, "open"));
+    expect(screen.queryByRole("link", { name: /跟进问题/ })).not.toBeInTheDocument();
+    view.rerender(show({ 0: "helpful" }));
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("已处理");
-    expect(screen.queryByRole("link", { name: "跟进问题 #42" })).not.toBeInTheDocument();
-    view.rerender(show({}, "open"));
+    expect(screen.queryByRole("link", { name: /跟进问题/ })).not.toBeInTheDocument();
+    view.rerender(show({}));
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("待处理");
   });
 
   it("已处理和待处理筛选按三类反馈判断，兼容旧直达 open 不再按问题状态筛选", async () => {
     render(<DesignProvider><MemoryRouter><FindingsPanel comments={Array.from({ length: 5 }, (_, index) => ({ path: `${index}.py`, content: "合成发现" }))}
       feedback={{ 0: "helpful", 1: "false_positive", 2: "ignored", 3: "fixed" }}
-      issueStatuses={{ 0: "open", 1: "open", 2: "open", 3: "fixed", 4: "fixed" }}
       status="complete" coverageWaived={false} pending={false} onFeedback={vi.fn()} initialIssueState="open" /></MemoryRouter></DesignProvider>);
     expect(screen.getAllByRole("article")).toHaveLength(2);
     expect(screen.getByRole("article", { name: "发现 4" })).toBeVisible();
@@ -50,7 +49,7 @@ describe("发现价值反馈", () => {
   });
 
   it.each(["helpful", "false_positive", "ignored"] as const)("只选中一个反馈且再次点击可撤销：%s", async (verdict) => {
-    const onFeedback = renderFindings({ 0: verdict }, { 0: "fixed" });
+    const onFeedback = renderFindings({ 0: verdict });
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("已处理");
     const group = within(screen.getByRole("group", { name: "发现 1 的反馈" }));
     expect(group.getAllByRole("button")).toHaveLength(3);
@@ -58,16 +57,14 @@ describe("发现价值反馈", () => {
     expect(group.queryByRole("button", { name: "已修复" })).not.toBeInTheDocument();
     await userEvent.click(group.getByRole("button", { pressed: true }));
     expect(onFeedback).toHaveBeenLastCalledWith(0, null);
-    expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });
 
-  it("新反馈只提交价值选择，不改变已处置问题入口；误报需通过弹窗填写理由", async () => {
-    const onFeedback = renderFindings({}, { 0: "ignored" });
+  it("新反馈只提交价值选择；误报需通过弹窗填写理由", async () => {
+    const onFeedback = renderFindings({});
     const user = userEvent.setup();
     for (const [label, verdict] of [["已采纳", "helpful"], ["暂不处理", "ignored"]]) {
       await user.click(screen.getByRole("button", { name: label }));
       expect(onFeedback).toHaveBeenLastCalledWith(0, verdict);
-      expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
     }
     // 点击误报打开弹窗，空理由或过短理由阻止提交
     await user.click(screen.getByRole("button", { name: "误报" }));
@@ -85,29 +82,27 @@ describe("发现价值反馈", () => {
     await user.type(within(dialog2).getByRole("textbox", { name: "误报理由" }), "  上下文已做空值校验  ");
     await user.click(within(dialog2).getByRole("button", { name: "确认误报" }));
     expect(onFeedback).toHaveBeenLastCalledWith(0, "false_positive", "上下文已做空值校验");
-    expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
   });
 
   it("历史修复标记不作为价值反馈选中，并归入未评价筛选", async () => {
-    renderFindings({ 0: "fixed" }, { 0: "fixed" });
+    renderFindings({ 0: "fixed" });
     expect(screen.getByLabelText("发现 1 的处理状态")).toHaveTextContent("待处理");
     expect(screen.getByText(/旧版“已修复”标记不计入价值评价/)).toBeVisible();
     expect(screen.getByRole("group").querySelectorAll('[aria-pressed="true"]')).toHaveLength(0);
-    expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
     await userEvent.click(screen.getByRole("combobox", { name: "发现的反馈" }));
     await userEvent.click(screen.getByText("未评价", { exact: true }));
     expect(screen.getByRole("article", { name: "发现 1" })).toBeVisible();
   });
 
   it("保存时禁用，读者不显示反馈按钮", () => {
-    renderFindings({}, { 0: "open" }, true);
+    renderFindings({}, true);
     for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
   });
 
-  it("只读用户保留已处置问题入口", () => {
-    renderFindings({}, { 0: "fixed" }, false, false);
+  it("只读用户不显示反馈按钮和已下线问题入口", () => {
+    renderFindings({}, false, false);
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "跟进问题 #42" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: /跟进问题/ })).not.toBeInTheDocument();
   });
 
   it("误报反馈提供沉淀到评审规则入口，展示已存误报理由并优先带入规则草稿", () => {

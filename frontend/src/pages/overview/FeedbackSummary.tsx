@@ -7,7 +7,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import type { ReviewQuality } from "../../api/effectiveness";
 
-import { feedbackSeries, pendingQualitySampleHref, qualitySampleHref } from "./qualityView";
+import { feedbackSeries, pendingQualitySampleHref } from "./qualityView";
 
 type ProjectFeedback = ReviewQuality["projects"][number];
 type Feedback = typeof feedbackSeries[number];
@@ -32,12 +32,10 @@ export function FeedbackSummary({ quality, days, onOpenSamples, trend }: {
 
   function renderCount(series: Feedback, count: number, project?: ProjectFeedback) {
     if (!count) return <span className="feedback-zero">0</span>;
-    const pending = series.key === "unmarked";
-    const href = pending
-      ? pendingQualitySampleHref(params, quality, { repositoryId: project?.id })
-      : qualitySampleHref(params, quality, { repositoryId: project?.id, feedback: series.feedback });
+    if (series.key !== "unmarked") return <span>{count.toLocaleString()}</span>;
+    const href = pendingQualitySampleHref(params, quality, { repositoryId: project?.id });
     const label = `${project ? `${project.name} ` : ""}${series.label} ${count.toLocaleString()} 条`;
-    return <Link to={href} aria-label={label} preventScrollReset={pending} onClick={pending ? onOpenSamples : undefined}>
+    return <Link to={href} aria-label={label} preventScrollReset onClick={onOpenSamples}>
       {count.toLocaleString()}
     </Link>;
   }
@@ -71,9 +69,6 @@ export function FeedbackSummary({ quality, days, onOpenSamples, trend }: {
     <section className="dashboard-panel feedback-summary" aria-labelledby={feedbackTitle}>
       <header>
         <h2 id={feedbackTitle}>评审反馈</h2>
-        <div className="feedback-head-meta">
-          <Link to={qualitySampleHref(params, quality)}>查看全部发现 →</Link>
-        </div>
       </header>
       <div className="feedback-distribution">
       <div className="feedback-ring" style={{
@@ -81,9 +76,9 @@ export function FeedbackSummary({ quality, days, onOpenSamples, trend }: {
           ? `conic-gradient(var(--feedback-handled) 0 ${handledCount / summary.total * 100}%, var(--feedback-unmarked) 0)`
           : undefined,
       }}>
-        <Link to={qualitySampleHref(params, quality, { handling: "handled" })} aria-label={`已处理 ${handledCount} 条`}>
+        <div className="feedback-ring-inner" aria-label={`已处理 ${handledCount} 条`}>
           <strong>{handledCount.toLocaleString()} / {summary.total.toLocaleString()}</strong><span>已处理</span>
-        </Link>
+        </div>
       </div>
       <dl className="feedback-metrics">{feedbackLegend.map((series) => {
         const count = summary[series.key];

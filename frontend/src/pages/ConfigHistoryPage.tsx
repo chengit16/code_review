@@ -101,17 +101,17 @@ export function ConfigHistoryPage({ token }: { /** 内存中的管理口令。 *
       <QueryState loading={history.isLoading} error={history.error || objects.error || restore.error} onRetry={() => { void history.refetch(); void objects.refetch(); }} />
       <div className={wide ? "review-split history-split" : undefined}>
         <div className="review-records">
-          <ListTable onOpenRow={(revision) => setSelected(revision.id)} rowLabel={(revision) => `查看版本 ${revision.id}`} rowKey="id"
+          <ListTable tableLayout="fixed" onOpenRow={(revision) => setSelected(revision.id)} rowLabel={(revision) => `查看版本 ${revision.id}`} rowKey="id"
             rowClassName={(revision) => revision.id === detail?.id ? "review-selected-row" : ""}
             dataSource={history.data?.items ?? []} loading={history.isFetching} pagination={false}
             scroll={{ x: wide ? 355 : 525 }} locale={{ emptyText: history.error ? "无法读取配置历史" : "暂无配置版本" }}
             columns={[
-              { title: "版本 / 对象", key: "object", render: (_, revision) => <>
+              { title: "版本 / 对象", key: "object", width: "48%", render: (_, revision) => <>
                 <Button size="small" type="link" onClick={(event) => { event.stopPropagation(); setSelected(revision.id); }}>#{revision.id} {objects.data?.find((item) => item.id === revision.object_id)?.name ?? `对象 #${revision.object_id} · ${objects.isSuccess ? "已删除" : "名称待确认"}`}</Button>
                 <span className="list-secondary">{actions[revision.action] ?? revision.action} · {revision.changes.length} 个字段</span>
               </> },
-              { title: "操作人", dataIndex: "actor", key: "actor", width: 106 },
-              { title: "记录时间", dataIndex: "created_at", key: "time", width: 128, render: (value: string) => <ListTime value={value} /> },
+              { title: "操作人", dataIndex: "actor", key: "actor", width: "24%" },
+              { title: "记录时间", dataIndex: "created_at", key: "time", width: "28%", render: (value: string) => <ListTime value={value} /> },
             ]} />
           <Pagination label="配置历史分页" page={page} pageSize={pageSize} total={history.error ? undefined : history.data?.total} disabled={history.isFetching || !!history.error || restore.isPending} onPage={(value) => update("page", String(value))} onPageSize={(value) => update("page_size", String(value))} />
         </div>

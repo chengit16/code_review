@@ -8,11 +8,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Checkbox, Tag } from "antd";
 import type { TableColumnsType } from "antd";
-import { ExternalLink, Paperclip, Plus, RefreshCw } from "lucide-react";
+import { ClipboardCheck, ExternalLink, Eye, Paperclip, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { fetchFeedbackList, fetchFeedbackTargets, type FeedbackIssue } from "../../api/feedback";
+import { IconAction } from "../../ui/IconAction";
 import { ListSearch, ListSelect, ListStatusNav, ListTime, ListToolbar } from "../../ui/ListControls";
 import { ListTable } from "../../ui/ListTable";
 import { PageHeader } from "../../ui/PageHeader";
@@ -143,6 +144,7 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
     {
       title: "议题 / 模块",
       key: "title",
+      width: "30%",
       render: (_value, item) => (
         <div className="list-cell-content">
           <strong className="list-primary">{item.title}</strong>
@@ -199,25 +201,25 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
     {
       title: "反馈目标",
       key: "target",
-      width: 148,
+      width: "16%",
       render: (_, item) => item.target_scope === "repository" ? item.repository_name ?? "项目名称待确认" : "平台本身",
     },
     {
       title: "优先级",
       key: "priority",
-      width: 80,
+      width: "11%",
       render: (_, item) => <Tag color={PRIORITY_COLORS[item.priority]}>{item.priority}</Tag>,
     },
     {
       title: "进度",
       key: "progress",
-      width: 220,
+      width: "21%",
       render: (_value, item) => <MiniProgress issue={item} />,
     },
     {
       title: "提交人",
       key: "reporter",
-      width: 140,
+      width: "15%",
       render: (_value, item) => (
         <div>
           <div>{item.reporter_name}</div>
@@ -228,25 +230,31 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
     {
       title: "操作",
       key: "actions",
-      width: 100,
+      width: 76,
       render: (_value, item) => (
-        canAdmin && item.status === "pending_review" ? (
-          <Button
-            type="primary"
-            size="small"
-            onClick={(event) => { event.stopPropagation(); selectIssue(item.id); }}
-          >
-            去审核
-          </Button>
-        ) : (
-          <Button
-            type="link"
-            size="small"
-            onClick={(event) => { event.stopPropagation(); selectIssue(item.id); }}
-          >
-            查看详情
-          </Button>
-        )
+        <div className="table-icon-actions">
+          {canAdmin && item.status === "pending_review" ? (
+            <IconAction
+              className="table-icon-btn is-primary"
+              label="去审核"
+              hint="去审核"
+              type="text"
+              size="small"
+              icon={<ClipboardCheck size={15} />}
+              onClick={(event) => { event.stopPropagation(); selectIssue(item.id); }}
+            />
+          ) : (
+            <IconAction
+              className="table-icon-btn"
+              label="查看详情"
+              hint="查看详情"
+              type="text"
+              size="small"
+              icon={<Eye size={15} />}
+              onClick={(event) => { event.stopPropagation(); selectIssue(item.id); }}
+            />
+          )}
+        </div>
       ),
     },
   ];
@@ -350,9 +358,11 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
           <>
             <ListTable<FeedbackIssue>
               rowKey="id"
+              tableLayout="fixed"
               columns={columns}
               dataSource={data.items}
               pagination={false}
+              scroll={{ x: 820 }}
               locale={{ emptyText: "暂无匹配的优化反馈" }}
               onOpenRow={(record) => selectIssue(record.id)}
               rowLabel={(record) => `查看议题 #${record.id}`}

@@ -57,7 +57,6 @@
 .finding-code-copy-status { display: block; min-height: 0; padding-inline: var(--space-3); color: var(--color-muted); font-size: 12px; }
 .finding-code-copy-status:not(:empty) { padding-bottom: var(--space-2); }
 .finding-card .finding-footer { flex-wrap: wrap; gap: 10px 14px; min-height: 44px; padding: 8px 16px; background: var(--color-surface-subtle); }
-.finding-card .finding-issue-link { margin: 0; line-height: 1.7; font-size: 12.5px; }
 .finding-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .finding-actions .finding-action-btn { min-height: 28px; font-size: 12.5px; }
 .finding-actions .finding-action-btn.is-selected-helpful { border-color: #95de64; background: #f6ffed; color: #389e0d; font-weight: 600; }

@@ -1,10 +1,12 @@
 /** @description 主动告警配置和通知历史；草稿跨视图及轮询保留，保存不代表已发送通知。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Card, Empty, InputNumber, Select, Space, Switch, Tag } from "antd";
+import { RotateCw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
 import type { NotificationTarget } from "../api/types";
+import { IconAction } from "../ui/IconAction";
 import { ListExcerpt, ListTime } from "../ui/ListControls";
 import { ListTable as Table } from "../ui/ListTable";
 import { QueryState } from "../ui/QueryState";
@@ -54,11 +56,11 @@ export function AlertsPanel({ token, active = true }: {
   return <div className="operations-alerts-section"><QueryState loading={query.isLoading || targets.isLoading} error={query.error || targets.error || retry.error} />
     {query.data && <>
       <Card title="主动告警设置" extra={<Tag color={query.data.config.enabled ? "green" : "default"}>{query.data.config.enabled ? "已开启" : "未开启"}</Tag>}><Editor token={token} config={query.data.config} targets={targets.data ?? []} unavailable={!targets.data || !!targets.error} /></Card>
-      <Card title="告警与恢复通知" extra={<span className="operations-caption">{query.data.deliveries.length > 0 ? `共 ${query.data.deliveries.length} 条 · 最近 100 条` : "最近 100 条"}</span>}><Table rowKey="id" dataSource={query.data.deliveries} size="small" scroll={{ x: 750 }} pagination={{ current: Math.min(page, Math.max(1, Math.ceil(query.data.deliveries.length / 10))), onChange: setPage, pageSize: 10, showSizeChanger: false, hideOnSinglePage: query.data.deliveries.length === 0 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无告警通知" /> }} columns={[
-        { title: "消息", dataIndex: "message", width: 300, render: (message: string) => <ListExcerpt text={message} limit={70} /> }, { title: "状态", dataIndex: "status", render: (status: string) => <Status value={status} /> },
-        { title: "尝试", dataIndex: "attempts" }, { title: "时间", dataIndex: "created_at", render: (time: string) => <ListTime value={time} /> },
-        { title: "诊断", dataIndex: "error", render: (error: string | null) => <ListExcerpt text={error} /> },
-        { title: "操作", render: (_, item) => item.status === "failed" && <Button aria-label={`重发告警 ${item.id}`} disabled={retry.isPending} onClick={() => retry.mutate(item.id)}>重发</Button> },
+      <Card title="告警与恢复通知" extra={<span className="operations-caption">{query.data.deliveries.length > 0 ? `共 ${query.data.deliveries.length} 条 · 最近 100 条` : "最近 100 条"}</span>}><Table rowKey="id" tableLayout="fixed" dataSource={query.data.deliveries} size="small" scroll={{ x: 750 }} pagination={{ current: Math.min(page, Math.max(1, Math.ceil(query.data.deliveries.length / 10))), onChange: setPage, pageSize: 10, showSizeChanger: false, hideOnSinglePage: query.data.deliveries.length === 0 }} locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无告警通知" /> }} columns={[
+        { title: "消息", dataIndex: "message", width: "28%", render: (message: string) => <ListExcerpt text={message} limit={70} /> }, { title: "状态", dataIndex: "status", width: "12%", render: (status: string) => <Status value={status} /> },
+        { title: "尝试", dataIndex: "attempts", width: "9%" }, { title: "时间", dataIndex: "created_at", width: "18%", render: (time: string) => <ListTime value={time} /> },
+        { title: "诊断", dataIndex: "error", width: "25%", render: (error: string | null) => <ListExcerpt text={error} /> },
+        { title: "操作", width: 72, render: (_, item) => item.status === "failed" && <div className="table-icon-actions"><IconAction className="table-icon-btn" label={`重发告警 ${item.id}`} hint="重发告警" type="text" size="small" icon={<RotateCw size={15} />} disabled={retry.isPending} onClick={() => retry.mutate(item.id)} /></div> },
       ]} /></Card>
     </>}
   </div>;

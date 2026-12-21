@@ -8,7 +8,6 @@ import { expect, it, vi } from "vitest";
 import * as recovery from "../api/reviewRecovery";
 import * as commandId from "../api/commandId";
 import * as conclusions from "../api/reviewConclusions";
-import * as issues from "../api/reviewIssues";
 import { DesignProvider } from "../app/DesignProvider";
 import { ApiError } from "../api/client";
 import type { ReviewJobDetail } from "../api/types";
@@ -190,9 +189,8 @@ it("保存额度成功后仍需单独确认补审", async () => {
   expect(create).not.toHaveBeenCalled();
 });
 
-it("有效发现反馈使用稳定身份，独立忽略使用已解析问题而非聚合下标", async () => {
+it("有效发现反馈使用稳定身份，不回退到聚合下标", async () => {
   const write = vi.spyOn(conclusions, "setFindingFeedback").mockResolvedValue({ verdict: "helpful" });
-  const ignore = vi.spyOn(issues, "updateReviewIssues").mockResolvedValue({ status: "ignored", updated: 1, unchanged: 0 });
   const version = { source_attempt: 1, revision: 2, recovery_id: 7, terminal_state: "complete", finding_count: 1,
     coverage: { selected: 2, completed: 2, reused: 0, failed: 0, waived: 0 } };
   const current: ReviewJobDetail = { ...job, resolved_finding_issues: { "j1:a1:r7:c0": { id: 99, status: "open" } }, effective_document: {
@@ -210,5 +208,4 @@ it("有效发现反馈使用稳定身份，独立忽略使用已解析问题而�
   expect(screen.getByText(/补审 #7 · 原始发现 1/)).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "暂不处理" }));
   await waitFor(() => expect(write).toHaveBeenLastCalledWith("", 1, "j1:a1:r7:c0", { source_attempt: 1, revision: 2 }, "ignored", undefined));
-  expect(ignore).not.toHaveBeenCalled();
 });

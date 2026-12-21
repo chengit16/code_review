@@ -14,7 +14,6 @@ export function RuntimeSummary({ data, workerStatus, monitorAction, tone = "defa
   const rows = data ? [
     { label: "评审执行异常", count: data.summary?.attention ?? 0, path: "/jobs?view=attention" },
     { label: "飞书通知失败", count: data.summary?.notification_failed ?? 0, path: "/jobs?view=notification_failed" },
-    { label: "合并事件需要恢复", count: data.todo?.events_attention ?? 0, path: "/events?status=needs_attention&actionable_only=true" },
   ].filter((row) => row.count > 0) : [];
   const hasAlert = tone === "warning" || rows.length > 0;
   return <section className={`overview-runtime${hasAlert ? " is-warning" : ""}`} aria-label="全平台运行摘要">

@@ -1,6 +1,6 @@
 /* 只约束模型和账号列表的短操作，不改变其他列表的长内容换行策略。 */
 .configuration-list-page .config-row-actions { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
-.configuration-list-page .config-row-actions .ant-btn { flex: 0 0 auto; min-width: 44px; min-height: 32px; white-space: nowrap; }
+.configuration-list-page .config-row-actions .ant-btn:not(.table-icon-btn) { flex: 0 0 auto; min-width: 44px; min-height: 32px; white-space: nowrap; }
 .configuration-list-page .auth-mode-card { margin-bottom: 16px; }
 .configuration-list-page .auth-mode-setting { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; }
 .configuration-list-page .auth-mode-title { display: flex; align-items: center; gap: 10px; }
@@ -36,13 +36,6 @@
 .connection-check-tag { margin: 0; }
 .connection-check-dot-muted { display: inline-flex; align-items: center; gap: 6px; color: var(--color-subtle, #8c8c8c); font-size: 13px; }
 .connection-check-dot-muted::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #9ca3af; flex: none; }
-.model-icon-actions { display: inline-flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
-.model-icon-btn.ant-btn { display: inline-flex; align-items: center; justify-content: center; width: 30px; min-width: 30px; height: 30px; padding: 0 !important; border-radius: 6px; color: #4b5563; }
-.model-icon-btn.ant-btn:hover:not(:disabled) { background: rgba(22, 119, 255, 0.08); color: var(--color-accent, #1677ff); }
-.model-icon-btn.ant-btn.is-default-star,
-.model-icon-btn.ant-btn.is-default-star:disabled { color: var(--color-accent, #1677ff); background: rgba(22, 119, 255, 0.08); opacity: 1; }
-.model-icon-btn.ant-btn.is-danger:hover:not(:disabled) { background: #fff2f0; color: var(--color-danger, #cf1322); }
-.model-icon-divider { margin-inline: 2px !important; height: 14px; }
 .feishu-sign-dot { display: inline-flex; align-items: center; gap: 6px; color: #247357; font-size: 13px; font-weight: 500; }
 .feishu-sign-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #22c55e; flex: none; }
 .feishu-projects-cell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

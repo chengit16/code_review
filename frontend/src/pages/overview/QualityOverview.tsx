@@ -1,11 +1,10 @@
 /** @description 首页呈现同一服务端快照的反馈数量、全部发现占比和处理进度；不写入反馈或推断代码修复。 */
 import { Collapse } from "antd";
-import { Link, useSearchParams } from "react-router-dom";
 
 import type { EffectivenessSnapshot } from "../../api/effectiveness";
 
 import { QualityTrend } from "./QualityTrend";
-import { feedbackSeries, qualityRatio, qualitySampleHref } from "./qualityView";
+import { feedbackSeries, qualityRatio } from "./qualityView";
 
 /** 同一 UTC 窗口下按当前反馈判断处理，不推断代码已经修复。 */
 export function QualityOverview({ data, days, title = "评审反馈", hideSummary = false }: {
@@ -15,17 +14,16 @@ export function QualityOverview({ data, days, title = "评审反馈", hideSummar
   /** 区块名称，默认用于独立的评审反馈区。 */ title?: string;
   /** 首页图表版顶部已展示汇总卡时隐藏重复的四态数字行。 */ hideSummary?: boolean;
 }) {
-  const [params] = useSearchParams();
   const quality = data.quality;
   const counts = quality?.summary;
   const evaluated = counts ? counts.helpful + counts.false_positive : 0;
   return <section className={`overview-panel quality-overview${hideSummary ? " quality-overview-compact" : ""}`} aria-label={title}>
     <div className="section-head"><h2>{title}</h2>{!hideSummary && quality && counts &&
-      <div className="quality-ratios"><Link to={qualitySampleHref(params, quality, { handling: "handled" })}>已处理 {counts.total - counts.unmarked} 条</Link><Link to={qualitySampleHref(params, quality)}>查看全部 {counts.total} 条发现</Link></div>}</div>
+      <div className="quality-ratios"><span>已处理 {counts.total - counts.unmarked} 条</span><span>共 {counts.total} 条发现</span></div>}</div>
     {quality && counts ? <>
       {!hideSummary && <dl className="quality-facts">{feedbackSeries.map((series) => <div key={series.key}>
         <dt><i className={`quality-color-${series.key}`} />{series.label}</dt>
-        <dd><Link to={qualitySampleHref(params, quality, { feedback: series.feedback })} aria-label={`查看${series.label} ${counts[series.key]} 条发现`}>{counts[series.key]}</Link><small>条</small>
+        <dd><span>{counts[series.key]}</span><small>条</small>
           <span className="quality-fact-share">{counts.total > 0 ? `占 ${(counts[series.key] / counts.total * 100).toFixed(1)}%` : "—（无样本）"}</span>
         </dd>
       </div>)}</dl>}

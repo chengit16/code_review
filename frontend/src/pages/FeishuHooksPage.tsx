@@ -2,14 +2,15 @@
 
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Grid, Dropdown, Button, Card, Checkbox, Divider, Input, Tag } from "antd";
-import { Ellipsis, Plus, Save, X } from "lucide-react";
+import { Grid, Button, Card, Checkbox, Divider, Input, Tag, Tooltip } from "antd";
+import { Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { apiRequest } from "../api/client";
 import type { NotificationTarget, NotificationTargetInput, Repository } from "../api/types";
 import { ConnectionChecks, ConnectionCheckStatus } from "../ui/ConnectionChecks";
+import { IconAction } from "../ui/IconAction";
 import { ListTable } from "../ui/ListTable";
 import { ConfigurationCards } from "../ui/ConfigurationCards";
 import { ListSearch, ListStatusNav } from "../ui/ListControls";
@@ -127,14 +128,14 @@ export function FeishuHooksPage({ token, embedded = false, actionsHost }: {
           <ListSearch compact key={list.q} label="搜索通道" placeholder="通道名称或关联项目" value={list.q} onSearch={(value) => list.update("q", value)} />
         </div>
       </div>
-      {wide ? <section aria-label="飞书通道列表"><ListTable<NotificationTarget> rowKey="id" size="small" dataSource={list.filtered ?? []} loading={targets.isFetching} pagination={list.pagination}
+      {wide ? <section aria-label="飞书通道列表"><ListTable<NotificationTarget> rowKey="id" size="small" tableLayout="fixed" dataSource={list.filtered ?? []} loading={targets.isFetching} pagination={list.pagination}
         scroll={{ x: 640 }} locale={{ emptyText: targets.error ? "无法读取飞书通道" : list.q ? "没有匹配的飞书通道" : "暂无飞书配置" }}
         columns={[
-          { title: "飞书通道", key: "name", render: (_, target) => <strong>{target.name}</strong> },
-          { title: "签名", key: "signing", width: 120, render: (_, target) => target.has_signing_secret
+          { title: "飞书通道", key: "name", width: "24%", render: (_, target) => <strong>{target.name}</strong> },
+          { title: "签名", key: "signing", width: "16%", render: (_, target) => target.has_signing_secret
             ? <span className="feishu-sign-dot">已配签名</span>
             : <Tag color="warning">未配签名</Tag> },
-          { title: "关联项目", key: "projects", render: (_, target) => {
+          { title: "关联项目", key: "projects", width: "26%", render: (_, target) => {
             if (!repositories.isSuccess) return <span className="scope-muted-text">关联项目待确认</span>;
             const linked = repositories.data.filter((repo) => repo.feishu_target_id === target.id);
             if (!linked.length) return <span className="scope-muted-text">尚未关联项目</span>;
@@ -146,13 +147,16 @@ export function FeishuHooksPage({ token, embedded = false, actionsHost }: {
             }
             return <details className="feishu-projects-details"><summary className="feishu-projects-count">{linked.length} 个项目 ›</summary><ul>{linked.map((repo) => <li key={repo.id}>{repo.name}</li>)}</ul></details>;
           } },
-          { title: "最近连接测试", key: "status", width: 156, render: (_, target) => <ConnectionCheckStatus token={token} kind="feishu" notificationTargetId={target.id} dotUntested /> },
-          { title: "操作", key: "actions", width: 176, render: (_, target) => <div className="row-actions catalog-actions">
-            <ConnectionChecks compact hideStatus buttonType="link" buttonLabel="测试通知" token={token} kinds={["feishu"]} notificationTargetId={target.id} targetLabel={target.name} />
-            <Button type="link" size="small" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button>
-            <Dropdown trigger={["click"]} menu={{ items: [{ key: "delete", label: "删除", danger: true, disabled: remove.isPending }], onClick: () => deleteTarget(target) }}>
-              <Button type="text" size="small" icon={<Ellipsis size={16} />} aria-label={`${target.name} 更多操作`} />
-            </Dropdown>
+          { title: "最近连接测试", key: "status", width: "20%", render: (_, target) => <ConnectionCheckStatus token={token} kind="feishu" notificationTargetId={target.id} dotUntested /> },
+          { title: "操作", key: "actions", width: 132, render: (_, target) => <div className="table-icon-actions">
+            <ConnectionChecks compact hideStatus iconOnly iconTooltip="测试通知" targetLabel={target.name} token={token} kinds={["feishu"]} notificationTargetId={target.id} />
+            <IconAction className="table-icon-btn" label={`编辑 ${target.name}`} hint="编辑飞书通道" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(target)} />
+            <Divider type="vertical" className="table-icon-divider" />
+            <Tooltip title="删除飞书通道">
+              <span>
+                <Button type="text" size="small" danger className="table-icon-btn is-danger" icon={<Trash2 size={15} />} aria-label={`删除 ${target.name}`} disabled={remove.isPending} onClick={() => deleteTarget(target)} />
+              </span>
+            </Tooltip>
           </div> },
         ]} />
         <p className="feishu-table-footer">测试通知会向选定的飞书群发送消息，发送前请核对目标通道。</p>
@@ -182,13 +186,15 @@ export function FeishuHooksPage({ token, embedded = false, actionsHost }: {
             </div>
           </div>
           <footer className="configuration-card-footer configuration-card-footer-models">
-            <div className="configuration-card-footer-left">
-              <ConnectionChecks compact hideStatus buttonLabel="测试通知" token={token} kinds={["feishu"]} notificationTargetId={target.id} targetLabel={target.name} />
-            </div>
-            <div className="configuration-card-actions">
-              <Button type="link" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button>
-              <Divider type="vertical" />
-              <Button type="text" danger aria-label={`删除 ${target.name}`} disabled={remove.isPending} onClick={() => deleteTarget(target)}>删除</Button>
+            <div className="table-icon-actions">
+              <ConnectionChecks compact hideStatus iconOnly iconTooltip="测试通知" targetLabel={target.name} token={token} kinds={["feishu"]} notificationTargetId={target.id} />
+              <IconAction className="table-icon-btn" label={`编辑 ${target.name}`} hint="编辑飞书通道" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(target)} />
+              <Divider type="vertical" className="table-icon-divider" />
+              <Tooltip title="删除飞书通道">
+                <span>
+                  <Button type="text" size="small" danger className="table-icon-btn is-danger" icon={<Trash2 size={15} />} aria-label={`删除 ${target.name}`} disabled={remove.isPending} onClick={() => deleteTarget(target)} />
+                </span>
+              </Tooltip>
             </div>
           </footer>
         </article></Card>;

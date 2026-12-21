@@ -1,21 +1,4 @@
 /* 共用页面布局沿用管理台的表面、边框和颜色。 */
-.review-navigation {
-  display: flex;
-  gap: 24px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--color-border);
-}
-.review-navigation a {
-  padding: 8px 2px 11px;
-  border-bottom: 2px solid transparent;
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.review-navigation a[aria-current="page"] {
-  border-color: var(--color-accent);
-  color: var(--color-accent);
-  font-weight: 600;
-}
 .review-split,
 .setup-desktop-grid,
 .rules-desktop-grid,
@@ -36,7 +19,6 @@
 .review-evidence > .section-head h2 { margin: 0; }
 .review-split > .review-evidence { position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow: auto; }
 .review-split > .review-evidence > .section-head { position: sticky; top: -16px; z-index: 1; padding-block: 12px; margin-top: -12px; background: var(--color-surface); }
-.review-evidence .issue-drawer-body { padding: 0; }
 .review-selected-row > td { background: #eaf4ff; }
 .review-selected-row:hover > td { background: #e3efff; }
 .history-split { grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); }
@@ -51,14 +33,14 @@
 .audit-record-table .ant-table-tbody > .review-selected-row > .ant-table-cell { background: var(--color-accent-soft); }
 .audit-object { display: grid; gap: 2px; }
 .audit-object-summary { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.audit-evidence > div, .event-evidence dl div {
+.audit-evidence > div {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
   padding: 8px 0;
   border-bottom: 1px solid var(--color-border);
 }
-.audit-evidence dd, .event-evidence dd { margin: 0; overflow-wrap: anywhere; }
-.audit-evidence dt, .event-evidence dt { color: var(--color-muted); }
+.audit-evidence dd { margin: 0; overflow-wrap: anywhere; }
+.audit-evidence dt { color: var(--color-muted); }
 .jobs-filter-main {
   display: flex;
   align-items: center;
@@ -192,8 +174,6 @@
   .job-execution-aside .model-usage-compact .model-usage-grid strong { font-size: 12px; }
   .job-execution-aside .model-usage-compact .model-usage-grid > div:last-child strong { font-size: 17px; }
   .history-restore { align-items: flex-start; flex-wrap: wrap; }
-  .review-navigation { gap: 17px; }
-  .review-navigation a { font-size: 13px; }
   .jobs-migration .page-header { flex-wrap: wrap; gap: 12px; padding-bottom: 12px; }
   .jobs-migration .page-actions { max-width: 100%; }
   .jobs-migration .page-actions .row-actions { flex-wrap: wrap; }

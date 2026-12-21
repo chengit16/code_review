@@ -250,7 +250,7 @@
 .feedback-total { color: var(--color-muted); font-size: 12.5px; }
 .feedback-distribution { display: grid; grid-template-columns: minmax(90px, 0.8fr) minmax(0, 1.2fr); align-items: center; gap: 18px; min-height: 176px; padding: 12px 16px; }
 .feedback-ring { --feedback-handled: #247357; --feedback-unmarked: #cfe3fb; display: grid; place-items: center; justify-self: center; width: min(100%, 146px); aspect-ratio: 1; border-radius: 50%; background: var(--color-border); padding: 10%; }
-.feedback-ring > a { display: grid; place-content: center; justify-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--color-surface); color: var(--color-ink); font-variant-numeric: tabular-nums; }
+.feedback-ring > .feedback-ring-inner { display: grid; place-content: center; justify-items: center; width: 100%; height: 100%; border-radius: 50%; background: var(--color-surface); color: var(--color-ink); font-variant-numeric: tabular-nums; }
 .feedback-ring strong { font-size: clamp(13px, 1.45vw, 22px); }
 .feedback-ring span { font-size: 12px; color: var(--color-muted); }
 .feedback-metrics { display: grid; gap: 3px; margin: 0; }

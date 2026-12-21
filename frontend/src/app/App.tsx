@@ -17,7 +17,6 @@ import { PageErrorBoundary } from "../ui/PageErrorBoundary";
 const AgentCapabilitySettings = lazy(() => import("../pages/agentCapabilities/AgentCapabilitySettings").then((module) => ({ default: module.AgentCapabilitySettings })));
 const AuditLogsPage = lazy(() => import("../pages/AuditLogsPage").then((module) => ({ default: module.AuditLogsPage })));
 const ConfigHistoryPage = lazy(() => import("../pages/ConfigHistoryPage").then((module) => ({ default: module.ConfigHistoryPage })));
-const EventCenterPage = lazy(() => import("../pages/EventCenterPage").then((module) => ({ default: module.EventCenterPage })));
 const FeedbackPage = lazy(() => import("../pages/feedback/FeedbackPage").then((module) => ({ default: module.FeedbackPage })));
 const JobDetailPage = lazy(() => import("../pages/JobDetailPage").then((module) => ({ default: module.JobDetailPage })));
 const JobsPage = lazy(() => import("../pages/JobsPage").then((module) => ({ default: module.JobsPage })));
@@ -25,8 +24,6 @@ const OperationsPage = lazy(() => import("../pages/OperationsPage").then((module
 const OnboardingPage = lazy(() => import("../pages/OnboardingPage").then((module) => ({ default: module.OnboardingPage })));
 const PremergePage = lazy(() => import("../pages/PremergePage").then((module) => ({ default: module.PremergePage })));
 const RepositoriesPage = lazy(() => import("../pages/RepositoriesPage").then((module) => ({ default: module.RepositoriesPage })));
-const ReviewFindingsPage = lazy(() => import("../pages/ReviewFindingsPage").then((module) => ({ default: module.ReviewFindingsPage })));
-const ReviewIssuesPage = lazy(() => import("../pages/ReviewIssuesPage").then((module) => ({ default: module.ReviewIssuesPage })));
 const ReviewRulesPage = lazy(() => import("../pages/ReviewRulesPage").then((module) => ({ default: module.ReviewRulesPage })));
 const SystemSettingsPage = lazy(() => import("../pages/SystemSettingsPage").then((module) => ({ default: module.SystemSettingsPage })));
 
@@ -77,12 +74,11 @@ const managementLinks: NavItem[] = [
 
 const SIDEBAR_COLLAPSE_KEY = "ocr.sidebar.collapsed";
 
-/** 子路由归属映射到主导航项，避免进入详情、发现或事件等关联页时左侧全灭。 */
+/** 子路由归属映射到主导航项，避免进入详情等关联页时左侧全灭。 */
 export function isNavItemActive(to: string, pathname: string): boolean {
   if (to === "/") return pathname === "/";
   if (to === "/jobs") {
-    return pathname === "/jobs" || pathname.startsWith("/jobs/")
-      || pathname === "/findings" || pathname === "/issues" || pathname === "/events" || pathname === "/premerge";
+    return pathname === "/jobs" || pathname.startsWith("/jobs/") || pathname === "/premerge";
   }
   if (to === "/repositories") return pathname === "/repositories" || pathname === "/onboarding";
   if (to === "/operations") return pathname === "/operations" || pathname === "/config-history";
@@ -258,11 +254,8 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
             <Route path="/onboarding" element={role === "admin" ? <OnboardingPage token={token} /> : <Navigate to="/" replace />} />
             <Route path="/webhooks" element={<Navigate to="/repositories" replace />} />
             <Route path="/feishu" element={role === "admin" ? <Navigate to="/settings?tab=feishu" replace /> : <Navigate to="/" replace />} />
-            <Route path="/events" element={<EventCenterPage token={token} canEdit={role === "admin"} />} />
             <Route path="/jobs" element={<JobsPage token={token} canEdit={role === "admin" || role === "reviewer"} canDelete={role === "admin"} />} />
             <Route path="/feedback" element={<FeedbackPage token={token} canAdmin={role === "admin"} />} />
-            <Route path="/findings" element={<ReviewFindingsPage token={token} canEdit={role === "admin" || role === "reviewer"} />} />
-            <Route path="/issues" element={<ReviewIssuesPage token={token} canEdit={role === "admin"} />} />
             <Route path="/effectiveness" element={<Navigate to={{ pathname: "/", search: location.search }} replace />} />
             <Route path="/premerge" element={<PremergePage token={token} />} />
             <Route path="/jobs/:id" element={<JobDetailPage token={token} canEdit={role === "admin"} canOperate={role === "admin" || role === "reviewer"} canFeedback={role === "admin" || role === "reviewer"} />} />

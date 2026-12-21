@@ -12,7 +12,7 @@ export function JobNavigation({ token, id, back, source }: {
   /** 仅随同源请求发送的内存口令。 */ token: string;
   /** 当前任务编号，查询键随任务切换隔离旧响应。 */ id: number;
   /** 列表来源地址，包含生效的筛选与分页；直接访问时为 /jobs。 */ back: string;
-  /** 从评审发现、历史问题或事件进入时的返回位置。 */ source?: string;
+  /** 从项目总览进入时的返回位置。 */ source?: string;
 }) {
   const navigate = useNavigate();
   const search = back.startsWith("/jobs?") ? back.slice("/jobs?".length) : "";
@@ -32,7 +32,7 @@ export function JobNavigation({ token, id, back, source }: {
 
   return <div className="job-navigation">
     <div className="job-navigation-row">
-      <Link className="back-link" to={source ?? back}><ArrowLeft size={16} aria-hidden="true" />{source?.startsWith("/findings") ? "返回评审发现" : source?.startsWith("/issues") ? "返回历史问题" : source?.startsWith("/events") ? "返回合并事件" : source ? "返回项目总览" : "返回任务列表"}</Link>
+      <Link className="back-link" to={source ?? back}><ArrowLeft size={16} aria-hidden="true" />{source ? "返回项目总览" : "返回任务列表"}</Link>
       <nav className="job-navigation-actions" aria-label="相邻任务" aria-busy={query.isLoading}>
         <IconAction label="上一条" hint={unavailable ?? (previousId == null ? "已到第一条" : `上一条任务 #${previousId}`)} icon={<ChevronLeft size={17} />} disabled={Boolean(unavailable) || previousId == null} onClick={() => handleNavigate(previousId)} />
         <IconAction label="下一条" hint={unavailable ?? (nextId == null ? "已到最后一条" : `下一条任务 #${nextId}`)} icon={<ChevronRight size={17} />} disabled={Boolean(unavailable) || nextId == null} onClick={() => handleNavigate(nextId)} />

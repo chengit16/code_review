@@ -4,7 +4,7 @@ import { ChevronsDownUp, ChevronsUpDown, ExternalLink } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
-import type { ReviewComment, ReviewJobDetail } from "../api/types";
+import type { ReviewComment } from "../api/types";
 import { formatCategory, formatSeverity } from "../ui/format";
 
 import { FindingActions, findingFeedbackOptions, isFindingHandled } from "./FindingActions";
@@ -41,15 +41,13 @@ function buildRuleDraftText(content: string, reason?: string): string {
 }
 
 /** 文件、级别和反馈筛选只改变视图，服务端继续校验原始发现索引。 */
-export function FindingsPanel({ comments, findingIds, findingSources, highlightedFinding, feedback, feedbackReasons = {}, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, canFeedback = canEdit, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
+export function FindingsPanel({ comments, findingIds, findingSources, highlightedFinding, feedback, feedbackReasons = {}, status, coverageWaived, onFeedback, pending, canEdit = true, canFeedback = canEdit, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
   /** OCR 发现原始顺序。 */ comments: ReviewComment[];
   /** 聚合后的稳定来源身份，不作为旧接口索引。 */ findingIds?: string[];
   /** 从样本或发现列表带入的稳定发现编号。 */ highlightedFinding?: string;
   /** 每条发现的可读来源。 */ findingSources?: string[];
   /** 原始索引对应的人工标记。 */ feedback: Record<number, FindingVerdict>;
   /** 原始索引对应的误报理由说明。 */ feedbackReasons?: Record<number, string>;
-  /** 当前尝试中原始发现索引对应的待跟进问题。 */ issueIds?: Record<number, number>;
-  /** 关联问题的处置状态；仅对已人工处置的问题保留详情卡片上的历史入口，不参与发现反馈筛选。 */ issueStatuses?: ReviewJobDetail["issue_statuses"];
   /** 任务当前状态。 */ status: string;
   /** 是否有未审核豁免文件。 */ coverageWaived: boolean;
   /** 发送原始索引、新标记及可选误报理由。 */ onFeedback: (index: number, verdict: FindingFeedbackChoice | null, reason?: string) => void;
@@ -119,7 +117,6 @@ export function FindingsPanel({ comments, findingIds, findingSources, highlighte
       const locationText = `${comment.path}${comment.start_line ? `:${comment.start_line}` : ""}`;
       const fileLineUrl = buildFileLineUrl(commitUrl, commitSha, comment.path, comment.start_line);
       const showRuleShortcut = Boolean(canEdit && repositoryId != null && feedback[index] === "false_positive");
-      const showIssueLink = Boolean(issueIds[index] && issueStatuses[index] && issueStatuses[index] !== "open");
       const savedReason = feedbackReasons[index]?.trim() ?? "";
       return <article className={hasTarget && findingIds?.[index] === highlightedFinding ? "finding finding-card finding-highlighted" : "finding finding-card"}
         ref={hasTarget && findingIds?.[index] === highlightedFinding ? target : undefined} tabIndex={-1} aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={cardKey}>
@@ -134,9 +131,6 @@ export function FindingsPanel({ comments, findingIds, findingSources, highlighte
         </div>
         <div className="finding-footer">
           <div className="finding-footer-links">
-            {showIssueLink && <Link className="finding-issue-link" to={`/issues?issue=${issueIds[index]}`}>
-              跟进问题 #{issueIds[index]}
-            </Link>}
             {showRuleShortcut && <Link className="finding-rule-link" to={`/review-rules?${new URLSearchParams({
               repository: String(repositoryId),
               draft_path: comment.path,

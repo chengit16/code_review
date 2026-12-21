@@ -179,10 +179,11 @@ export function SettingsPage({ token, embedded = false, actionsHost }: {
           <ListSearch compact key={list.q} label="搜索配置" placeholder="搜索模型名称、标识或端点" value={list.q} onSearch={(value) => list.update("q", value)} />
         </div>
       </div>
-      {wide ? <section aria-label="模型配置列表"><ListTable<ModelConfiguration> rowKey="id" size="small" dataSource={list.filtered ?? []} loading={profiles.isFetching} pagination={list.pagination}
+      {wide ? <section aria-label="模型配置列表"><ListTable<ModelConfiguration> rowKey="id" size="small" tableLayout="fixed" dataSource={list.filtered ?? []} loading={profiles.isFetching} pagination={list.pagination}
         scroll={{ x: 760 }} rowClassName={(profile) => (profile.enabled ? "configuration-row-default" : "")}
         locale={{ emptyText: profiles.error ? "无法读取评审模型" : list.q ? "没有匹配的模型配置" : "尚无模型配置" }}
         expandable={{
+          columnWidth: 44,
           expandIcon: ({ expanded, onExpand, record }) => (
             <button
               type="button"
@@ -205,33 +206,33 @@ export function SettingsPage({ token, embedded = false, actionsHost }: {
           },
         }}
         columns={[
-          { title: "名称", key: "name", width: 190, render: (_, profile) => <div className="model-name-cell">
+          { title: "名称", key: "name", width: "19%", render: (_, profile) => <div className="model-name-cell">
             <strong>{profile.name || "未命名模型"}</strong>
             {(!profile.model || !profile.has_api_key) && <Tag color="orange" className="model-draft-tag">草稿待补全</Tag>}
           </div> },
-          { title: "模型", key: "model", width: 260, render: (_, profile) => profile.model
+          { title: "模型", key: "model", width: "23%", render: (_, profile) => profile.model
             ? <span className="model-identifier-badge mono" title={profile.model}>{profile.model}</span>
             : <span className="scope-muted-text">尚未填写模型标识</span> },
-          { title: "使用范围", key: "default", width: 118, render: (_, profile) => profile.enabled
+          { title: "使用范围", key: "default", width: "15%", render: (_, profile) => profile.enabled
             ? <Tag color="blue">全局默认</Tag>
             : <span className="scope-muted-text">非默认</span> },
-          { title: "项目指定", key: "usage", width: 108, render: (_, profile) => {
+          { title: "项目指定", key: "usage", width: "14%", render: (_, profile) => {
             if (!usage.isSuccess) return <span className="scope-muted-text">待确认</span>;
             const count = usage.data[String(profile.id)] ?? 0;
             return <span className={count === 0 ? "usage-muted-text" : "usage-active-text"}>{count} 个项目</span>;
           } },
-          { title: "连接测试", key: "status", width: 146, render: (_, profile) => <ConnectionCheckStatus token={token} kind="model" modelProfileId={profile.id} hideTime /> },
-          { title: "操作", key: "actions", width: 176, render: (_, profile) => {
+          { title: "连接测试", key: "status", width: "15%", render: (_, profile) => <ConnectionCheckStatus token={token} kind="model" modelProfileId={profile.id} hideTime /> },
+          { title: "操作", key: "actions", width: 156, render: (_, profile) => {
             const isDefault = Boolean(profile.enabled);
-            return <div className="row-actions catalog-actions model-icon-actions">
+            return <div className="table-icon-actions model-icon-actions">
               <ConnectionChecks compact hideStatus iconOnly iconTooltip="测试连接" targetLabel={profile.name} token={token} kinds={["model"]} modelProfileId={profile.id} enabled={Boolean(profile.model && profile.has_api_key)} />
-              <IconAction className="model-icon-btn" label={`编辑 ${profile.name}`} hint="编辑模型" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(profile)} />
+              <IconAction className="table-icon-btn" label={`编辑 ${profile.name}`} hint="编辑模型" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(profile)} />
               <Tooltip title={isDefault ? "当前为全局默认" : "设为默认"}>
                 <span>
                   <Button
                     type="text"
                     size="small"
-                    className={`model-icon-btn${isDefault ? " is-default-star" : ""}`}
+                    className={`table-icon-btn${isDefault ? " is-default-star" : ""}`}
                     icon={<Star size={15} fill={isDefault ? "currentColor" : "none"} />}
                     aria-label={isDefault ? `${profile.name} 当前为全局默认` : `将 ${profile.name} 设为默认`}
                     disabled={isDefault || activate.isPending}
@@ -239,14 +240,14 @@ export function SettingsPage({ token, embedded = false, actionsHost }: {
                   />
                 </span>
               </Tooltip>
-              <Divider type="vertical" className="model-icon-divider" />
+              <Divider type="vertical" className="table-icon-divider" />
               <Tooltip title={isDefault ? "全局默认模型不可删除，请先切换其他默认模型" : "删除模型"}>
                 <span>
                   <Button
                     type="text"
                     size="small"
                     danger={!isDefault}
-                    className="model-icon-btn is-danger"
+                    className="table-icon-btn is-danger"
                     icon={<Trash2 size={15} />}
                     aria-label={`删除 ${profile.name}`}
                     disabled={isDefault || remove.isPending}
@@ -284,16 +285,26 @@ export function SettingsPage({ token, embedded = false, actionsHost }: {
               <ConnectionCheckStatus token={token} kind="model" modelProfileId={profile.id} />
             </div>
             <footer className="configuration-card-footer configuration-card-footer-models">
-              <div className="configuration-card-footer-left">
-                <ConnectionChecks compact hideStatus buttonLabel="测试连接" token={token} kinds={["model"]} modelProfileId={profile.id} enabled={Boolean(profile.model && profile.has_api_key)} />
-                {!profile.enabled && <Button aria-label={`启用 ${profile.name}`} disabled={activate.isPending} onClick={() => activateProfile(profile)}>设为默认</Button>}
-              </div>
-              <div className="configuration-card-actions">
-                <Button type="link" aria-label={`编辑 ${profile.name}`} onClick={() => beginEdit(profile)}>编辑</Button>
-                <Divider type="vertical" />
-                <Tooltip title={profile.enabled ? "全局默认模型不可删除，请先切换其他默认模型" : undefined}>
+              <div className="table-icon-actions">
+                <ConnectionChecks compact hideStatus iconOnly iconTooltip="测试连接" targetLabel={profile.name} token={token} kinds={["model"]} modelProfileId={profile.id} enabled={Boolean(profile.model && profile.has_api_key)} />
+                <IconAction className="table-icon-btn" label={`编辑 ${profile.name}`} hint="编辑模型" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(profile)} />
+                <Tooltip title={profile.enabled ? "当前为全局默认" : "设为默认"}>
                   <span>
-                    <Button danger type="text" aria-label={`删除 ${profile.name}`} disabled={deleteDisabled} onClick={() => deleteProfile(profile)}>删除</Button>
+                    <Button
+                      type="text"
+                      size="small"
+                      className={`table-icon-btn${profile.enabled ? " is-default-star" : ""}`}
+                      icon={<Star size={15} fill={profile.enabled ? "currentColor" : "none"} />}
+                      aria-label={profile.enabled ? `${profile.name} 当前为全局默认` : `启用 ${profile.name}`}
+                      disabled={Boolean(profile.enabled) || activate.isPending}
+                      onClick={() => activateProfile(profile)}
+                    />
+                  </span>
+                </Tooltip>
+                <Divider type="vertical" className="table-icon-divider" />
+                <Tooltip title={profile.enabled ? "全局默认模型不可删除，请先切换其他默认模型" : "删除模型"}>
+                  <span>
+                    <Button danger={!profile.enabled} type="text" size="small" className="table-icon-btn is-danger" icon={<Trash2 size={15} />} aria-label={`删除 ${profile.name}`} disabled={deleteDisabled} onClick={() => deleteProfile(profile)} />
                   </span>
                 </Tooltip>
               </div>

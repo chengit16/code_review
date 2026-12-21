@@ -72,7 +72,7 @@ export function QualitySamples({ token, days, repositoryId, repositories, catego
       { title: "价值反馈", key: "feedback", width: 100, render: (_, item) => item.feedback === "unmarked" ? "未反馈" : feedbackSeries.find((series) => series.feedback === item.feedback)?.label },
 
     ]} /></>}
-    {params.has("sample_status") && <p>旧问题处置筛选已停用，此处按当前发现反馈展示。历史处置请进入历史问题与修复记录。</p>}
+    {params.has("sample_status") && <p>旧问题处置筛选已停用，此处按当前发现反馈展示。</p>}
     <p className="quality-caption">重审后任务结论可能变化，请核对来源版本。</p>
   </Drawer>;
 }

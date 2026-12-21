@@ -60,20 +60,20 @@ describe("左侧主导航改造", () => {
   });
 
   it("子路由正确归属到父级导航高亮", () => {
-    expect(isNavItemActive("/jobs", "/findings")).toBe(true);
-    expect(isNavItemActive("/jobs", "/issues")).toBe(true);
+    expect(isNavItemActive("/jobs", "/findings")).toBe(false);
+    expect(isNavItemActive("/jobs", "/issues")).toBe(false);
     expect(isNavItemActive("/jobs", "/premerge")).toBe(true);
     expect(isNavItemActive("/jobs", "/jobs/1062")).toBe(true);
     expect(isNavItemActive("/operations", "/events")).toBe(false);
-    expect(isNavItemActive("/jobs", "/events")).toBe(true);
+    expect(isNavItemActive("/jobs", "/events")).toBe(false);
     expect(isNavItemActive("/operations", "/config-history")).toBe(true);
     expect(isNavItemActive("/repositories", "/onboarding")).toBe(true);
     expect(isNavItemActive("/review-rules", "/review-rules")).toBe(true);
     expect(isNavItemActive("/agent", "/agent")).toBe(true);
     expect(isNavItemActive("/settings", "/users")).toBe(true);
-    expect(isNavItemActive("/", "/findings")).toBe(false);
+    expect(isNavItemActive("/", "/jobs/1062")).toBe(false);
 
-    renderWorkspace({ path: "/findings" });
+    renderWorkspace({ path: "/jobs/1062" });
     const jobsLink = screen.getByRole("link", { name: "评审任务" });
     expect(jobsLink).toHaveAttribute("aria-current", "page");
   });
