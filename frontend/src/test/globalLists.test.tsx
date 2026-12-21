@@ -57,8 +57,9 @@ function history(response: object | Error) {
 
 it("配置对象查询失败保持待确认，不能推断已删除或允许恢复", async () => {
   history(new Error("合成对象读取失败"));
-  expect(await screen.findByText("对象 #8 · 名称待确认")).toBeVisible();
-  expect(screen.getByRole("button", { name: "恢复版本 1" })).toBeDisabled();
+  const version = await screen.findByRole("button", { name: /对象 #8 · 名称待确认/ });
+  await userEvent.click(version);
+  expect(screen.getByRole("button", { name: "核对并恢复" })).toBeDisabled();
   expect(screen.queryByText("已删除对象 #8")).not.toBeInTheDocument();
   expect(screen.getByText(/共 126 条/)).toBeVisible();
 });
@@ -66,13 +67,13 @@ it("配置对象查询失败保持待确认，不能推断已删除或允许恢�
 it("配置历史差异不回显凭据，确认使用点击时冻结的类型和版本", async () => {
   const request = history([{ id: 8, name: "合成项目" }]);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "1 个字段 · 查看差异" }));
+  await user.click(await screen.findByRole("button", { name: /#1 合成项目/ }));
   expect(await screen.findByText("凭据已变更，明文不回显")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "关闭" }));
-  await user.click(screen.getByRole("button", { name: "恢复版本 1" }));
-  const modal = await screen.findByRole("dialog");
-  expect(modal).toHaveTextContent("恢复对象 #8 到版本 #1？");
-  await user.click(within(modal).getByRole("button", { name: "确定" }));
+  await user.click(screen.getByRole("button", { name: "核对并恢复" }));
+  const modal = (await screen.findAllByRole("dialog")).find((dialog) => dialog.textContent?.includes("确认恢复"));
+  if (!modal) throw new Error("未打开恢复确认");
+  expect(modal).toHaveTextContent("恢复“合成项目”到版本 #1？");
+  await user.click(within(modal).getByRole("button", { name: "确认恢复" }));
   expect(await screen.findByText("配置内容已恢复，请重新核对外部连接")).toBeVisible();
   expect(request.mock.calls.filter(([, init]) => init?.method === "POST").map(([input]) => input)).toEqual(["/api/config-history/repository/8/1/restore"]);
 });

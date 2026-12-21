@@ -22,6 +22,7 @@
 | [图文操作手册](operation-manual.md) | 用当前界面截图串联首次接入、任务阅读、反馈处置、异常恢复和 Agent 试点。 |
 | [部署说明](deployment.md) | API、Worker、monitor、launchd、私有配置、备份和恢复。 |
 | [前端交互回归](frontend-interaction-checks.md) | 测试范围、执行命令、隔离数据和截图产物。 |
+| [管理台页面功能、交互与布局评审](page-interaction-audit.md) · [浏览器阅读版](../output/page-interaction-audit.html) · [Web 逐页对照](../output/page-interaction-audit.html#desktop) | 2026-12-18 的页面地图、三种角色、关键路径、缺陷复现、22 组桌面端改造前后对照与移动端布局建议。含当前工作区的实施记录。前后对照沿用评审截图与设计稿。 |
 | [运行监控页重设计规划](operations-redesign-plan.md) | 用户已确认的四分区设计、执行槽与并发前置、数据口径及分阶段验收；业务页面待实施。 |
 | [全站体验重设计规划](whole-site-ux-redesign-plan.md) | 各主要页面的信息层级、状态表达和操作可发现性排查，以及分批实施与验证边界。 |
 | [全项目列表统一体验规划](global-list-redesign-plan.md) | 以紧凑任务列表为基准，盘点 11 类主列表与内嵌记录，明确逐页方案、数据缺口、分批迁移与验收边界；本轮仅规划，未实施或部署。 |

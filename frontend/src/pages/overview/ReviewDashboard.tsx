@@ -1,6 +1,7 @@
 /** @description 图表版项目总览，使用已持久化的统计及只读明细入口。 */
 import { useQuery } from "@tanstack/react-query";
-import { Collapse, Drawer, Popover, Segmented } from "antd";
+import { Collapse, Drawer, Popover } from "antd";
+import { Info } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { CSSProperties, MouseEventHandler, ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -44,7 +45,7 @@ function Kpis({ dashboard, failedHref, onOpen }: { dashboard: ReviewDashboardSna
     const prior = dashboard.previous[key];
     const delta = ratio.denominator && prior.denominator
       ? Number((100 * (ratio.numerator / ratio.denominator - prior.numerator / prior.denominator)).toFixed(1)) : null;
-    return <div key={key}><dt>{label}</dt><dd><Popover trigger={key === "publication" ? "click" : ["hover", "focus", "click"]}
+    return <div key={key}><dt className="dashboard-kpi-label"><span>{label}</span><Info size={13} className="dashboard-kpi-info-icon" aria-hidden="true" /></dt><dd><Popover trigger={key === "publication" ? "click" : ["hover", "focus", "click"]}
       {...(key === "publication" ? { open: publicationOpen, onOpenChange: setPublicationOpen,
         getPopupContainer: (trigger: HTMLElement) => trigger.parentElement ?? document.body } : {})}
       content={<div className="dashboard-trend-tip"><strong>{basis}</strong>
@@ -186,24 +187,29 @@ export function ReviewDashboard({ data, dashboard, quality, days, repositoryId, 
     setParams(next, { replace: true, preventScrollReset: true });
   }
   return <section className="overview-analytics review-dashboard" aria-label="项目数据">
-    <Kpis dashboard={dashboard} failedHref={failureHref(undefined, true)} onOpen={openFailure} />
     {failureCount > 0 && <Link className="dashboard-panel dashboard-failure-link" to={failureHref()} onClick={openFailure} preventScrollReset>
       <strong>{failureCount.toLocaleString()} 个评审任务失败</strong><span>查看异常任务 ›</span>
     </Link>}
-    <div className="dashboard-view-bar">
-      <Segmented
-        aria-label="总览分析维度"
-        value={view}
-        onChange={(value) => selectView(String(value))}
-        options={[
-          { label: "质量与反馈", value: "quality" },
-          { label: "效率与覆盖", value: "efficiency" },
-        ]}
-      />
+    <Kpis dashboard={dashboard} failedHref={failureHref(undefined, true)} onOpen={openFailure} />
+    <div className="dashboard-view-bar dashboard-view-tabs" role="tablist" aria-label="总览分析维度">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={view === "quality"}
+        className={`dashboard-view-tab${view === "quality" ? " is-active" : ""}`}
+        onClick={() => selectView("quality")}
+      >质量与反馈</button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={view === "efficiency"}
+        className={`dashboard-view-tab${view === "efficiency" ? " is-active" : ""}`}
+        onClick={() => selectView("efficiency")}
+      >效率与覆盖</button>
     </div>
     {view === "quality" ? <>
-      <FeedbackSummary quality={quality} days={days} onOpenSamples={onOpenSamples} />
-      <QualityDetails title="反馈趋势" data={data} days={days} repositoryId={repositoryId} hideSummary />
+      <FeedbackSummary quality={quality} days={days} onOpenSamples={onOpenSamples}
+        trend={<QualityDetails title="反馈趋势" data={data} days={days} repositoryId={repositoryId} hideSummary />} />
       <Collapse items={[
         { key: "diagnostics", label: "问题诊断", children: <DiagnosisDetails kind="severity" data={data} repositoryId={repositoryId} /> },
       ]} />

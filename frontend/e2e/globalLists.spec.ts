@@ -8,7 +8,7 @@ for (const width of [1440, 1280, 768, 390, 320]) {
     page.on("pageerror", (error) => errors.push(error.message));
     const pages = [
       ["/jobs", "评审任务"], ["/issues", "历史问题与修复记录"], ["/findings", "评审发现"], ["/premerge", "评审任务"], ["/events", "合并事件"],
-      ["/repositories", "项目配置"], ["/settings", "系统设置"], ["/feishu", "系统设置"], ["/config-history", "配置历史"], ["/users", "访问权限"],
+      ["/repositories", "项目配置"], ["/settings", "系统设置"], ["/feishu", "系统设置"], ["/config-history", "配置历史"], ["/users", "系统设置"],
     ];
     for (const [path, heading] of pages) {
       await page.goto(path);
@@ -43,9 +43,16 @@ test("配置历史全量分页访问百条以外版本，未知与密钥保持�
   await page.goto(`/config-history?object_id=${repo.id}&page_size=100&page=2`);
   await expect(page.getByText(/第 2 \/ 2 页/)).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "新增" })).toBeVisible();
-  await page.getByRole("row").filter({ hasText: "新增" }).getByRole("button", { name: /查看差异/ }).click();
-  await expect(page.getByRole("dialog")).toContainText("凭据已变更，明文不回显");
-  await expect(page.getByRole("dialog")).not.toContainText("synthetic-http-token");
+  await page.getByRole("row").filter({ hasText: "新增" }).getByRole("button", { name: /#1/ }).click();
+  const expand = page.getByRole("button", { name: /展开其余 \d+ 个字段/ });
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".history-diff tbody tr")).toHaveCount(4);
+  await expand.click();
+  await expect(page.locator(".review-evidence")).toContainText("凭据已变更，明文不回显");
+  await expect(page.locator(".review-evidence")).not.toContainText("synthetic-http-token");
+  await page.getByRole("row").filter({ hasText: "修改" }).first().click();
+  await page.getByRole("row").filter({ hasText: "新增" }).click();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
   // 恢复原名称，避免影响其他套件定位；不执行历史恢复或外部连接。
   expect((await page.request.patch(`/api/repositories/${repo.id}`, { data: { name: repo.name } })).ok()).toBe(true);
 });

@@ -141,23 +141,15 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
 
   const columns: TableColumnsType<FeedbackIssue> = [
     {
-      title: "议题与联动",
+      title: "议题 / 模块",
       key: "title",
       render: (_value, item) => (
         <div className="list-cell-content">
-          <div className="feedback-title-row">
-            <span style={{ color: "#8c8c8c", fontSize: 12 }}>#{item.id}</span>
-            {(availableTargets.length > 0 || item.target_scope === "repository") && (
-              <Tag color={item.target_scope === "repository" ? "cyan" : "geekblue"}>
-                {item.target_scope === "repository" && item.repository_name ? item.repository_name : "平台本身"}
-              </Tag>
-            )}
-            <Tag color={PRIORITY_COLORS[item.priority]}>{item.priority}</Tag>
-            <Tag color={KIND_COLORS[item.kind]}>{KIND_LABELS[item.kind]}</Tag>
-            <span className="list-primary">{item.title}</span>
-          </div>
+          <strong className="list-primary">{item.title}</strong>
           <div className="feedback-meta-row">
+            <span>#{item.id}</span>
             <span>{item.module}</span>
+            <Tag color={KIND_COLORS[item.kind]}>{KIND_LABELS[item.kind]}</Tag>
             {item.attachment_count > 0 && (
               <span style={{ display: "inline-flex", alignItems: "center", gap: 3 }}>
                 <Paperclip size={12} aria-hidden="true" /> {item.attachment_count} 图
@@ -205,6 +197,18 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
       ),
     },
     {
+      title: "反馈目标",
+      key: "target",
+      width: 148,
+      render: (_, item) => item.target_scope === "repository" ? item.repository_name ?? "项目名称待确认" : "平台本身",
+    },
+    {
+      title: "优先级",
+      key: "priority",
+      width: 80,
+      render: (_, item) => <Tag color={PRIORITY_COLORS[item.priority]}>{item.priority}</Tag>,
+    },
+    {
       title: "进度",
       key: "progress",
       width: 220,
@@ -248,6 +252,7 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
   ];
 
   const data = listQuery.data;
+  const hasFilters = status !== "all" || Boolean(targetFilter || priority || kind || module || q || mine);
 
   return (
     <div className="page">
@@ -335,7 +340,13 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
           onRetry={() => void listQuery.refetch()}
         />
 
-        {data && (
+        {data && !listQuery.error && data.total === 0 ? <div className="catalog-empty">
+          <strong>{hasFilters ? "没有符合条件的优化反馈" : "暂无优化反馈"}</strong>
+          {!hasFilters && <p>提交评审体验或项目协作中的问题，可在这里跟进处理进度。</p>}
+          {hasFilters
+            ? <Button onClick={() => { const next = new URLSearchParams(params); for (const key of ["status", "target", "priority", "kind", "module", "q", "mine", "page"]) next.delete(key); setParams(next); }}>清空筛选</Button>
+            : <Button type="primary" onClick={() => setSubmitOpen(true)}>提交第一条反馈</Button>}
+        </div> : data && (
           <>
             <ListTable<FeedbackIssue>
               rowKey="id"
@@ -369,16 +380,16 @@ export function FeedbackPage({ token, canAdmin }: FeedbackPageProps) {
         )}
       </section>
 
-      <FeedbackSubmitModal
+      {submitOpen && <FeedbackSubmitModal
         token={token}
-        open={submitOpen}
+        open
         targets={availableTargets}
         onClose={() => setSubmitOpen(false)}
         onCreated={(created) => {
           refreshAll();
           selectIssue(created.id);
         }}
-      />
+      />}
 
       <FeedbackDetailDrawer
         token={token}

@@ -1,7 +1,8 @@
 /** @description 预览历史任务命中范围，确认后独立运行草稿。 */
 
 import { useQuery } from "@tanstack/react-query";
-import { Alert, App, AutoComplete, Button, Card, Space, Table } from "antd";
+import { Alert, App, AutoComplete, Button, Card, Space, Table, Tag } from "antd";
+import { Play } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
@@ -73,31 +74,39 @@ export function AgentSchemeTrial({ token, schemeId }: { token: string; schemeId:
     });
   }
 
-  return <Card size="small" className="agent-trial" title="预览与试跑">
-    <Space wrap>
-      <AutoComplete
-        aria-label="评审任务编号"
-        placeholder="选择最近任务或输入编号"
-        value={jobText}
-        options={jobOptions}
-        filterOption={(input, option) =>
-          (option?.label ?? "").toLowerCase().includes(input.toLowerCase()) ||
-          (option?.value ?? "").includes(input.trim())
-        }
-        onChange={(value) => {
-          setJobText(value);
-          setCheckId(null);
-        }}
-        style={{ width: 260 }}
-      />
-      <Button disabled={!job} loading={action.isPending} onClick={() => {
-        if (job) action.mutate(async () => setCheckId(
-          (await previewScheme(token, schemeId, job)).id,
-        ));
-      }}>预览命中范围</Button>
-      {check.data?.status === "complete" && <Button type="primary"
-        disabled={preview?.mcp_authorized === false} onClick={trial}>试跑此方案</Button>}
-    </Space>
+  return <Card size="small" className="agent-trial" title="预览与试跑" extra={<Tag color="blue" className="agent-trial-scheme-tag">方案 #{schemeId}</Tag>}>
+    <div className="agent-trial-form">
+      <label className="agent-trial-field">
+        <span className="agent-trial-label">评审任务</span>
+        <AutoComplete
+          aria-label="评审任务编号"
+          placeholder="选择最近任务或输入编号"
+          value={jobText}
+          options={jobOptions}
+          filterOption={(input, option) =>
+            (option?.label ?? "").toLowerCase().includes(input.toLowerCase()) ||
+            (option?.value ?? "").includes(input.trim())
+          }
+          onChange={(value) => {
+            setJobText(value);
+            setCheckId(null);
+          }}
+          style={{ width: "100%" }}
+        />
+      </label>
+      <div className="agent-trial-footer">
+        <span className="agent-trial-hint">试跑前先核对命中范围</span>
+        <Space wrap>
+          <Button icon={<Play size={14} />} disabled={!job} loading={action.isPending} onClick={() => {
+            if (job) action.mutate(async () => setCheckId(
+              (await previewScheme(token, schemeId, job)).id,
+            ));
+          }}>预览命中范围</Button>
+          {check.data?.status === "complete" && <Button type="primary"
+            disabled={preview?.mcp_authorized === false} onClick={trial}>试跑此方案</Button>}
+        </Space>
+      </div>
+    </div>
     {(check.data?.status === "queued" || check.data?.status === "running" || (checkId && check.isPending))
       && <p role="status">正在计算命中范围…</p>}
     {check.error && <Alert type="error" showIcon title={check.error.message} />}

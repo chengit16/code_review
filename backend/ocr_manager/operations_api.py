@@ -34,6 +34,7 @@ from ocr_manager.workspace_queries import overview_snapshot, search_premerge
 
 def task_filters(
     repository_id: int | None = Query(None, gt=0),
+    event_id: int | None = Query(None, gt=0),
     status: Literal[
         "queued", "running", "complete", "partial", "failed", "skipped", "cancelled"
     ] | None = None,
@@ -65,7 +66,7 @@ def task_filters(
         raise HTTPException(422, "起始时间不能晚于结束时间")
     return {
         "repository_id": repository_id, "status": status, "target_branch": target_branch,
-        "mr_iid": mr_iid, "sha": sha.lower() if sha else None, "since": start, "until": end,
+        "mr_iid": mr_iid, "event_id": event_id, "sha": sha.lower() if sha else None, "since": start, "until": end,
         "view": view,
         "issue_state": issue_state,
         "feedback_state": feedback_state,

@@ -1,13 +1,14 @@
 /** @description 管理员准备账号并显式启用多人认证；密码从不进入列表缓存。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Checkbox, Tag } from "antd";
+import { Button, Card, Checkbox, Empty, Tag } from "antd";
 import type { TableColumnsType } from "antd";
-import { Plus, Trash2, X } from "lucide-react";
+import { Pencil, Plus, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { apiRequest } from "../api/client";
+import { IconAction } from "../ui/IconAction";
 import { ListSearch, ListTime } from "../ui/ListControls";
 import { ListTable as Table } from "../ui/ListTable";
 import { Modal } from "../ui/Modal";
@@ -82,16 +83,17 @@ export function UsersPage({ token, embedded = false }: { /** 内存中的管理�
     { title: "角色", dataIndex: "role", key: "role", width: 130, render: (value: UserRole) => ROLE_LABELS[value] ?? value },
     { title: "状态", dataIndex: "enabled", key: "enabled", width: 120, render: (value: number) => <Status value={value ? "enabled" : "disabled"} /> },
     { title: "创建时间", dataIndex: "created_at", key: "created_at", width: 180, render: (value: string) => <ListTime value={value} /> },
-    { title: "操作", key: "action", width: 104, render: (_: unknown, user) => <div className="config-row-actions"><Button type="link" size="small" title="编辑账号" aria-label={`编辑 ${user.username}`} onClick={() => openEditor(user)}>编辑</Button></div> },
+    { title: "操作", key: "action", width: 80, render: (_: unknown, user) => <div className="config-row-actions"><IconAction label={`编辑 ${user.username}`} hint="编辑账号" type="text" size="small" icon={<Pencil size={15} />} onClick={() => openEditor(user)} /></div> },
   ];
   const addButton = <Button type="primary" icon={<Plus size={17} />} onClick={() => { create.reset(); setPassword(""); setAdding(true); }}>添加账号</Button>;
+  const noAccounts = users.isSuccess && !users.isFetching && users.data.length === 0;
   const showPagination = Boolean(list.filtered && list.filtered.length > list.pageSize);
   return <div className={`configuration-list-page ${embedded ? "settings-content" : "page"}`}>
-    {!embedded && <PageHeader headingLevel={1} title="访问权限" actions={addButton} />}
+    {!embedded && <PageHeader headingLevel={1} title="访问权限" actions={noAccounts ? undefined : addButton} />}
     {feedback && <p className="form-success" role="status">{feedback}</p>}
-    <Card className="auth-mode-card" size="small"><div className="auth-mode-setting"><div className="auth-mode-title"><h2>认证方式</h2>{mode.isSuccess && <Tag color={mode.data.users_enabled ? "blue" : "default"}>{mode.data.users_enabled ? "多人账号登录" : "本机 / 共享口令"}</Tag>}</div>{mode.isSuccess ? <Checkbox checked={mode.data.users_enabled} disabled={mode.isFetching || switchMode.isPending} onChange={(event) => { if (window.confirm(event.target.checked ? "启用账号登录后，现有共享口令立即失效。确定继续？" : "关闭账号登录后恢复原有本机访问方式。确定继续？")) switchMode.mutate(event.target.checked); }}>启用多人账号登录</Checkbox> : <span>认证方式待确认</span>}</div><ReadFeedback name="认证方式" loading={mode.isPending} error={mode.error} onRetry={() => void mode.refetch()} /><QueryState loading={false} error={switchMode.error} /></Card>
+    <Card className="auth-mode-card" size="small"><div className="auth-mode-setting"><div className="auth-mode-title"><h2>认证方式</h2>{mode.isSuccess && <Tag color={mode.data.users_enabled ? "blue" : "default"}>{mode.data.users_enabled ? "多人账号登录" : "本机 / 共享口令"}</Tag>}</div>{mode.isSuccess ? <Checkbox checked={mode.data.users_enabled} disabled={mode.isFetching || switchMode.isPending || (!mode.data.users_enabled && (!users.isSuccess || !users.data.some((user) => user.role === "admin" && user.enabled)))} onChange={(event) => { if (window.confirm(event.target.checked ? "启用账号登录后，现有共享口令立即失效。确定继续？" : "关闭账号登录后恢复原有本机访问方式。确定继续？")) switchMode.mutate(event.target.checked); }}>启用多人账号登录</Checkbox> : <span>认证方式待确认</span>}</div><ReadFeedback name="认证方式" loading={mode.isPending} error={mode.error} onRetry={() => void mode.refetch()} /><QueryState loading={false} error={switchMode.error} /></Card>
+    <Card className="users-table-card" size="small" title={<div className="users-table-title-row"><h2 className="users-table-heading">账号</h2><span className="users-table-count">{users.isSuccess ? `${users.data.length} 人` : "人数待确认"}</span></div>} extra={<span className="users-table-hint">修改角色、状态或密码会使账号现有会话失效</span>}><QueryState loading={users.isLoading} error={users.error} onRetry={() => void users.refetch()} />{noAccounts ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无账号，启用多人登录前需添加管理员。"><Button type="primary" icon={<Plus size={17} />} onClick={() => { create.reset(); setPassword(""); setRole("admin"); setAdding(true); }}>添加管理员</Button></Empty> : <><div className="configuration-toolbar users-table-toolbar"><ListSearch key={list.q} label="搜索账号" placeholder="搜索用户名" value={list.q} onSearch={(value) => list.update("q", value)} />{embedded && addButton}</div><Table rowKey="id" columns={columns} dataSource={list.filtered ?? []} loading={users.isFetching} locale={{ emptyText: users.error ? "无法读取账号" : "暂无账号，先添加一名管理员" }} scroll={{ x: 600 }} pagination={showPagination ? list.pagination : false} /></>}</Card>
     <LdapSettingsCard token={token} />
-    <Card className="users-table-card" size="small" title={<div className="users-table-title-row"><h2 className="users-table-heading">账号</h2><span className="users-table-count">{users.isSuccess ? `${users.data.length} 人` : "人数待确认"}</span></div>} extra={<span className="users-table-hint">修改角色、状态或密码会使账号现有会话失效</span>}><QueryState loading={users.isLoading} error={users.error} onRetry={() => void users.refetch()} /><div className="configuration-toolbar users-table-toolbar"><ListSearch key={list.q} label="搜索账号" placeholder="搜索用户名" value={list.q} onSearch={(value) => list.update("q", value)} />{embedded && addButton}</div><Table rowKey="id" columns={columns} dataSource={list.filtered ?? []} loading={users.isFetching} locale={{ emptyText: users.error ? "无法读取账号" : "暂无账号，先添加一名管理员" }} scroll={{ x: 600 }} pagination={showPagination ? list.pagination : false} /></Card>
     {(adding || editingUser) && <Modal titleId="user-title" onClose={closeEditor}><div className="modal-heading"><h2 id="user-title">{adding ? "添加账号" : `编辑 ${editingUser?.username}`}</h2><button className="icon-button" type="button" title="关闭" aria-label="关闭" onClick={closeEditor}><X size={19} /></button></div><form className="settings-form hook-form" onSubmit={submit}>
       {adding ? <><label>用户名<input value={username} onChange={(event) => setUsername(event.target.value)} minLength={3} maxLength={64} pattern="[A-Za-z0-9._-]+" required /></label><SelectField label="角色" value={role} onValueChange={(value) => setRole(parseRole(value))} options={ROLE_OPTIONS} /></> : <><SelectField label="角色" value={editRole} onValueChange={(value) => setEditRole(parseRole(value))} options={ROLE_OPTIONS} /><label className="checkbox-label"><input type="checkbox" checked={editEnabled} onChange={(event) => setEditEnabled(event.target.checked)} />启用账号</label></>}
       {(adding || editingUser?.auth_source !== "ldap") && <label>{adding ? "密码" : "新密码（留空则不修改）"}<input type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} minLength={12} maxLength={128} required={adding} /></label>}

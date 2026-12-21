@@ -52,6 +52,7 @@ it("出现记录分别显示对应提交人，不把最新作者套用到历史�
   const drawer = await screen.findByText("问题 #1").then((title) => title.closest(".ant-drawer"));
   expect(drawer).not.toBeNull();
   expect(await within(drawer as HTMLElement).findByText("提交人：合成作者乙")).toBeVisible();
+  await user.click(within(drawer as HTMLElement).getByText("其它出现与处理历史"));
   expect(within(drawer as HTMLElement).getByText("提交人：合成作者甲")).toBeVisible();
   expect(within(drawer as HTMLElement).getByText("提交人：未记录")).toBeVisible();
   expect(within(drawer as HTMLElement).getByRole("link", { name: /补审 #7（候选来源）/ })).toHaveAttribute("href", "/jobs/2");

@@ -126,14 +126,17 @@ export function LdapSettingsCard({ token }: { /** 内存管理会话。 */ token
     setDraft((current) => ({ ...current, [key]: value }));
   }
 
+  const [expanded, setExpanded] = useState(false);
+  const showForm = expanded || draft.enabled || Boolean(data?.enabled || save.error || test.error || testResult);
   return <Card
     className="auth-mode-card"
     size="small"
     title={<Space size="small"><span>企业 OpenLDAP 登录</span>{data && <Tag color={data.enabled ? "blue" : "default"}>{data.enabled ? "已启用" : "未启用"}</Tag>}</Space>}
-    extra={<Switch checked={draft.enabled} disabled={query.isLoading || save.isPending} aria-label="启用 OpenLDAP 登录" onChange={(checked) => updateField("enabled", checked)} />}
+    extra={<Button type="link" aria-expanded={showForm} disabled={draft.enabled || Boolean(data?.enabled)} onClick={() => setExpanded((value) => !value)}>{showForm ? "收起配置" : "展开配置"}</Button>}
   >
     <ReadFeedback name="OpenLDAP 配置" loading={query.isPending} error={query.error} onRetry={() => void query.refetch()} />
-    {data && <Form layout="vertical" onFinish={() => save.mutate()}>
+    {data && showForm && <Form layout="vertical" onFinish={() => save.mutate()}>
+      <Form.Item label="启用 OpenLDAP 登录"><Switch checked={draft.enabled} disabled={save.isPending} aria-label="启用 OpenLDAP 登录" onChange={(checked) => updateField("enabled", checked)} /></Form.Item>
       <div className="settings-grid-two" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "0 16px" }}>
         <Form.Item label="LDAP 地址（ldaps://）" required={draft.enabled}>
           <Input placeholder="ldaps://ldap.example.com:636" value={draft.server_url} onChange={(e) => updateField("server_url", e.target.value)} />

@@ -13,7 +13,7 @@ test("自动识别隐藏身份，远程搜索与第二页分支可选，保存�
   await page.goto("/repositories");
   await page.getByRole("button", { name: "添加仓库", exact: true }).click();
   await page.getByLabel("仓库地址").fill("https://gitlab.test/team/new");
-  await page.getByLabel("GitLab Token", { exact: true }).fill("synthetic-token");
+  await page.getByLabel(/GitLab Token/).fill("synthetic-token");
   await expect(page.getByText("仓库已识别", { exact: true })).toBeVisible();
   await expect(page.getByLabel("仓库名称", { exact: true })).toHaveCount(0);
   await expect(page.getByLabel("项目数字 ID")).toHaveCount(0);
@@ -53,15 +53,15 @@ test("非默认模型和未关联通知独立确认；取消、打开及嵌套 E
     } else await route.fulfill({ json: [] });
   });
   await page.goto("/settings?tab=model");
-  const model = page.getByRole("article", { name: "模型 非默认合成模型" });
-  await expect(model.getByText("配置完整", { exact: true })).toBeVisible();
-  await expect(model.getByText("1 个项目指定", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "测试 模型" }).click();
+  const model = page.getByRole("row").filter({ hasText: "非默认合成模型" });
+  await expect(model.getByText("非默认", { exact: true })).toBeVisible();
+  await expect(model.getByText("1 个项目", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "测试连接" }).click();
   await expect(page.getByRole("dialog")).toContainText("可能产生费用");
   await page.getByRole("button", { name: "取消", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(writes).toEqual([]);
-  await page.getByRole("button", { name: "测试 模型" }).click();
+  await page.getByRole("button", { name: "测试连接" }).click();
   await page.getByRole("button", { name: "确认测试" }).click();
   await expect.poll(() => writes).toEqual([{ kind: "model", repository_id: null, model_profile_id: 7 }]);
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -90,7 +90,7 @@ test("逐项目清单可完成，版本失效后回退，独立项目不互相�
   ] }));
   await page.goto("/onboarding?repository=1");
   await expect(page.locator(".setup-progress strong")).toHaveText("4 / 4");
-  await expect(page.getByText(/不代表真实评审已经完成/)).toBeVisible();
+  await expect(page.getByText(/项目连接准备/)).toBeVisible();
   await page.getByRole("combobox", { name: "当前项目" }).click();
   await page.getByRole("option", { name: "待接通的项目" }).click();
   await expect(page.locator(".setup-progress strong")).toHaveText("3 / 4");
@@ -110,7 +110,7 @@ test("成功详情折叠证据，导航及旧锚点打开对应明细", async ({
   await page.goto("/jobs/1");
   await expect(page.locator("#job-execution")).toBeHidden();
   await expect(page.locator("#job-cost")).toBeHidden();
-  await page.getByRole("link", { name: "覆盖与费用", exact: true }).click();
+  await page.getByRole("tab", { name: "执行与费用", exact: true }).click();
   await expect(page.locator("#job-cost")).toBeVisible();
   await page.goto("/jobs/1#job-execution");
   await expect(page.locator("#job-execution")).toBeVisible();

@@ -17,6 +17,52 @@
   border-top: 1px solid var(--color-border);
 }
 
+.agent-subsection.agent-shadow-aside {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.agent-scheme-toolbar-fallback { display: flex; justify-content: flex-end; }
+.agent-scheme-head-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; padding-bottom: 14px; border-bottom: 1px solid var(--color-border); margin-bottom: 14px; }
+.agent-scheme-head-left { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; min-width: 0; flex: 1 1 260px; }
+.agent-scheme-head-left .agent-scheme-select { width: min(260px, 100%); }
+.agent-scheme-default-tag { margin: 0; }
+.agent-state-dot { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--color-muted); }
+.agent-state-dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #9ca3af; flex: none; }
+.agent-state-dot.is-published { color: #247357; }
+.agent-state-dot.is-published::before { background: #22c55e; }
+.agent-state-dot.is-draft { color: #b45309; }
+.agent-state-dot.is-draft::before { background: #d97706; }
+.agent-scheme-scope-link { border: 0; background: transparent; padding: 0; color: var(--color-accent-text); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.agent-scheme-scope-link:hover { text-decoration: underline; }
+.agent-scheme-popover-facts { display: grid; gap: 8px; margin: 0; max-width: 280px; }
+.agent-scheme-popover-facts dt { font-size: 12px; color: var(--color-muted); }
+.agent-scheme-popover-facts dd { margin: 2px 0 0; font-size: 13px; color: var(--color-ink); }
+.agent-step-sequence-steps { align-items: center; gap: 10px 16px; }
+.agent-step-sequence-steps li { display: inline-flex; align-items: center; }
+.agent-step-sequence-steps li:not(:last-child)::after { content: "›" / ""; margin-inline-start: 14px; color: #b0b6bf; font-size: 15px; }
+.agent-step-node { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--color-ink); }
+.agent-step-circle { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #e6f4ff; color: var(--color-accent-text); font-size: 12px; font-weight: 600; flex: none; }
+.agent-scheme-capabilities-box { padding: 14px 16px !important; border: 0 !important; border-radius: 8px; background: #f8f9fb; margin-top: 14px !important; }
+.agent-trial-scheme-tag { margin: 0; }
+.agent-trial-form { display: grid; gap: 14px; }
+.agent-trial-field { display: grid; gap: 6px; }
+.agent-trial-label { font-size: 13px; color: var(--color-muted); }
+.agent-trial-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.agent-trial-hint { font-size: 12.5px; color: var(--color-subtle); }
+.agent-shadow-overview-card { border-radius: 10px; }
+.agent-shadow-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--color-border); }
+.agent-shadow-toggle-row label { font-size: 13.5px; color: var(--color-ink); font-weight: 500; cursor: pointer; }
+.agent-shadow-kv-list { display: grid; gap: 12px; margin: 14px 0; }
+.agent-shadow-kv-list > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13.5px; }
+.agent-shadow-kv-list dt { color: var(--color-muted); }
+.agent-shadow-kv-list dd { margin: 0; color: var(--color-ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+.agent-shadow-kv-list .ant-tag { margin: 0; }
+.agent-shadow-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+.agent-shadow-scope { font-size: 12.5px; color: var(--color-subtle); }
+.agent-shadow-adjust-btn.ant-btn { padding-inline: 0; font-weight: 500; }
+.agent-shadow-detail-panel { margin-top: 12px; grid-template-columns: minmax(0, 1fr) !important; }
+
 .agent-subsection:first-child {
   padding-top: 0;
   border-top: 0;
@@ -74,8 +120,15 @@
   white-space: normal;
 }
 
-.agent-scheme-flow h3, .agent-project-effective h3 { margin: 0; font-size: 14px; }
-.agent-scheme-flow, .agent-project-effective {
+.agent-scheme-flow h3, .agent-project-effective h3 { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--color-ink); }
+.agent-scheme-flow {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 2px 0 4px;
+  background: transparent;
+}
+.agent-project-effective {
   display: grid;
   gap: var(--space-2);
   min-width: 0;

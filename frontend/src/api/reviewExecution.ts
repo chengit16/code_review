@@ -83,6 +83,8 @@ export interface SchedulerSnapshot {
   recovery_policy?: string;
   active_worker_count?: number;
   worker_nodes?: WorkerNodeSnapshot[];
+  /** 多 Worker 运行模式的当前任务占用。 */
+  active_leases?: Array<{ task_kind: string; task_id: number; lane: string; owner_worker_id: string; remaining_seconds: number }>;
   slots: Array<{ slot_id?: string; slot_index?: number; lane: string; owner: string; generation: number; task_kind: string | null;
     task_id: number | null; repository_id: number | null; state: string;
     heartbeat_at: string; heartbeat_age_seconds: number }>;

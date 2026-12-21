@@ -19,9 +19,10 @@ for (const width of [1280, 390, 320]) {
     await page.goto("/jobs");
     const summary = width < 700 ? page.locator(".task-mobile-summary") : page.locator("td[data-label='评审状态']");
     await expect(summary.getByText("已跳过", { exact: true })).toBeVisible();
+    if (width < 700) await summary.getByText("提交、耗时与通知", { exact: true }).click();
     const times = width < 700 ? summary : page.locator("td[data-label='耗时 / 尝试']");
-    await expect(times.getByText("初审执行 1 秒").first()).toBeVisible();
-    await expect(times.getByText("初审 1 次 · 补审 0 次").first()).toBeVisible();
+    await expect(times.getByText("1 秒", { exact: true })).toBeVisible();
+    await expect(times.getByText("1 次", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/review-execution-list-${width}.png`, fullPage: true });
     // 详情保留隔离服务的基础字段，仅覆盖合成诊断，验证长路径与三次执行的真实布局。
@@ -42,6 +43,9 @@ for (const width of [1280, 390, 320]) {
       } });
     });
     await page.goto("/jobs/1");
+    await page.getByRole("tab", { name: "执行与费用" }).click();
+    const execution = page.getByRole("button", { name: "耗时、范围与逐次执行" });
+    await execution.click();
     await expect(page.getByRole("heading", { name: "耗时与范围诊断" })).toBeVisible();
     await expect(page.getByText("3 小时 0 分", { exact: true })).toBeVisible();
     await expect(page.getByText("仅已知部分，费用不完整")).toBeVisible();
@@ -61,6 +65,7 @@ for (const width of [1280, 390, 320]) {
       } });
     });
     await page.reload();
+    await execution.click();
     await expect(page.getByText(/纯换行策略排除 1400 个文件，非原始全范围模型覆盖/)).toBeVisible();
     await expect(page.getByText(/OCR 候选 60 个 · OCR 规则排除 0 个/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -83,12 +88,12 @@ for (const width of [1280, 390, 320]) {
     });
     await page.goto("/operations");
     await page.getByRole("tab", { name: "性能分析" }).click();
-    await expect(page.getByRole("heading", { name: "近 7 天评审耗时与输入规模" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "评审各阶段平均耗时占比" })).toBeVisible();
     await page.getByRole("tab", { name: "运行与并发" }).click();
     await expect(page.getByRole("heading", { name: "Worker 调度与执行槽" })).toBeVisible();
     await expect(page.getByText("执行中 · 合并后评审 #7")).toBeVisible();
     await expect(page.getByText("执行中 · 飞书通知 #8")).toBeVisible();
-    await expect(page.getByText(/协调心跳过期，执行状态待核实/)).toBeVisible();
+    await expect(page.getByText("心跳过期（在途任务不会被重复领取）", { exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/review-execution-metrics-${width}.png`, fullPage: true });
   });

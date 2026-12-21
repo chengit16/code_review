@@ -127,13 +127,13 @@ export function ReviewRulesPage({ token, embedded = false }: {
         <div className="rules-context-row"><div className="rules-scope-control"><span>配置范围</span><Select aria-label="配置范围" value={scope} disabled={busy} virtual={false} showSearch={{ optionFilterProp: "label" }} onChange={changeScope} options={[{ value: "global", label: "全局规则" }, ...(repositories.data ?? []).map((repo) => ({ value: String(repo.id), label: repo.name }))]} /></div>
           <div className="rules-context-meta"><Tag color={current ? "blue" : "default"}>{current ? "已配置" : "使用下一级规则"}</Tag>{current && <span>更新于 {formatTime(current.updated_at)}</span>}{dirty && <Tag color="gold">未保存</Tag>}</div>
         </div>
-        <div className="rules-precedence" aria-label="规则优先级"><span>优先级从高到低</span><ol><li>项目页面规则</li><li>仓库 rule.json</li><li>全局页面规则</li><li>OCR 内置规则</li></ol></div>
       </section>
       {draftApplied && dirty && <Alert type="info" showIcon closable onClose={() => setDraftApplied(false)} title="已从误报发现带入规则草稿" description="已追加至规则列表末尾，可将文件路径调整为通配模式（如 src/module/*.ts）并完善约束后点击「保存规则」。" />}
-      <ReviewRuleEditor value={form} includeText={includeText} excludeText={excludeText} scopeName={scopeName} configured={Boolean(current)} dirty={dirty} busy={busy} saving={save.isPending} error={localError || save.error?.message || remove.error?.message} feedback={feedback}
+      <div className="rules-desktop-grid"><ReviewRuleEditor value={form} includeText={includeText} excludeText={excludeText} scopeName={scopeName} configured={Boolean(current)} dirty={dirty} busy={busy} saving={save.isPending} error={localError || save.error?.message || remove.error?.message} feedback={feedback}
         onChange={setForm} onIncludeChange={setIncludeText} onExcludeChange={setExcludeText} onSubmit={submit} onDelete={() => { if (window.confirm("确定删除当前范围的评审规则配置？")) remove.mutate(); }} />
+      <div className="rules-aside"><RulePreviewPanel token={token} scopeRepositoryId={repositoryId} repositories={repositories.data ?? []} dirty={dirty} />
+      <div className="rules-precedence" aria-label="规则优先级"><h3>规则优先级</h3><ol><li>项目页面规则</li><li>仓库 rule.json</li><li>全局页面规则</li><li>OCR 内置规则</li></ol></div>
       <Collapse className="review-rule-secondary" items={[
-        { key: "preview", label: "规则生效预览", children: <div className="review-rule-secondary-content"><RulePreviewPanel token={token} scopeRepositoryId={repositoryId} repositories={repositories.data ?? []} dirty={dirty} /></div> },
         { key: "history", label: `版本历史${revisions.data?.length ? `（最近 ${revisions.data.length} 条）` : " · 最近 50 次变更"}`, children: <section className="rule-workspace rule-history" aria-label="版本历史">
         <QueryState loading={revisions.isLoading} error={revisions.error} />
         {restore.error && <p className="form-error" role="alert">{restore.error.message}</p>}
@@ -146,7 +146,7 @@ export function ReviewRulesPage({ token, embedded = false }: {
           <details><summary>查看版本内容</summary><pre>{revision.content ? JSON.stringify(revision.content, null, 2) : "该版本未配置评审规则"}</pre></details>
         </div>)}</div>
       </section> },
-      ]} />
+      ]} /></div></div>
     </>}
   </div>;
 }

@@ -1,7 +1,7 @@
 /** @description 按项目跟进评审发现，原始出现记录与人工处理状态分开显示。 */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Checkbox, Input, Select, Tag } from "antd";
+import { Grid, Button, Checkbox, Input, Select, Tag } from "antd";
 import type { TableColumnsType } from "antd";
 import { RefreshCw } from "lucide-react";
 import { useState } from "react";
@@ -9,8 +9,10 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
 import type { Repository } from "../api/types";
+import { IconAction } from "../ui/IconAction";
 import { ListConditions, ListExcerpt, ListStatusNav, ListTime } from "../ui/ListControls";
 import { ListTable, useNarrowList } from "../ui/ListTable";
+import { ReviewNavigation } from "./ReviewNavigation";
 import { PageHeader } from "../ui/PageHeader";
 import { Pagination } from "../ui/Pagination";
 import { QueryState } from "../ui/QueryState";
@@ -58,6 +60,7 @@ export function ReviewIssuesPage({ token, canEdit }: {
 function ReviewIssuesContent({ token, canEdit }: { token: string; canEdit: boolean }) {
   const narrow = useNarrowList();
   const [params, setParams] = useSearchParams();
+  const wide = Grid.useBreakpoint().xl;
   const [keyword, setKeyword] = useState(params.get("q") ?? "");
   const queryClient = useQueryClient();
   const selectedId = Number(params.get("issue")) || null;
@@ -110,16 +113,17 @@ function ReviewIssuesContent({ token, canEdit }: { token: string; canEdit: boole
       render: (_: unknown, item: ReviewIssue) => <Checkbox className="issue-checkbox" aria-label={`选择问题 ${item.id}`} checked={batch.targets.some((target) => target.id === item.id)} disabled={item.status === "merged" || batch.mutation.isPending || issues.isFetching} onChange={(event) => batch.toggle(item, event.target.checked)} />,
     }] : []),
     { title: "问题 / 位置", dataIndex: "content", key: "content", render: (content: string, item) => <><button type="button" aria-label={`查看问题 ${item.id}`} className="issue-summary-button" onClick={() => selectIssue(item.id)}><span className="mono">#{item.id}</span><strong>{content.slice(0, 90)}{content.length > 90 ? "…" : ""}</strong></button><span className="list-secondary"><ListExcerpt text={item.path} limit={65} /></span></> },
-    { title: "项目", dataIndex: "repository_name", key: "repository_name", width: 160 },
-    { title: "提交人", dataIndex: "commit_author", key: "commit_author", width: 140, render: (value: string | null) => value?.trim() || "未记录" },
+    { title: "项目", dataIndex: "repository_name", key: "repository_name", width: 120 },
+    { title: "提交人", dataIndex: "commit_author", key: "commit_author", width: 100, render: (value: string | null) => value?.trim() || "未记录" },
     { title: "级别", dataIndex: "severity", key: "severity", width: 90, render: (value: string | null) => formatSeverity(value) },
     { title: "处置状态", dataIndex: "status", key: "status", width: 96, render: (value: IssueStatus) => <Tag color={value === "open" ? "orange" : "default"}>{labels[value]}</Tag> },
     { title: "出现", dataIndex: "occurrence_count", key: "occurrence_count", width: 84, render: (value: number) => `${value} 次` },
-    { title: "最近发现", dataIndex: "last_seen_at", key: "last_seen_at", width: 160, render: (value: string) => <ListTime value={value} /> },
+    { title: "最近发现", dataIndex: "last_seen_at", key: "last_seen_at", width: 126, render: (value: string) => <ListTime value={value} /> },
   ];
   return <div className="page">
-    <PageHeader title="历史问题与修复记录" actions={<button className="icon-button" type="button" title="刷新问题" aria-label="刷新问题" disabled={batch.mutation.isPending} onClick={() => { batch.selectAll(false); batch.mutation.reset(); refresh(); }}><RefreshCw size={18} /></button>} />
+    <PageHeader title="历史问题与修复记录" inlineActions actions={<IconAction label="刷新问题" icon={<RefreshCw size={16} />} disabled={batch.mutation.isPending} onClick={() => { batch.selectAll(false); batch.mutation.reset(); refresh(); }} />} />
     <p className="list-secondary"><Link to={`/findings?handling=all${selectedId ? `&issue_id=${selectedId}` : ""}`}>{selectedId ? `查看问题 #${selectedId} 关联的全部当前发现 →` : "前往评审发现 →"}</Link></p>
+    <ReviewNavigation />
     <section className="list-surface"><ListStatusNav label="问题处置状态" value={status} labels={{ all: "全部（不含已合并）", ...labels }} counts={issues.error ? undefined : issues.data?.status_counts} disabled={batch.mutation.isPending} onChange={(value) => updateFilter("status", value)} />
       <div className="issue-filter-grid">
         <div><Select aria-label="项目" value={repositoryId || "all"} disabled={batch.mutation.isPending} onChange={(value) => updateFilter("repository_id", value === "all" ? "" : value)} options={[{ value: "all", label: "全部项目" }, ...(repositories.data ?? []).map((item) => ({ value: String(item.id), label: item.name }))]} /></div>
@@ -135,9 +139,10 @@ function ReviewIssuesContent({ token, canEdit }: { token: string; canEdit: boole
     {batch.mutation.data && <p className="form-success" role="status">批量处理完成：更新 {batch.mutation.data.updated} 条，状态未变化 {batch.mutation.data.unchanged} 条。</p>}
     <ListConditions disabled={batch.mutation.isPending} items={[{ key: "repository_id", label: "项目", value: repositories.data?.find((item) => String(item.id) === repositoryId)?.name ?? repositoryId }, { key: "severity", label: "级别", value: severity }, { key: "q", label: "搜索", value: params.get("q") ?? "" }]} onClear={(key) => updateFilter(key, "")} />
       {canEdit && narrow && <div className="list-mobile-selection"><Checkbox aria-label="全选当前页" checked={batch.allSelected} disabled={issues.isFetching || Boolean(issues.error) || batch.mutation.isPending || batch.selectableCount === 0} onChange={(event) => batch.selectAll(event.target.checked)}>全选当前页可处理问题</Checkbox></div>}
-      <ListTable onOpenRow={(item) => selectIssue(item.id)} rowLabel={(item) => `查看问题 ${item.id}`} rowKey="id" columns={columns} dataSource={issues.data?.items ?? []} loading={issues.isFetching} locale={{ emptyText: issues.error ? "无法读取问题" : "当前筛选下没有问题" }} scroll={{ x: 1080 }} pagination={false} />
+      <div className={wide && (selectedId !== null) ? "review-split" : undefined}><div className="review-records">
+      <ListTable onOpenRow={(item) => selectIssue(item.id)} rowLabel={(item) => `查看问题 ${item.id}`} rowKey="id" columns={wide && selectedId !== null ? columns.filter((column) => !["项目", "提交人", "最近发现"].includes(String(column.title))) : columns} rowClassName={(item) => item.id === selectedId ? "review-selected-row" : ""} dataSource={issues.data?.items ?? []} loading={issues.isFetching} locale={{ emptyText: issues.error ? "无法读取问题" : "当前筛选下没有问题" }} scroll={{ x: wide && selectedId !== null ? 430 : 890 }} pagination={false} />
       <Pagination label="问题分页" total={issues.error ? undefined : issues.data?.total} page={page} pageSize={issues.data?.page_size ?? 25} disabled={issues.isFetching || batch.mutation.isPending || Boolean(issues.error)} onPage={changePage} onPageSize={(size) => updateFilter("page_size", String(size))} />
+      </div>{selectedId !== null && <IssueDetailDrawer inline={wide} key={selectedId} token={token} id={selectedId} canEdit={canEdit} batchPending={batch.mutation.isPending} onSelect={selectIssue} />}</div>
     </section>
-    {selectedId !== null && <IssueDetailDrawer key={selectedId} token={token} id={selectedId} canEdit={canEdit} batchPending={batch.mutation.isPending} onSelect={selectIssue} />}
   </div>;
 }

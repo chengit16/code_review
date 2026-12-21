@@ -27,16 +27,30 @@ export function OperationsRuntime({ data, token, active }: {
   ] : [];
   const failedDeliveries = (data?.deliveries.failed ?? 0) + (data?.recovery_deliveries?.failed ?? 0);
   const sentDeliveries = (data?.deliveries.sent ?? 0) + (data?.recovery_deliveries?.sent ?? 0);
-  const hasAttention = (attention ?? 0) > 0 || failedDeliveries > 0;
+
   const queuedCount = data?.execution_jobs ? data.execution_jobs.queued ?? 0 : null;
   const runningCount = data?.execution_jobs ? data.execution_jobs.running ?? 0 : null;
   const activeWorkers = data?.scheduler?.active_worker_count ?? data?.scheduler?.worker_nodes?.filter((node) => node.alive).length;
   const diskFreeGb = data ? (data.disk_free_bytes / (1024 ** 3)).toFixed(1) : null;
   const diskHealthy = data ? data.disk_free_bytes >= 2 * 1024 ** 3 : false;
   const backupHealthy = Boolean(data?.backup.healthy && data.backup.age_seconds != null && data.backup.age_seconds <= 48 * 3600);
-  const extraAlerts = (data?.alerts ?? []).filter((item) => !((attention ?? 0) > 0 && item.includes("失败或部分完成")));
+  const extraAlerts = (data?.alerts ?? []).filter((item) => !((attention ?? 0) > 0 && item.includes("失败或部分完成")) && !(!backupHealthy && item.startsWith("备份缺失、损坏或超过 48 小时")));
 
   return <>
+    {data && (failedDeliveries > 0 || infrastructure.length > 0 || extraAlerts.length > 0) && <div className="operations-attention">
+      {failedDeliveries > 0 && <div className="operations-attention-bar" role="status">
+        <span className="operations-attention-text">
+          <i className="operations-attention-dot" aria-hidden="true" />
+          通知失败 {failedDeliveries} 项
+        </span>
+        <span className="operations-attention-links">
+          {failedDeliveries > 0 && <Link to="/jobs?view=notification_failed">查看通知失败 ›</Link>}
+
+        </span>
+      </div>}
+      {infrastructure.length > 0 && <Alert type="warning" showIcon title="运维风险待核对" description={infrastructure.map((risk) => <div key={risk}>{risk}</div>)} action={<Link to="/operations?tab=maintenance">进入维护与审计</Link>} />}
+      {extraAlerts.length > 0 && <Alert type="warning" showIcon title={`运行告警（${extraAlerts.length} 项）`} description={<>{extraAlerts.join("；")} · <Link to="/operations?tab=alerts">查看告警设置</Link></>} />}
+    </div>}
     <div className="operations-summary" aria-label="运行指标">
       <Card size="small">
         <div className="operations-kpi-head"><span className="operations-caption">初审排队</span>{queuedCount != null && queuedCount > 0 && <Link to="/jobs?view=active">查看 ›</Link>}</div>
@@ -54,25 +68,11 @@ export function OperationsRuntime({ data, token, active }: {
         <small>{activeWorkers != null ? `${activeWorkers} 个在线 Worker 共享` : ""}</small>
       </Card>
       <Card size="small" className={(attention ?? 0) > 0 ? "operations-kpi-warn" : undefined}>
-        <div className="operations-kpi-head"><span className="operations-caption">待关注评审</span>{(attention ?? 0) > 0 && <Link to="/jobs?view=attention">查看任务 ›</Link>}</div>
+        <div className="operations-kpi-head"><span className="operations-caption">历史待关注评审</span>{(attention ?? 0) > 0 && <Link to="/jobs?view=attention">查看任务 ›</Link>}</div>
         <strong className="operations-number">{attention ?? "未知"}</strong>
         <small>{(attention ?? 0) > 0 ? "含部分完成 / 失败历史" : attention === 0 ? "全部正常" : ""}</small>
       </Card>
     </div>
-    {data && (hasAttention || infrastructure.length > 0 || extraAlerts.length > 0) && <div className="operations-attention">
-      {(hasAttention || (data.alerts.length > 0 && extraAlerts.length === 0)) && <div className="operations-attention-bar" role="status">
-        <span className="operations-attention-text">
-          <i className="operations-attention-dot" aria-hidden="true" />
-          {`${data.alerts.length > 0 ? "运行告警已触发 · " : ""}历史评审待关注 ${attention ?? 0} 项${failedDeliveries > 0 ? ` · 通知失败 ${failedDeliveries} 项` : ""}`}
-        </span>
-        <span className="operations-attention-links">
-          {failedDeliveries > 0 && <Link to="/jobs?view=notification_failed">查看通知失败 ›</Link>}
-          {data.alerts.length > 0 && <Link to="/operations?tab=alerts">告警设置 ›</Link>}
-        </span>
-      </div>}
-      {infrastructure.length > 0 && <Alert type="warning" showIcon title="运维风险待核对" description={<>{infrastructure.join("；")}。<Link to="/operations?tab=maintenance">进入维护与审计</Link></>} />}
-      {extraAlerts.length > 0 && <Alert type="warning" showIcon title={`运行告警（${extraAlerts.length} 项）`} description={<>{extraAlerts.join("；")} · <Link to="/operations?tab=alerts">查看告警设置</Link></>} />}
-    </div>}
     <div className="operations-runtime-grid">
       <div className="operations-slots">
         <WorkerExecution

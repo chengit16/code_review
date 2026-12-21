@@ -1,16 +1,19 @@
 /** @description 管理 OCR 模型配置与连接测试；密钥只留在编辑草稿，启用约束和写入授权由服务端执行。 */
 
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AutoComplete, Button, Card, Collapse, Divider, Input, Select, Space, Tag, Tooltip } from "antd";
-import { Plus, RefreshCw, X } from "lucide-react";
+import { Grid, AutoComplete, Button, Card, Collapse, Divider, Input, Select, Space, Tag, Tooltip } from "antd";
+import { ChevronRight, Pencil, Plus, RefreshCw, Star, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { apiRequest } from "../api/client";
 import type { ModelConfiguration, ReasoningEffort } from "../api/types";
 import { ConnectionChecks, ConnectionCheckStatus } from "../ui/ConnectionChecks";
+import { ListTable } from "../ui/ListTable";
 import { ConfigurationCards } from "../ui/ConfigurationCards";
 import { ListSearch, ListStatusNav } from "../ui/ListControls";
+import { IconAction } from "../ui/IconAction";
 import { Modal } from "../ui/Modal";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
@@ -58,9 +61,10 @@ function formatModelPricing(profile: ModelConfiguration): { text: string; title?
 }
 
 /** 维护模型配置与连接测试；密钥仅保留在当前编辑表单。 */
-export function SettingsPage({ token, embedded = false }: {
+export function SettingsPage({ token, embedded = false, actionsHost }: {
   /** 内存中的管理口令。 */ token: string;
   /** 嵌入系统设置时省略独立页面留白；服务端仍负责授权。 */ embedded?: boolean;
+  /** 嵌入页头提供新增入口位置。 */ actionsHost?: HTMLElement | null;
 }) {
   const queryClient = useQueryClient();
   const profiles = useQuery({ queryKey: ["model-profiles"], queryFn: () => apiRequest<ModelConfiguration[]>(token, "/api/model-profiles") });
@@ -153,22 +157,106 @@ export function SettingsPage({ token, embedded = false }: {
     ? undefined
     : [...profiles.data].sort((a, b) => Number(Boolean(b.enabled)) - Number(Boolean(a.enabled)));
   const list = useLocalList(sortedProfiles, (item) => `${item.name} ${item.model} ${item.provider} ${item.base_url}`, (item) => item.enabled ? "enabled" : "disabled", "model_");
+  function activateProfile(profile: ModelConfiguration) {
+    if (window.confirm(`将“${profile.name}”设为全局默认模型？继承全局默认配置的项目将使用此模型。`)) activate.mutate(profile.id);
+  }
+  function deleteProfile(profile: ModelConfiguration) {
+    if (window.confirm(`确定删除模型“${profile.name}”？`)) remove.mutate(profile.id);
+  }
+  const wide = Grid.useBreakpoint().lg;
   const addButton = <Button type="primary" icon={<Plus size={17} />} onClick={() => { setEditing(null); setBaseline(initial); setForm(initial); create.reset(); update.reset(); catalog.reset(); setOpen(true); }}>新增模型</Button>;
   return <div className={`configuration-list-page ${embedded ? "settings-content" : "page"}`}>
     {!embedded && <PageHeader headingLevel={1} title="评审模型" actions={addButton} />}
+    {embedded && actionsHost && createPortal(addButton, actionsHost)}
     <UnsavedChangesGuard dirty={dirty} />
     {feedback && <p className="form-success" role="status">{feedback}</p>}
     {(activate.error || remove.error) && <p className="form-error" role="alert">{(activate.error || remove.error)?.message}</p>}
     <QueryState loading={profiles.isLoading} error={profiles.error} />
-    <section className="configuration-catalog" aria-label="模型配置">
+    <section className="configuration-catalog list-surface configuration-table-card" aria-label="模型配置">
       <div className="configuration-toolbar">
         <ListStatusNav value={list.status} labels={{ all: "全部", enabled: "全局默认", disabled: "非默认" }} counts={list.counts} onChange={(value) => list.update("status", value)} />
         <div className="configuration-toolbar-right">
-          <ListSearch key={list.q} label="搜索配置" placeholder="搜索模型名称、标识或端点" value={list.q} onSearch={(value) => list.update("q", value)} />
-          {embedded && addButton}
+          <ListSearch compact key={list.q} label="搜索配置" placeholder="搜索模型名称、标识或端点" value={list.q} onSearch={(value) => list.update("q", value)} />
         </div>
       </div>
-      <ConfigurationCards label="模型配置列表" list={list} loading={profiles.isFetching} failed={Boolean(profiles.error)} emptyText={list.q ? "没有匹配的模型配置" : "尚无模型配置"} renderItem={(profile) => {
+      {wide ? <section aria-label="模型配置列表"><ListTable<ModelConfiguration> rowKey="id" size="small" dataSource={list.filtered ?? []} loading={profiles.isFetching} pagination={list.pagination}
+        scroll={{ x: 760 }} rowClassName={(profile) => (profile.enabled ? "configuration-row-default" : "")}
+        locale={{ emptyText: profiles.error ? "无法读取评审模型" : list.q ? "没有匹配的模型配置" : "尚无模型配置" }}
+        expandable={{
+          expandIcon: ({ expanded, onExpand, record }) => (
+            <button
+              type="button"
+              className={`configuration-expand-btn${expanded ? " is-open" : ""}`}
+              aria-label={`${expanded ? "收起" : "展开"} ${record.name || "未命名模型"} 详情`}
+              aria-expanded={expanded}
+              onClick={(event) => onExpand(record, event)}
+            >
+              <ChevronRight size={14} />
+            </button>
+          ),
+          expandedRowRender: (profile) => {
+            const pricing = formatModelPricing(profile);
+            return <div className="catalog-detail">
+              <span>Provider：<strong>{profile.provider === "dashscope" ? "百炼 / DashScope" : profile.provider}</strong></span>
+              <span>端点：<span className="mono">{profile.base_url || "Provider 内置端点"}</span></span>
+              <span title={pricing.title}>单价：{pricing.text}</span>
+              {profile.reasoning_effort && <Tag>推理强度 {profile.reasoning_effort}</Tag>}
+            </div>;
+          },
+        }}
+        columns={[
+          { title: "名称", key: "name", width: 190, render: (_, profile) => <div className="model-name-cell">
+            <strong>{profile.name || "未命名模型"}</strong>
+            {(!profile.model || !profile.has_api_key) && <Tag color="orange" className="model-draft-tag">草稿待补全</Tag>}
+          </div> },
+          { title: "模型", key: "model", width: 260, render: (_, profile) => profile.model
+            ? <span className="model-identifier-badge mono" title={profile.model}>{profile.model}</span>
+            : <span className="scope-muted-text">尚未填写模型标识</span> },
+          { title: "使用范围", key: "default", width: 118, render: (_, profile) => profile.enabled
+            ? <Tag color="blue">全局默认</Tag>
+            : <span className="scope-muted-text">非默认</span> },
+          { title: "项目指定", key: "usage", width: 108, render: (_, profile) => {
+            if (!usage.isSuccess) return <span className="scope-muted-text">待确认</span>;
+            const count = usage.data[String(profile.id)] ?? 0;
+            return <span className={count === 0 ? "usage-muted-text" : "usage-active-text"}>{count} 个项目</span>;
+          } },
+          { title: "连接测试", key: "status", width: 146, render: (_, profile) => <ConnectionCheckStatus token={token} kind="model" modelProfileId={profile.id} hideTime /> },
+          { title: "操作", key: "actions", width: 176, render: (_, profile) => {
+            const isDefault = Boolean(profile.enabled);
+            return <div className="row-actions catalog-actions model-icon-actions">
+              <ConnectionChecks compact hideStatus iconOnly iconTooltip="测试连接" targetLabel={profile.name} token={token} kinds={["model"]} modelProfileId={profile.id} enabled={Boolean(profile.model && profile.has_api_key)} />
+              <IconAction className="model-icon-btn" label={`编辑 ${profile.name}`} hint="编辑模型" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(profile)} />
+              <Tooltip title={isDefault ? "当前为全局默认" : "设为默认"}>
+                <span>
+                  <Button
+                    type="text"
+                    size="small"
+                    className={`model-icon-btn${isDefault ? " is-default-star" : ""}`}
+                    icon={<Star size={15} fill={isDefault ? "currentColor" : "none"} />}
+                    aria-label={isDefault ? `${profile.name} 当前为全局默认` : `将 ${profile.name} 设为默认`}
+                    disabled={isDefault || activate.isPending}
+                    onClick={() => activateProfile(profile)}
+                  />
+                </span>
+              </Tooltip>
+              <Divider type="vertical" className="model-icon-divider" />
+              <Tooltip title={isDefault ? "全局默认模型不可删除，请先切换其他默认模型" : "删除模型"}>
+                <span>
+                  <Button
+                    type="text"
+                    size="small"
+                    danger={!isDefault}
+                    className="model-icon-btn is-danger"
+                    icon={<Trash2 size={15} />}
+                    aria-label={`删除 ${profile.name}`}
+                    disabled={isDefault || remove.isPending}
+                    onClick={() => deleteProfile(profile)}
+                  />
+                </span>
+              </Tooltip>
+            </div>;
+          } },
+        ]} /></section> : <ConfigurationCards label="模型配置列表" list={list} loading={profiles.isFetching} failed={Boolean(profiles.error)} emptyText={list.q ? "没有匹配的模型配置" : "尚无模型配置"} renderItem={(profile) => {
         const pricing = formatModelPricing(profile);
         const isDraft = !profile.model || !profile.has_api_key;
         const endpointLabel = profile.base_url || "Provider 内置端点";
@@ -198,21 +286,21 @@ export function SettingsPage({ token, embedded = false }: {
             <footer className="configuration-card-footer configuration-card-footer-models">
               <div className="configuration-card-footer-left">
                 <ConnectionChecks compact hideStatus buttonLabel="测试连接" token={token} kinds={["model"]} modelProfileId={profile.id} enabled={Boolean(profile.model && profile.has_api_key)} />
-                {!profile.enabled && <Button aria-label={`启用 ${profile.name}`} disabled={activate.isPending} onClick={() => activate.mutate(profile.id)}>设为默认</Button>}
+                {!profile.enabled && <Button aria-label={`启用 ${profile.name}`} disabled={activate.isPending} onClick={() => activateProfile(profile)}>设为默认</Button>}
               </div>
               <div className="configuration-card-actions">
                 <Button type="link" aria-label={`编辑 ${profile.name}`} onClick={() => beginEdit(profile)}>编辑</Button>
                 <Divider type="vertical" />
                 <Tooltip title={profile.enabled ? "全局默认模型不可删除，请先切换其他默认模型" : undefined}>
                   <span>
-                    <Button danger type="text" aria-label={`删除 ${profile.name}`} disabled={deleteDisabled} onClick={() => { if (window.confirm(`确定删除模型“${profile.name}”？`)) remove.mutate(profile.id); }}>删除</Button>
+                    <Button danger type="text" aria-label={`删除 ${profile.name}`} disabled={deleteDisabled} onClick={() => deleteProfile(profile)}>删除</Button>
                   </span>
                 </Tooltip>
               </div>
             </footer>
           </article>
         </Card>;
-      }} />
+      }} />}
     </section>
     {open && <Modal titleId="model-title" onClose={closeEditor}>
       <div className="modal-heading"><h2 id="model-title">{editing ? `编辑 ${editing.name}` : "新增模型"}</h2><button className="icon-button" type="button" title="关闭" aria-label="关闭" onClick={closeEditor}><X size={19} /></button></div>

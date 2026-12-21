@@ -5,8 +5,8 @@ test("精简导航、系统设置标签与旧地址兼容", async ({ page }) => 
   await page.goto("/settings");
   const navigation = page.getByRole("navigation", { name: "主导航" });
   await expect(navigation.getByRole("link")).toHaveText([
-    "项目总览", "评审任务", "评审发现",
-    "运行监控", "项目配置", "系统设置",
+    "项目总览", "评审任务", "优化反馈", "项目配置", "评审规则",
+    "自建 Agent", "运行监控", "操作日志", "系统设置",
   ]);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("系统设置");
   const model = page.getByRole("tab", { name: "评审模型" });
@@ -15,23 +15,26 @@ test("精简导航、系统设置标签与旧地址兼容", async ({ page }) => 
   await model.press("ArrowRight");
   await expect(page).toHaveURL("/settings?tab=feishu");
   await expect(page.getByRole("tab", { name: "飞书通知" })).toBeFocused();
-  await expect(page.getByRole("heading", { name: "飞书配置", level: 2 })).toBeVisible();
+  await expect(page.getByRole("region", { name: "飞书通道列表" })).toBeVisible();
   await page.getByRole("tab", { name: "飞书通知" }).press("ArrowRight");
-  await expect(page.getByRole("tab", { name: "评审规则" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("button", { name: "保存规则", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "优化反馈联动" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "保存配置", exact: true })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("tab", { name: "评审规则" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "优化反馈联动" })).toHaveAttribute("aria-selected", "true");
   await page.goBack();
   await expect(page.getByRole("tab", { name: "飞书通知" })).toHaveAttribute("aria-selected", "true");
-  await page.goto("/review-rules");
-  await expect(page).toHaveURL("/settings?tab=rules");
+  await page.goto("/settings?tab=rules");
+  await expect(page).toHaveURL("/review-rules");
+  await expect(page.getByRole("button", { name: "保存规则", exact: true })).toBeVisible();
+  await page.goto("/events");
+  await expect(navigation.getByRole("link", { name: "评审任务" })).toHaveAttribute("aria-current", "page");
   await page.goto("/feishu");
   await expect(page).toHaveURL("/settings?tab=feishu");
   await page.goto("/settings?tab=unknown");
   await expect(page.getByRole("tab", { name: "评审模型" })).toHaveAttribute("aria-selected", "true");
   await page.screenshot({ path: "test-results/system-settings-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
-  for (const name of ["飞书通知", "评审规则", "评审模型"]) {
+  for (const name of ["飞书通知", "优化反馈联动", "访问权限", "评审模型"]) {
     await page.getByRole("tab", { name }).click();
     await expect(page.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -73,7 +76,7 @@ test("旧效果地址兼容并保留项目与时间筛选", async ({ page }) => 
   await expect(page).toHaveURL("/?days=7&repository_id=1");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("项目总览");
   await expect(page.getByRole("region", { name: "项目核心指标" })).toContainText("待反馈发现");
-  await expect(page.getByText("更多效果分析与统计口径")).toBeVisible();
+  await expect(page.getByRole("region", { name: "全平台运行摘要" })).toBeVisible();
   await page.screenshot({ path: "test-results/overview-statistics-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

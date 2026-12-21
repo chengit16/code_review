@@ -169,7 +169,7 @@ export function PerformanceAnalyticsPanel({ token, active = true }: {
             {row.repository_name} #{row.job_id}
           </Link>
           <span className="operations-table-note">
-            {row.source === "premerge" && row.mr_iid ? `合并前 MR !${row.mr_iid}` : "目标分支 Push"}
+            {row.source === "push" ? "目标分支 Push" : `${row.source === "premerge" ? "合并前" : "合并后"} MR${row.mr_iid ? ` !${row.mr_iid}` : ""}`}
           </span>
         </div>
       ),

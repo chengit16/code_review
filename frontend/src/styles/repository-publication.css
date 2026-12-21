@@ -77,20 +77,35 @@
 }
 
 /* 回调地址收敛为紧凑单行信息条，首次配置指引按需展开。 */
-.repository-callback-panel { display: grid; gap: 10px; margin: 16px 0; padding: 10px 16px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); }
-.repository-callback-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.repository-onboarding-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--color-border-strong); border-radius: 6px; background: var(--color-surface); color: var(--color-ink); font-size: 13.5px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color 0.14s ease, color 0.14s ease; }
+.repository-onboarding-btn:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.repository-callback-panel { display: grid; gap: 10px; margin: 14px 0; padding: 11px 16px; border: 1px solid #ebedf0; border-radius: 10px; background: var(--color-surface); }
+.repository-callback-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .repository-callback-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
-.repository-callback-url { padding: 4px 10px; border: 1px solid var(--color-border); border-radius: 6px; background: var(--color-surface-subtle); font-size: 12px; color: var(--color-text); user-select: all; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-callback-url { padding: 2px 6px; border: 0; border-radius: 4px; background: transparent; font-size: 12.5px; color: var(--color-muted); user-select: all; max-width: 460px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-callback-copy.ant-btn { padding-inline: 4px; font-weight: 500; }
 .repository-callback-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
 .repository-callback-guide { margin: 0; padding-top: 8px; border-top: 1px dashed var(--color-border); color: var(--color-muted); font-size: 12px; line-height: 1.6; }
 .repository-callback-panel > p { margin: 0; }
 
 /* 单层工具栏：左侧状态分段、右侧搜索与明确命名的筛选，消除上下双层堆叠。 */
-.repository-unified-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.repository-table-card { border-radius: 12px; }
+.repository-unified-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .repository-unified-toolbar .list-status-nav { margin-bottom: 0; }
 .repository-toolbar-filters { margin-bottom: 0; gap: 8px; }
 .repository-inline-feedback { margin: 0 0 10px; }
 
+.repository-branch-line { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--color-subtle); font-size: 12.5px; }
+.repository-muted-cell { color: var(--color-subtle); font-size: 13px; }
+.repository-dot-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
+.repository-dot-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.repository-dot-status.is-ready { color: #247357; }
+.repository-dot-status.is-ready::before { background: #22c55e; }
+.repository-dot-status.is-warn { color: #b45309; }
+.repository-dot-status.is-warn::before { background: #d97706; }
+.repository-dot-status.is-muted { color: var(--color-muted); }
+.repository-dot-status.is-muted::before { background: #9ca3af; }
+.repository-diagnosis-link.ant-btn { padding: 0; height: auto; font-size: 12.5px; }
 .repository-branch-tags, .repository-trigger-tags { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
 .repository-branch-tags .ant-tag, .repository-trigger-tags .ant-tag { margin: 0; max-width: 100%; white-space: nowrap; }
 .repository-switch-th { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }

@@ -43,10 +43,7 @@ it("配置不可用时明确展示原因码和修复步骤，不要求开启功�
   expect(reason).toBeVisible();
   expect(screen.getByText(/补审无需配置开关或项目白名单/)).toBeVisible();
   expect(screen.getByText(/资格原因码/)).toHaveTextContent("configuration_unavailable");
-  const button = screen.getByRole("button", { name: "继续审核剩余部分" });
-  expect(button).toBeDisabled();
-  expect(button).toHaveAccessibleDescription(/无法读取当前模型配置/);
-  await userEvent.click(button);
+  expect(screen.queryByRole("button", { name: "继续审核剩余部分" })).not.toBeInTheDocument();
   expect(create).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
@@ -57,14 +54,14 @@ it.each([
 ])("资格受 %s 阻塞时显示对应处理指引", async (reason, guidance) => {
   panel(true, { ...eligibility, eligible: false, reason_code: reason });
   expect(await screen.findByText(guidance)).toBeVisible();
-  expect(screen.getByRole("button", { name: "继续审核剩余部分" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "继续审核剩余部分" })).not.toBeInTheDocument();
 });
 
 it("资格查询失败不伪装成未开启，也不允许排队", async () => {
   panel(true, new Error("合成资格查询失败"));
   expect(await screen.findByText(/补审资格查询失败，请重新加载/)).toBeVisible();
   expect(screen.queryByText(/OCR_APP_REVIEW_RECOVERY_ENABLED=1/)).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "继续审核剩余部分" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "继续审核剩余部分" })).not.toBeInTheDocument();
 });
 
 it("确认快照不被后台刷新覆盖，费用未知明确展示，预算非法时不提交", async () => {

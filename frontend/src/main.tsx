@@ -9,6 +9,8 @@ import { DesignProvider } from "./app/DesignProvider";
 import "./styles.css";
 import "./styles/operations.css";
 import "./styles/task-migration.css";
+import "./styles/review-workspace.css";
+
 import "./styles/lists.css";
 import "./styles/overview.css";
 

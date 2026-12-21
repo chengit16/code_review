@@ -1,14 +1,15 @@
 /** @description 操作日志只读查询；支持按分类、操作人、结果、日期与关键词筛选，不记录请求体或凭据。 */
 import { useQuery } from "@tanstack/react-query";
-import { Button, DatePicker, Input, Select, Space, Tag } from "antd";
+import { Button, DatePicker, Drawer, Grid, Input, Segmented, Select, Space, Tag } from "antd";
 import dayjs from "dayjs";
 import type { Dayjs } from "dayjs";
-import { RefreshCw, RotateCcw } from "lucide-react";
+import { RefreshCw, RotateCcw, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
 import type { AuditEntry, AuditPage } from "../api/types";
+import { IconAction } from "../ui/IconAction";
 import { ListTime } from "../ui/ListControls";
 import { ListTable } from "../ui/ListTable";
 import { Pagination } from "../ui/Pagination";
@@ -132,7 +133,18 @@ export function AuditLogPanel({ token, active = true }: {
       ? `共 ${query.data.total.toLocaleString("zh-CN")} 条`
       : "共 — 条";
 
-  function renderObject(entry: AuditEntry) {
+  const wide = Grid.useBreakpoint().xl;
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const selected = query.data?.items.find((entry) => entry.id === selectedId);
+  const evidence = selected && <dl className="audit-evidence">
+    <div><dt>对象</dt><dd>{renderObject(selected)}</dd></div>
+    <div><dt>操作人</dt><dd>{selected.actor_name || "匿名"}{selected.client_ip && <small className="list-secondary">{selected.client_ip}</small>}</dd></div>
+    <div><dt>时间</dt><dd><ListTime value={selected.created_at} /></dd></div>
+    <div><dt>请求</dt><dd><code>{selected.action}</code></dd></div>
+    <div><dt>结果</dt><dd><Tag color={formatOutcome(selected.outcome).color}>{formatOutcome(selected.outcome).label}</Tag></dd></div>
+  </dl>;
+
+  function renderObject(entry: AuditEntry, compact = false) {
     const typeLabel = entry.object_type_label !== undefined ? entry.object_type_label : entry.object_type;
     const objectText = typeLabel
       ? (entry.object_id !== null ? `${typeLabel} #${entry.object_id}` : typeLabel)
@@ -142,15 +154,15 @@ export function AuditLogPanel({ token, active = true }: {
       return <span style={{ color: "var(--color-muted, #8c8c8c)" }}>—</span>;
     }
     if (!objectText) {
-      return <span>{summary}</span>;
+      return <span className={compact ? "audit-object-summary" : undefined}>{summary}</span>;
     }
     return (
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 10px" }}>
+      <div className="audit-object">
         {entry.target_path
           ? <Link to={entry.target_path} style={{ fontWeight: 500 }}>{objectText}</Link>
           : <span>{objectText}</span>}
         {summary && (
-          <span style={{ color: "var(--color-muted, #646a73)", fontSize: 12.5 }}>{summary}</span>
+          <span className={compact ? "audit-object-summary list-secondary" : "list-secondary"}>{summary}</span>
         )}
       </div>
     );
@@ -176,13 +188,6 @@ export function AuditLogPanel({ token, active = true }: {
             onChange={(value) => updateMany({ actor: value ?? "" })}
             options={actorOptions}
             style={{ width: 140 }}
-          />
-          <Select
-            aria-label="操作结果"
-            value={outcome}
-            onChange={(value) => updateMany({ outcome: value ?? "" })}
-            options={OUTCOME_OPTIONS}
-            style={{ width: 108 }}
           />
           <DatePicker.RangePicker
             aria-label="操作日期"
@@ -218,34 +223,43 @@ export function AuditLogPanel({ token, active = true }: {
               重置
             </Button>
           )}
-          <Button
+          <IconAction
+            label="刷新日志"
             icon={<RefreshCw size={14} />}
             loading={query.isFetching}
             onClick={() => void query.refetch()}
-          >
-            刷新
-          </Button>
+          />
         </div>
       </div>
+      <Segmented className="audit-outcome-filter" aria-label="操作结果" value={outcome}
+        onChange={(value) => { setSelectedId(null); updateMany({ outcome: value }); }}
+        options={OUTCOME_OPTIONS} />
       <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
+      <div className={wide && selected ? "review-split audit-split" : undefined}><div className="review-records">
       <ListTable
+        className="audit-record-table"
+        size="small"
+        tableLayout="fixed"
+        onOpenRow={(entry) => setSelectedId(entry.id)}
+        rowLabel={(entry) => `查看日志 ${entry.id}`}
+        rowClassName={(entry) => entry.id === selected?.id ? "review-selected-row" : ""}
         rowKey="id"
         dataSource={query.data?.items ?? []}
         loading={query.isFetching}
         pagination={false}
-        scroll={{ x: 920 }}
+        scroll={{ x: wide && selected ? 470 : 570 }}
         locale={{ emptyText: query.error ? "无法读取操作日志" : "暂无匹配记录" }}
         columns={[
           {
             title: "时间",
             key: "time",
-            width: 136,
+            width: 124,
             render: (_, entry) => <ListTime value={entry.created_at} />,
           },
           {
             title: "操作人",
             key: "actor",
-            width: 188,
+            width: wide && selected ? 102 : 150,
             render: (_, entry) => {
               const roleMeta = entry.actor_role ? ROLE_LABELS[entry.actor_role] : undefined;
               return (
@@ -254,11 +268,7 @@ export function AuditLogPanel({ token, active = true }: {
                     <span style={{ fontWeight: 500 }}>{entry.actor_name || "匿名"}</span>
                     {roleMeta && <Tag color={roleMeta.color} style={{ marginInlineEnd: 0 }}>{roleMeta.label}</Tag>}
                   </Space>
-                  {entry.client_ip && (
-                    <span style={{ color: "var(--color-muted, #8c8c8c)", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
-                      {entry.client_ip}
-                    </span>
-                  )}
+                  {(!wide || !selected) && entry.client_ip && <small className="list-secondary">{entry.client_ip}</small>}
                 </div>
               );
             },
@@ -266,22 +276,15 @@ export function AuditLogPanel({ token, active = true }: {
           {
             title: "操作",
             key: "action",
-            width: 214,
-            render: (_, entry) => (
-              <Space size={6} wrap title={entry.action}>
-                {entry.category_label && (
-                  <Tag color={CATEGORY_COLORS[entry.category ?? ""] ?? "default"} style={{ marginInlineEnd: 0 }}>
-                    {entry.category_label}
-                  </Tag>
-                )}
-                <span>{entry.action_label || entry.action}</span>
-              </Space>
-            ),
+            width: wide && selected ? 100 : 150,
+            render: (_, entry) => entry.action_label && entry.action_label !== entry.action
+              ? <span>{entry.action_label}</span>
+              : <Tag color={CATEGORY_COLORS[entry.category ?? ""] ?? "default"}>{entry.category_label || "管理操作"}</Tag>,
           },
           {
             title: "结果",
             key: "outcome",
-            width: 112,
+            width: wide && selected ? 78 : 100,
             render: (_, entry) => {
               const badge = formatOutcome(entry.outcome);
               return (
@@ -292,9 +295,9 @@ export function AuditLogPanel({ token, active = true }: {
             },
           },
           {
-            title: "对象与详情",
+            title: "对象",
             key: "object",
-            render: (_, entry) => renderObject(entry),
+            render: (_, entry) => renderObject(entry, true),
           },
         ]}
       />
@@ -307,6 +310,10 @@ export function AuditLogPanel({ token, active = true }: {
         onPage={(value) => updateMany({ page: String(value) }, false)}
         onPageSize={(value) => updateMany({ page_size: String(value) })}
       />
+      </div>
+      {wide && selected && <section className="review-evidence"><div className="section-head"><h2>日志 #{selected.id}</h2><IconAction label="关闭" hint="关闭日志详情" type="text" size="small" icon={<X size={16} />} onClick={() => setSelectedId(null)} /></div>{evidence}</section>}
+      {!wide && <Drawer title={`日志 #${selected?.id ?? ""}`} size="min(378px, 100vw)" open={Boolean(selected)} onClose={() => setSelectedId(null)} destroyOnHidden>{evidence}</Drawer>}
+      </div>
     </section>
   );
 }

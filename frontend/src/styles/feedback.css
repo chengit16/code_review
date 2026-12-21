@@ -325,16 +325,117 @@
   gap: 5px;
 }
 
-.feedback-field label {
-  font-size: 12px;
-  font-weight: 600;
+.feedback-field label,
+.feedback-field-caption {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--color-muted, #666);
+}
+
+.feedback-config-card {
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+
+.feedback-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.feedback-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 32px;
+}
+
+.feedback-switch-row label {
+  font-size: 13.5px;
+  font-weight: 400;
   color: var(--color-ink, #262626);
+  cursor: pointer;
+}
+
+.feedback-platform-footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.feedback-gitlab-details {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.feedback-gitlab-details > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-accent-text, #0958d9);
+  list-style: none;
+  padding: 5px 0;
+}
+
+.feedback-gitlab-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.feedback-info-banner {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #f5f6f8;
+  color: var(--color-muted, #595959);
+  font-size: 13px;
+}
+
+.feedback-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-muted, #666);
+}
+
+.feedback-save-status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8c8c8c;
+  flex: none;
+}
+
+.feedback-save-status.is-saved {
+  color: #247357;
+}
+
+.feedback-save-status.is-saved::before {
+  background: #22c55e;
+}
+
+.feedback-save-status.is-dirty {
+  color: #b45309;
+}
+
+.feedback-save-status.is-dirty::before {
+  background: #d97706;
 }
 
 .feedback-config-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 14px 20px;
 }
 
 @media (max-width: 720px) {

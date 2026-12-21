@@ -1,8 +1,12 @@
 /* 列表只统一布局与密度，业务事实和复杂编辑器不由样式改写。 */
 .list-surface { background: var(--color-surface, #fff); border: 1px solid var(--color-border, #f0f0f0); border-radius: 10px; padding: 16px; min-width: 0; }
 .list-surface + .list-surface { margin-top: 16px; }
-.list-status-nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; margin-bottom: 12px; background: var(--color-surface-subtle, #fafafa); border-radius: 6px; }
-.list-status-count { margin-left: 6px; font-size: 12px; opacity: .75; font-variant-numeric: tabular-nums; }
+.list-status-nav { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px; margin-bottom: 12px; background: #f2f4f7; border: 1px solid #ebedf0; border-radius: 8px; }
+.list-status-nav-btn.ant-btn { height: 30px; padding-inline: 11px; border-radius: 6px; color: var(--color-muted, #595959); font-size: 13px; font-weight: 500; box-shadow: none; }
+.list-status-nav-btn.ant-btn:hover:not(:disabled) { color: var(--color-ink, #262626); background: rgba(255, 255, 255, 0.55); }
+.list-status-nav-btn.ant-btn.is-active { background: #ffffff; color: var(--color-accent, #1677ff); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.list-status-nav-btn.ant-btn.is-active .list-status-count { color: var(--color-accent, #1677ff); opacity: 0.9; }
+.list-status-count { margin-left: 5px; font-size: 12px; opacity: .72; font-variant-numeric: tabular-nums; }
 .list-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 .list-toolbar > .ant-btn, .list-toolbar > .filter-actions { order: 1; }
 .list-toolbar > .ant-input { flex: 0 1 180px; min-width: 0; }
@@ -10,6 +14,7 @@
 .list-select .ant-select { min-width: 140px; width: 100%; }
 .list-search { display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0; }
 .list-search > .ant-input-affix-wrapper { width: 260px; max-width: 100%; min-width: 0; }
+.list-search-compact > .ant-input-affix-wrapper { width: 268px; border-radius: 7px; }
 .list-search .ant-input { min-width: 0; }
 .list-date-range { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .list-date-range > .ant-picker { flex: 1; min-width: 0; width: 154px; }

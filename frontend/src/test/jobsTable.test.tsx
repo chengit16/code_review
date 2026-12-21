@@ -32,7 +32,7 @@ it("问题被忽略仍按独立价值反馈展示，只保留反馈完成状态"
   show({ ...job, source: "push", target_branch: "test" });
   expect(screen.getByRole("link", { name: "查看任务 1" })).toBeVisible();
   expect(screen.queryByText(/目标分支 Push/)).not.toBeInTheDocument();
-  expect(screen.queryByText(/aaaaaaaa/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Push · test · aaaaaaaa/)).toBeVisible();
   expect(screen.getByText("已采纳 1 · 误报 0 · 暂不处理 0")).toBeVisible();
   expect(screen.getByLabelText("反馈进度：反馈完成 1/1")).toBeVisible();
   expect(screen.queryByLabelText(/^问题处置/)).not.toBeInTheDocument();

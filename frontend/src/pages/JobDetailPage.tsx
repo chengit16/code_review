@@ -1,30 +1,33 @@
 /** @description 展示单次 OCR 评审的覆盖、发现和可重跑状态。 */
 
-import { Button, Divider, Modal, Tag } from "antd";
+import { Alert, App, Button, Collapse, Modal, Popover, Tag } from "antd";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, ExternalLink, RotateCcw, Send } from "lucide-react";
+import { Download, Ellipsis, ExternalLink, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { setFindingFeedback } from "../api/reviewConclusions";
 import { apiRequest } from "../api/client";
+import { getRecoveryEligibility, recoveryReason } from "../api/reviewRecovery";
 import { downloadTaskReport } from "../api/tasks";
 import type { Repository, ReviewJobDetail } from "../api/types";
+import { IconAction } from "../ui/IconAction";
 import { ListExcerpt } from "../ui/ListControls";
 import { ListTable } from "../ui/ListTable";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
 import { Status } from "../ui/Status";
-import { formatSeverity, formatTime, shortSha } from "../ui/format";
+import { formatCost, formatSeverity, formatTime, shortSha } from "../ui/format";
 
 import { AttemptReports } from "./AttemptReports";
 import { EffectiveReview } from "./EffectiveReview";
 import { FindingsPanel } from "./FindingsPanel";
 import { GitLabGatePanel } from "./GitLabGatePanel";
-import { JobDiagnosticSections } from "./JobDiagnosticSections";
-import { AttemptTimeline, secondsText } from "./JobExecution";
+import { JobCoverage, JobDiagnosticSections } from "./JobDiagnosticSections";
+import { AttemptTimeline, JobExecution, reviewStageLabel, secondsText } from "./JobExecution";
 import { JobFiles } from "./JobFiles";
 import { JobNavigation } from "./JobNavigation";
+import { ModelUsage, modelUsageTotal } from "./ModelUsage";
 import { TaskStop } from "./TaskControls";
 import { TaskDelete } from "./TaskDelete";
 import type { FindingFeedbackChoice } from "./FindingActions";
@@ -76,6 +79,7 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
 }) {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { modal } = App.useApp();
   const location = useLocation();
   const [activeTab, setActiveTab] = useState<JobDetailTab>(() => resolveInitialTab(location.hash, location.search));
   const [gateMergePrompt, setGateMergePrompt] = useState<"pass" | "overridden" | null>(null);
@@ -93,10 +97,14 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   }
   // 来源保存在 URL 中，刷新和分享仍保留筛选；兼容旧版列表的路由 state。
   const listParams = new URLSearchParams(location.search);
-  const openFindings = listParams.get("finding_state") === "open";
+  const highlightedFinding = listParams.get("finding_id") ?? undefined;
+  const openFindings = listParams.get("finding_state") === "open" && !highlightedFinding;
+  listParams.delete("finding_id");
   listParams.delete("finding_state");
   listParams.delete("agent_comparison");
   const back = listParams.size ? `/jobs?${listParams}` : typeof location.state?.back === "string" && location.state.back.startsWith("/jobs?") ? location.state.back : "/jobs";
+  const source = typeof location.state?.reviewBack === "string" && /^\/(findings|issues|events)?(\?|$)/.test(location.state.reviewBack)
+    ? location.state.reviewBack : undefined;
   const download = useMutation({ mutationFn: () => downloadTaskReport(token, Number(id)) });
   const queryClient = useQueryClient();
   const query = useQuery({ queryKey: ["job", id], queryFn: ({ signal }) => apiRequest<ReviewJobDetail>(token, `/api/jobs/${id}`, { signal }), refetchInterval: (current) => (["queued", "running"].includes(current.state.data?.status ?? "") || current.state.data?.active_recovery_id) ? 5000 : 30000, enabled: Boolean(id) });
@@ -134,6 +142,15 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   });
   const job = query.data;
   const coverage = job?.result?.manifest?.coverage;
+  const status = job?.effective_status ?? job?.status;
+  const recovery = useQuery({
+    queryKey: ["recovery-eligibility", job?.id],
+    queryFn: ({ signal }) => getRecoveryEligibility(token, Number(id), signal),
+    enabled: status === "partial" && activeTab === "result",
+  });
+  const summaryTime = job?.status === "queued" ? job.created_at : job?.status === "running" ? job.started_at : job?.finished_at;
+  const summaryTokens = modelUsageTotal(job?.result ?? null);
+  const findingPending = job?.status === "queued" || job?.status === "running";
   const comments = job?.result?.comments ?? [];
   const issueIds = { ...job?.issue_ids };
   const issueStatuses = { ...job?.issue_statuses };
@@ -182,9 +199,9 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
   ];
 
   return <div className="page job-detail-page">
-    <JobNavigation token={token} id={Number(id)} back={back} />
+    <JobNavigation token={token} id={Number(id)} back={back} source={source} />
     <PageHeader
-      title={`任务 #${id ?? ""}${repoName ? ` · ${repoName}` : ""}`}
+      title={<span className="job-heading">任务 #{id}{repoName ? ` · ${repoName}` : ""}{status && <Status value={status} />}</span>}
       subtitle={job ? <span className="job-header-meta">
         <span>{sourceLabel}{isMrJob ? ` !${job.mr_iid}` : ""}</span>
         {mrLifecycle && <><span>·</span><span>{mrLifecycle}</span></>}
@@ -196,68 +213,40 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
         {job.commit_url && <><span>·</span><a className="job-ext-link" href={job.commit_url} target="_blank" rel="noreferrer">查看提交 <ExternalLink size={13} /></a></>}
       </span> : "逐提交评审详情"}
       actions={job && <div className="job-header-actions">
-        <Button icon={<Download size={15} />} title="下载脱敏报告" aria-label="下载脱敏报告" loading={download.isPending} onClick={() => download.mutate()}>下载报告</Button>
+        <IconAction label="下载脱敏报告" icon={<Download size={16} />} loading={download.isPending} onClick={() => download.mutate()} />
         {canOperate && ["complete", "partial", "failed", "skipped"].includes(job.status) && <>
-          <Button icon={<Send size={15} />} disabled={resend.isPending || !["failed", "sent"].includes(job.delivery?.status ?? "")} onClick={() => resend.mutate()}>重发通知</Button>
-          <Button icon={<RotateCcw size={15} />} disabled={retry.isPending || Boolean(job.active_recovery_id)} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }}>重新评审</Button>
+          <Button disabled={resend.isPending || !["failed", "sent"].includes(job.delivery?.status ?? "")} onClick={() => modal.confirm({
+            title: `重发任务 #${job.id} 的飞书通知？`,
+            content: `项目：${repoName || "未记录"}。通知会投递到该任务对应的飞书配置。已发送的消息可能重复出现。`,
+            okText: "确认重发", cancelText: "取消",
+            onOk: async () => { await resend.mutateAsync(); },
+          })}>重发通知</Button>
+          <Button disabled={retry.isPending || Boolean(job.active_recovery_id)} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }}>重新评审</Button>
         </>}
-        {canEdit && <><Divider type="vertical" /><TaskDelete token={token} target={job} back={back} disabled={Boolean(job.active_recovery_id) || retry.isPending || resend.isPending || feedback.isPending} /></>}
+        {canEdit && <Popover trigger="click" content={<TaskDelete token={token} target={job} back={back} disabled={Boolean(job.active_recovery_id) || retry.isPending || resend.isPending || feedback.isPending} />}><Button icon={<Ellipsis size={16} />} aria-label="任务更多操作" /></Popover>}
       </div>}
     />
     <QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     {(retry.error || resend.error || feedback.error) && <p className="form-error" role="alert">{(retry.error || resend.error || feedback.error)?.message}</p>}
     {feedback.error && <p role="alert">反馈未保存，请刷新核对后重新选择。<Button size="small" onClick={async () => { await query.refetch(); feedback.reset(); }}>刷新并重新核对</Button></p>}
     {job && <>
-      {showTriggerHistory && <section className="section job-trigger-history">
-        <div className="section-head"><h2>版本与触发记录</h2>{job.superseded && <Tag color="orange">此版本已失效，保留历史</Tag>}</div>
-        <ol>{job.event_links?.map((event) => <li key={event.id}>{formatTime(event.created_at)} · {event.source === "premerge" ? "合并前触发" : event.source === "push" ? "目标分支 Push" : "MR 合并事件"} · {event.relation === "reused" ? "已关联原任务，未重复评审" : "创建本任务"} · 事件 #{event.id}</li>)}</ol>
-      </section>}
-      <section className="detail-summary job-summary-card job-summary-compact" aria-label="任务执行摘要">
-        <div>
-          <span>评审状态</span>
-          <div className="job-summary-val">
-            <Status value={job.effective_status ?? job.status} />
-            {(Boolean(job.scope_analysis?.excluded_count) || Boolean(excluded.length)) && <small className="job-summary-sub">有排除</small>}
-          </div>
-        </div>
-        <div>
-          <span>评审发现</span>
-          <div className="job-summary-val">
-            <strong>{effectiveFindings.length} 条</strong>
-            {effectiveFindings.length > 0 && topSeverity && <Tag color={topSeverityColor[topSeverity] ?? "default"}>最高{formatSeverity(topSeverity)}</Tag>}
-          </div>
-        </div>
-        <div>
-          <span>提交人</span>
-          <div className="job-summary-val"><strong>{job.commit_author?.trim() || "未记录"}</strong></div>
-        </div>
-        <div>
-          <span>执行耗时</span>
-          <div className="job-summary-val">
-            <strong>{secondsText(job.timing?.cumulative_execution_seconds)}</strong>
-            {job.attempts > 1 ? <Tag color="orange">重试 {job.attempts} 次</Tag> : <small className="job-summary-sub">· {job.attempts} 次</small>}
-          </div>
-        </div>
-        <div>
-          <span>飞书通知</span>
-          <div className="job-summary-val">
-            <a href="#job-notifications" className="job-summary-link" onClick={(event) => { event.preventDefault(); selectTab("execution", "#job-notifications"); }}><Status value={job.delivery?.status ?? "未创建"} /></a>
-          </div>
-        </div>
-        <div>
-          <span>完成时间</span>
-          <div className="job-summary-val" title={`创建 ${formatTime(job.created_at)} · 完成 ${formatTime(job.finished_at)}`}>
-            <strong>{formatTime(job.finished_at ?? job.created_at)}</strong>
-          </div>
-        </div>
-      </section>
+      {showTriggerHistory && <Collapse className="job-trigger-history" size="small" items={[{
+        key: "events", label: "版本与触发记录", extra: job.superseded && <Tag color="orange">此版本已失效</Tag>,
+        children: <ol>{job.event_links?.map((event) => <li key={event.id}>{formatTime(event.created_at)} · {event.source === "premerge" ? "合并前触发" : event.source === "push" ? "目标分支 Push" : "MR 合并事件"} · {event.relation === "reused" ? "已关联原任务，未重复评审" : "创建本任务"} · 事件 #{event.id}</li>)}</ol>,
+      }]} />}
       {(canOperate && (["queued", "running", "cancelled"].includes(job.status)) || job.failure_stage) && <div className="job-action-row">
         <div className="job-state-actions">
           {canOperate && <TaskStop token={token} id={job.id} status={job.status} stopping={Boolean(job.cancel_requested)} />}
           {canOperate && job.status === "cancelled" && <Button icon={<RotateCcw size={15} />} onClick={() => { if (window.confirm(`重新评审任务 #${id}？将再次调用模型并可能产生费用。`)) retry.mutate(); }} disabled={retry.isPending || Boolean(job.active_recovery_id)}>重新评审</Button>}
-          {job.failure_stage && <p className="detail-line">{job.status === "running" ? "当前阶段" : "失败阶段"}：{({ configuration: "配置校验", git: "Git 拉取与提交准备", ocr_configuration: "OCR 模型配置", preflight: "固定范围预检", preview: "范围预览", review: "模型评审", validation: "结果校验" } as Record<string, string>)[job.failure_stage] ?? job.failure_stage}</p>}
+          {job.failure_stage && <p className="detail-line">{job.status === "running" ? "当前阶段" : "失败阶段"}：{reviewStageLabel(job.failure_stage)}</p>}
         </div>
       </div>}
+      {status === "partial" && activeTab === "result" && <Alert type="warning" showIcon
+        title={!job.effective_document && coverage
+          ? `已覆盖 ${coverage.completed.length + coverage.reused.length} / ${coverage.selected.length} 个文件 · ${coverage.failed.length} 个失败`
+          : "评审覆盖不完整"}
+        description={recovery.isError ? "补审资格暂无法核对，请查看执行诊断。" : recovery.data && !recovery.data.eligible ? `当前无法补审：${recoveryReason(recovery.data.reason_code)}` : "已有发现仅对应已覆盖范围。"}
+        action={<Button size="small" onClick={() => selectTab("execution", "#job-execution")}>查看未覆盖文件</Button>} />}
       <nav className="job-detail-jump" aria-label="任务详情分区">
         <div className="job-detail-jump-links" role="tablist" aria-label="任务详情页签">
           {tabs.map((tab) => {
@@ -287,20 +276,64 @@ function JobDetail({ token, canEdit, canOperate, canFeedback }: {
             }
           }}
         />
-        <section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
-          {job.effective_document ? <EffectiveReview token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} feedbackReasons={job.feedback_reasons} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict, reason) => feedback.mutate({ index, verdict, reason, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
+        <div className="job-result-layout"><section id="job-result" className="job-detail-region" aria-label="评审结论与发现">
+          {job.effective_document ? <EffectiveReview highlightedFinding={highlightedFinding} token={token} job={job} canEdit={canEdit} canFeedback={canFeedback} initialIssueState={openFindings ? "open" : "all"} onFeedbackSuccess={checkGateTransition} /> : <FindingsPanel highlightedFinding={highlightedFinding} findingIds={comments.map((_, index) => `j${job.id}:a${job.attempts}:c${index}`)} initialIssueState={openFindings ? "open" : "all"} comments={comments} feedback={job.feedback} feedbackReasons={job.feedback_reasons} issueIds={issueIds} issueStatuses={issueStatuses} status={job.status} coverageWaived={Boolean(coverage?.waived.length)} pending={feedback.isPending || Boolean(feedback.error)} canEdit={canEdit} canFeedback={canFeedback} repositoryId={job.repository_id} commitUrl={job.commit_url} commitSha={job.commit_sha} onFeedback={(index, verdict, reason) => feedback.mutate({ index, verdict, reason, sourceAttempt: job.attempts, previousDecision: job.gitlab_gate?.decision })} />}
         </section>
+        <aside className="job-result-aside">
+      <section className="detail-summary job-summary-card job-summary-compact" aria-label="任务执行摘要"><h2>执行摘要</h2>
+        <div>
+          <span>评审发现</span>
+          <div className="job-summary-val">
+            <strong>{findingPending && !effectiveFindings.length ? job.status === "queued" ? "待评审" : "评审中" : `${effectiveFindings.length} 条`}</strong>
+            {effectiveFindings.length > 0 && topSeverity && <Tag color={topSeverityColor[topSeverity] ?? "default"}>最高{formatSeverity(topSeverity)}</Tag>}
+          </div>
+        </div>
+        <div>
+          <span>提交人</span>
+          <div className="job-summary-val"><strong>{job.commit_author?.trim() || "未记录"}</strong></div>
+        </div>
+        <div>
+          <span>执行耗时</span>
+          <div className="job-summary-val">
+            <strong>{secondsText(job.timing?.cumulative_execution_seconds)}</strong>
+            {job.attempts > 1 ? <Tag color="orange">重试 {job.attempts} 次</Tag> : <small className="job-summary-sub">· {job.attempts} 次</small>}
+          </div>
+        </div>
+        {job.result && <div>
+          <span>本次初审</span>
+          <a href="#job-cost" className="job-summary-link" onClick={(event) => { event.preventDefault(); selectTab("execution", "#job-cost"); }}>
+            {summaryTokens?.toLocaleString("zh-CN") ?? "用量未提供"}{summaryTokens != null && " Token"}{job.result.estimated_cost && ` · 预估 ${formatCost(job.result.estimated_cost)}`}
+          </a>
+        </div>}
+        <div>
+          <span>{job.status === "queued" ? "创建时间" : job.status === "running" ? "开始时间" : "完成时间"}</span>
+          <div className="job-summary-val" title={`创建 ${formatTime(job.created_at)} · 完成 ${formatTime(job.finished_at)}`}>
+            <strong>{summaryTime ? formatTime(summaryTime) : "未记录"}</strong>
+          </div>
+        </div>
+      </section>
+      <section className="section detail-insight-card delivery-card job-delivery-summary" aria-label="飞书通知">
+        <div className="section-head"><h2>飞书通知</h2><a href="#job-notifications" onClick={(event) => { event.preventDefault(); selectTab("execution", "#job-notifications"); }}>查看投递</a></div>
+        <div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span></div>
+      </section>
+        </aside></div>
       </div>}
       {activeTab === "comparison" && <div id="job-panel-comparison" role="tabpanel" aria-labelledby="job-tab-comparison" className="job-tab-panel">
         <AgentComparisonPanel token={token} jobId={job.id} canEdit={canOperate} canManagePilot={canEdit} onViewResult={() => selectTab("result")} />
       </div>}
       {activeTab === "execution" && <div id="job-panel-execution" role="tabpanel" aria-labelledby="job-tab-execution" className="job-tab-panel">
         {job.result?.summary?.budget_exceeded && <p className="form-error">Token 预算已用尽，本次结果为部分覆盖</p>}
-        <JobDiagnosticSections token={token} job={job} canEdit={canOperate} section="execution" />
-        <JobDiagnosticSections token={token} job={job} canEdit={canOperate} section="cost" />
-        <div id="job-notifications" className="job-footer-grid job-detail-region">
-          <section className="section delivery-card"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
-          <AttemptTimeline job={job} />
+        <div id="job-execution" className="job-execution-layout job-detail-region">
+        <JobCoverage job={job} />
+        <div className="job-execution-aside">
+          <div id="job-cost" className="job-detail-region"><ModelUsage result={job.result} compact /></div>
+          <section id="job-notifications" className="section detail-insight-card delivery-card job-detail-region"><div className="section-head"><h2>飞书通知</h2></div><div className="delivery-summary"><Status value={job.delivery?.status ?? "未创建"} /><span>尝试 {job.delivery?.attempts ?? 0} 次</span>{job.delivery?.sent_at && <span>{formatTime(job.delivery.sent_at)}</span>}</div>{job.delivery?.error && <p className="form-error">{job.delivery.error}</p>}</section>
+          <Collapse size="small" items={[{
+            key: "execution", label: "耗时、范围与逐次执行",
+            children: <><JobExecution job={job} /><AttemptTimeline job={job} /></>,
+          }]} />
+        </div>
+        <JobDiagnosticSections token={token} job={job} canEdit={canOperate} />
         </div>
         {job.correlation_id && <p className="coverage-note">诊断 ID：<code className="mono">{job.correlation_id}</code></p>}
       </div>}

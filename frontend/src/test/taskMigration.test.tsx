@@ -24,9 +24,10 @@ it("单日筛选集中提交且包含整天，旧链接条件与每页条数保�
   renderFilters(new URLSearchParams("page=3&page_size=50&view=attention&issue_state=open&sha=abcd"), apply);
   expect(screen.queryByLabelText("分支", { exact: true })).not.toBeInTheDocument();
   expect(screen.queryByLabelText("提交 SHA", { exact: true })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: /更多筛选/ }));
   await user.type(screen.getByLabelText("创建日期", { exact: true }), "2026-01-01");
   await user.tab();
-  expect(screen.queryByText(/更多筛选/)).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /更多筛选/ })).toBeVisible();
   expect(apply).not.toHaveBeenCalled();
   await user.click(screen.getByRole("button", { name: "查询" }));
   const params = apply.mock.calls[0][0] as URLSearchParams;
@@ -44,6 +45,7 @@ it("旧范围未经修改继续生效，清空筛选仅保留每页条数", asyn
   const user = userEvent.setup();
   const original = new URLSearchParams("page_size=50&page=3&sha=abcd&target_branch=main&notification_failed=true&since=2026-11-01T00:00:00Z&until=2026-11-03T23:59:59Z");
   renderFilters(original, apply);
+  await user.click(screen.getByRole("button", { name: /更多筛选/ }));
   expect(screen.getByLabelText("创建日期", { exact: true })).toHaveValue("");
   await user.click(screen.getByRole("button", { name: "查询" }));
   const params = apply.mock.calls[0][0] as URLSearchParams;

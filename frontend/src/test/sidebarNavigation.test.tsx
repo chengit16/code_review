@@ -64,7 +64,8 @@ describe("左侧主导航改造", () => {
     expect(isNavItemActive("/jobs", "/issues")).toBe(true);
     expect(isNavItemActive("/jobs", "/premerge")).toBe(true);
     expect(isNavItemActive("/jobs", "/jobs/1062")).toBe(true);
-    expect(isNavItemActive("/operations", "/events")).toBe(true);
+    expect(isNavItemActive("/operations", "/events")).toBe(false);
+    expect(isNavItemActive("/jobs", "/events")).toBe(true);
     expect(isNavItemActive("/operations", "/config-history")).toBe(true);
     expect(isNavItemActive("/repositories", "/onboarding")).toBe(true);
     expect(isNavItemActive("/review-rules", "/review-rules")).toBe(true);

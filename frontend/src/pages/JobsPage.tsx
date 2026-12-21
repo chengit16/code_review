@@ -1,14 +1,15 @@
 /** @description 评审任务页编排查询、URL 与当前页选择；不实现 HTTP、调度或服务端授权。 */
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Drawer, Dropdown } from "antd";
-import { RefreshCw } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
 import { searchTasks } from "../api/tasks";
 import type { Repository } from "../api/types";
-import { RouteButton } from "../ui/RouteButton";
+import { IconAction } from "../ui/IconAction";
+import { ReviewNavigation } from "./ReviewNavigation";
 import { PageHeader } from "../ui/PageHeader";
 import { ReadFeedback } from "../ui/ReadFeedback";
 
@@ -72,23 +73,24 @@ function JobsContent({ token, canEdit, canDelete }: { token: string; canEdit: bo
     else next.set("feedback_state", value);
     applyFilters(next);
   }
-  return <div className="page jobs-migration"><PageHeader title="评审任务" actions={
-    <div className="row-actions">{canEdit && <Button disabled={batchPending} onClick={() => setMrDrawerOpen(true)}>补触发 MR</Button>}<RouteButton to="/findings">按发现查看</RouteButton><RouteButton to="/events">合并事件记录</RouteButton><Button aria-label="刷新任务" icon={<RefreshCw size={18} />} disabled={batchPending} loading={jobs.isFetching} onClick={() => void jobs.refetch()}>刷新</Button></div>
+  return <div className="page jobs-migration"><PageHeader title="评审任务" inlineActions actions={
+    <div className="row-actions"><IconAction label="刷新任务" icon={<RefreshCw size={16} />} disabled={batchPending} loading={jobs.isFetching} onClick={() => void jobs.refetch()} />{canEdit && <Button disabled={batchPending} type="primary" icon={<Plus size={16} />} onClick={() => setMrDrawerOpen(true)}>补触发 MR</Button>}</div>
   } />
+    <ReviewNavigation />
     <Card size="small" className="jobs-search-card">
       <div className="jobs-quick-filters" aria-label="任务快捷筛选"><div className="jobs-status-filters">{[["", "全部"], ["queued", "排队中"], ["running", "运行中"], ["complete", "已完成"], ["partial", "部分完成"], ["failed", "失败"]].map(([value, label]) => {
         const active = (params.get("view") ?? params.get("status") ?? "") === value;
         const count = jobs.isSuccess ? jobs.data.status_counts?.[value || "total"] : undefined;
-        return <Button key={value || "all"} size="small" type={active ? "primary" : "default"} aria-pressed={active} disabled={batchPending} onClick={() => quickFilter(value)}>{label} <span className="jobs-status-count">{count ?? "—"}</span></Button>;
-      })}<Dropdown disabled={batchPending} menu={{ items: [["skipped", "已跳过"], ["cancelled", "已取消"]].map(([key, label]) => ({ key, label: `${label} ${jobs.isSuccess ? jobs.data.status_counts?.[key] ?? "—" : "—"}` })), onClick: ({ key }) => quickFilter(key) }}><Button size="small">更多状态</Button></Dropdown>
-        <Button size="small" danger={params.get("view") === "gate_blocked"} type={params.get("view") === "gate_blocked" ? "primary" : "default"} aria-pressed={params.get("view") === "gate_blocked"} disabled={batchPending} onClick={quickGateBlocked}>门禁阻断 <span className="jobs-status-count">{jobs.isSuccess ? jobs.data.gate_blocked_count ?? 0 : "—"}</span></Button></div>
+        return <Button key={value || "all"} size="small" type="text" className={`jobs-status-tab${active ? " is-active" : ""}`} aria-pressed={active} disabled={batchPending} onClick={() => quickFilter(value)}>{label} <span className="jobs-status-count">{count ?? "—"}</span></Button>;
+      })}<Dropdown disabled={batchPending} menu={{ items: [["skipped", "已跳过"], ["cancelled", "已取消"]].map(([key, label]) => ({ key, label: `${label} ${jobs.isSuccess ? jobs.data.status_counts?.[key] ?? "—" : "—"}` })), onClick: ({ key }) => quickFilter(key) }}><Button size="small" type="text" className="jobs-status-tab">更多状态</Button></Dropdown></div>
         <div className="jobs-feedback-filters" role="group" aria-label="反馈状态快捷筛选">
-          <span className="jobs-feedback-label">反馈状态</span>
           {[["pending", "待反馈"], ["handled", "已反馈"]].map(([value, label]) => {
             const active = params.get("feedback_state") === value;
             const count = jobs.isSuccess ? jobs.data.feedback_counts?.[value] : undefined;
-            return <Button key={value} size="small" type={active ? "primary" : "default"} aria-pressed={active} title={value === "pending" ? "仍有发现未反馈的任务，包含部分已反馈" : "当前发现已全部反馈的任务"} disabled={batchPending} onClick={() => quickFeedback(value)}>{label} <span className="jobs-status-count">{count ?? "—"}</span></Button>;
+            return <Button key={value} size="small" type="text" className={`jobs-shortcut-btn${active ? " is-active" : ""}${value === "pending" && Number(count) > 0 ? " is-highlight" : ""}`} aria-pressed={active} title={value === "pending" ? "仍有发现未反馈的任务，包含部分已反馈" : "当前发现已全部反馈的任务"} disabled={batchPending} onClick={() => quickFeedback(value)}>{label} <span className="jobs-status-count">{count ?? "—"}</span></Button>;
           })}
+          <span className="jobs-shortcut-sep" aria-hidden="true">|</span>
+          <Button size="small" type="text" className={`jobs-shortcut-btn${params.get("view") === "gate_blocked" ? " is-active is-danger" : ""}`} aria-pressed={params.get("view") === "gate_blocked"} disabled={batchPending} onClick={quickGateBlocked}>门禁阻断 <span className="jobs-status-count">{jobs.isSuccess ? jobs.data.gate_blocked_count ?? 0 : "—"}</span></Button>
         </div>
       </div>
       <TaskFilters token={token} params={params} repositories={repositories.data ?? []} repositoriesKnown={repositories.isSuccess} disabled={batchPending} onApply={applyFilters} />
@@ -98,8 +100,8 @@ function JobsContent({ token, canEdit, canDelete }: { token: string; canEdit: bo
     <JobsTable token={token} items={items} canEdit={canEdit} canDelete={canDelete} selectable={selectable} targets={targets} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onSelect={setSelected} detailPath={detailPath} loading={jobs.isPending} failed={Boolean(jobs.error)} />
     <JobsPagination total={jobs.isSuccess ? jobs.data.total : undefined} page={page} pageSize={pageSize} disabled={jobs.isFetching || batchPending || Boolean(jobs.error)} onPage={changePage} onPageSize={(size) => { const next = new URLSearchParams(params); next.set("page_size", String(size)); next.delete("page"); applyFilters(next); }} />
     </Card>
-    {canEdit && <Drawer open={mrDrawerOpen} title="补触发已合并 MR" width={580} onClose={() => setMrDrawerOpen(false)} destroyOnHidden>
-      <MrTriggerDrawerContent token={token} repositories={repositories.data ?? []} disabled={batchPending || !repositories.isSuccess} />
+    {canEdit && <Drawer open={mrDrawerOpen} title="补触发已合并 MR" size="min(580px, 100vw)" onClose={() => setMrDrawerOpen(false)} destroyOnHidden>
+      <MrTriggerDrawerContent token={token} repositories={repositories.data ?? []} canTriggerByNumber={canDelete} onCancel={() => setMrDrawerOpen(false)} disabled={batchPending || !repositories.isSuccess} />
     </Drawer>}
   </div>;
 }

@@ -34,7 +34,7 @@ it("紧凑列表只显示执行时长与异常重试、补审标签", () => {
 it("尚未领取的排队任务只显示等待，不把排队误计为执行", () => {
   render(<JobTimeFacts job={{ ...job, status: "queued", attempts: 0 }} compact />);
   expect(screen.getByText("已排队 6 小时 0 分")).toBeVisible();
-  expect(screen.getByText("尚未执行")).toBeVisible();
+  expect(screen.getByText("等待 Worker 领取")).toBeVisible();
   expect(screen.queryByText(/初审执行/)).not.toBeInTheDocument();
 });
 

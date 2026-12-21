@@ -48,6 +48,27 @@ def test_search_reaches_old_tasks_and_validates_ranges(
                       headers=headers).status_code == 422
 
 
+def test_event_filter_includes_linked_history_and_reused_tasks(
+    client: TestClient, settings: Settings,
+) -> None:
+    """事件筛选沿用持久化关联，兼容旧版本和复用记录，并用于相邻任务。"""
+
+    store, _repository_id = populate(client, settings, 3)
+    with store.connection() as db:
+        db.execute("UPDATE review_jobs SET superseded=1 WHERE id=1")
+        db.execute(
+            "INSERT INTO review_event_links (event_id, job_id, relation) VALUES (1, 2, 'reused')"
+        )
+    headers = {"X-Admin-Token": settings.admin_token}
+    response = client.get("/api/task-search?event_id=1", headers=headers)
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == [2, 1]
+    reply = client.get("/api/jobs/1/neighbors?event_id=1", headers=headers)
+    assert reply.json() == {"previous_id": 2, "next_id": None}
+    assert client.get("/api/task-search?event_id=0", headers=headers).status_code == 422
+    assert client.get("/api/task-search?event_id=1").status_code == 401
+
+
 def test_report_omits_thinking_paths_and_credentials(
     client: TestClient, settings: Settings,
 ) -> None:

@@ -1,0 +1,8 @@
+.icon-action { display: inline-flex; flex: none; vertical-align: middle; }
+.icon-action > .ant-btn { inline-size: 40px; min-inline-size: 40px; }
+.icon-action-small > .ant-btn { inline-size: 32px; min-inline-size: 32px; min-block-size: 32px; }
+.icon-action .ant-btn-icon > span { display: flex; }
+
+@media (max-width: 600px), (pointer: coarse) {
+  .icon-action > .ant-btn { inline-size: 44px; min-inline-size: 44px; min-block-size: 44px; }
+}

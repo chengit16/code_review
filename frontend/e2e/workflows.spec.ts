@@ -210,9 +210,7 @@ test("评审任务与独立事件中心入口", async ({ page }) => {
   await expect(page.getByRole("columnheader", { name: "预估费用" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "合并事件" })).toBeVisible();
   await expect(page.getByText("按合并时间补审", { exact: true })).toHaveCount(0);
-  await page.getByText("补触发与高级操作", { exact: true }).click();
-  await expect(page.getByRole("heading", { name: "批量重新评审" })).toBeVisible();
-  const commandBarTops = await page.locator(".task-command-grid > .task-command-bar").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top));
+  const commandBarTops = await page.locator(".page-actions .row-actions").getByRole("button").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top));
   expect(commandBarTops).toHaveLength(2);
   expect(Math.max(...commandBarTops) - Math.min(...commandBarTops)).toBeLessThan(2);
   const filterControlBoxes = await page.locator(".jobs-filter-main .ant-select, .jobs-filter-main input:not(.ant-select-input), .jobs-filter-main button").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().toJSON()));
@@ -224,20 +222,24 @@ test("评审任务与独立事件中心入口", async ({ page }) => {
   }
   await page.screenshot({ path: "test-results/job-list-desktop.png", fullPage: true });
 
-  await page.getByRole("combobox", { name: "仓库" }).click();
-  await page.getByRole("option", { name: "验收任务项目" }).click();
-  await page.locator(".task-command-grid").getByLabel("MR IID").fill("27");
   await page.getByRole("button", { name: "补触发 MR", exact: true }).click();
+  const trigger = page.getByRole("dialog");
+  await trigger.getByRole("combobox", { name: "仓库" }).click();
+  await page.getByRole("option", { name: "验收任务项目" }).click();
+  await page.route("**/api/repositories/*/mrs/batch-enqueue", (route) => route.fulfill({ json: [{ id: 27, status: "queued" }] }));
+  await trigger.getByRole("textbox", { name: "MR 编号" }).fill("27");
+  await trigger.getByRole("button", { name: "补触发 MR", exact: true }).click();
   await expect(page.getByText("MR !27：已加入队列")).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 844 });
+  await expect.poll(async () => (await trigger.boundingBox())?.width).toBeLessThanOrEqual(320);
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/job-trigger-mobile.png", fullPage: true });
 
   await page.goto("/events");
   await expect(page.getByRole("heading", { name: "合并事件" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "列表状态" })).toBeVisible();
-  await page.getByText("历史 MR 补扫与申请记录", { exact: true }).click();
-  await expect(page.getByRole("heading", { name: "按合并时间补审 MR" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "去任务页补审 MR" })).toHaveAttribute("href", "/jobs");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/event-center-mobile.png", fullPage: true });
@@ -251,7 +253,8 @@ test("窄屏导航与布局", async ({ page }) => {
   await page.getByRole("button", { name: "打开导航" }).click();
   await page.getByRole("link", { name: "系统设置" }).click();
   await page.getByRole("tab", { name: "飞书通知" }).click();
-  await expect(page.getByRole("heading", { name: "飞书配置" })).toBeVisible();
+  await expect(page.getByRole("tabpanel", { name: "飞书通知" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "新增飞书配置" })).toBeVisible();
   await page.screenshot({ path: "test-results/mobile.png", fullPage: true });
 });
 
@@ -259,13 +262,13 @@ test("详情连续导航跨页保留筛选、刷新与首尾边界", async ({ pa
   const search = "?page=2&page_size=2&mr_iid=8&target_branch=main";
   await page.goto(`/jobs${search}`);
   await page.getByRole("link", { name: "查看任务 2", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "任务 #2", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^任务 #2\b/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "下一条", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "上一条", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "任务 #4", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^任务 #4\b/ })).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "上一条", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "任务 #6", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^任务 #6\b/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "上一条", exact: true })).toBeDisabled();
   await page.screenshot({ path: "test-results/job-navigation-desktop.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -273,7 +276,7 @@ test("详情连续导航跨页保留筛选、刷新与首尾边界", async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: "test-results/job-navigation-mobile.png", fullPage: true });
   await page.getByRole("button", { name: "下一条", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "任务 #4", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^任务 #4\b/ })).toBeVisible();
   await page.getByRole("link", { name: "返回任务列表" }).click();
   await expect(page).toHaveURL(`/jobs${search}`);
   await expect(page.getByRole("link", { name: "查看任务 2", exact: true })).toBeVisible();

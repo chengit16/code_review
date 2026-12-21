@@ -5,6 +5,12 @@ import type { ReviewJob, ReviewJobDetail } from "../api/types";
 import { Status } from "../ui/Status";
 import { formatCost, formatDuration, formatSeverity, formatTime } from "../ui/format";
 
+/** 初审阶段使用服务端标记，旧记录缺失时保留未知。 */
+export function reviewStageLabel(stage?: string | null) {
+  const labels: Record<string, string> = { configuration: "配置校验", git: "Git 拉取与提交准备", ocr_configuration: "OCR 模型配置", preflight: "固定范围预检", preview: "范围预览", review: "模型评审", validation: "结果校验" };
+  return stage ? labels[stage] ?? stage : "阶段待核对";
+}
+
 /** 服务端秒数的可读展示，未知不以零代替。 */
 export function secondsText(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "未知";
@@ -35,7 +41,8 @@ export function JobTimeFacts({ job, compact = false }: {
 }) {
   const timing = job.timing;
   if (!compact) return <div className="execution-facts"><span>初审累计执行 {secondsText(timing?.cumulative_execution_seconds)}{timing && !timing.execution_complete ? "（历史不完整）" : ""}</span><small>首次排队 {secondsText(timing?.first_queue_seconds)}</small><small>总历时 {secondsText(timing?.total_elapsed_seconds)} · 初审 {job.attempts} 次 / 补审执行 {job.recovery_execution_count ?? 0} 次</small></div>;
-  if (job.status === "queued" && job.attempts === 0) return <div className="execution-facts"><span>已排队 {secondsText(timing?.first_queue_seconds)}</span><small>尚未执行</small></div>;
+  if (job.status === "running") return <div className="execution-facts"><span>{reviewStageLabel(job.failure_stage)}</span><small>{job.started_at ? `已开始 ${formatDuration(job.started_at, null)}` : "开始时间待核对"}</small></div>;
+  if (job.status === "queued") return <div className="execution-facts"><span>{job.attempts === 0 ? `已排队 ${secondsText(timing?.first_queue_seconds)}` : "等待再次执行"}</span><small>{job.attempts > 0 && job.reason?.code && job.reason.code !== "queued" ? job.reason.message : "等待 Worker 领取"}</small></div>;
   const recoveryCount = job.recovery_execution_count ?? 0;
   return <div className="execution-facts">
     <span>{secondsText(timing?.cumulative_execution_seconds)}{timing && !timing.execution_complete ? "（不完整）" : ""}</span>

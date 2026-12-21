@@ -1,7 +1,7 @@
 /** @description 任务发现按持久化反馈展示已处理和待处理；筛选保留原始索引，不修改跟进问题。 */
 import { Button, Select, Tag } from "antd";
 import { ChevronsDownUp, ChevronsUpDown, ExternalLink } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import type { ReviewComment, ReviewJobDetail } from "../api/types";
@@ -41,9 +41,10 @@ function buildRuleDraftText(content: string, reason?: string): string {
 }
 
 /** 文件、级别和反馈筛选只改变视图，服务端继续校验原始发现索引。 */
-export function FindingsPanel({ comments, findingIds, findingSources, feedback, feedbackReasons = {}, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, canFeedback = canEdit, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
+export function FindingsPanel({ comments, findingIds, findingSources, highlightedFinding, feedback, feedbackReasons = {}, issueIds = {}, issueStatuses = {}, status, coverageWaived, onFeedback, pending, canEdit = true, canFeedback = canEdit, initialIssueState = "all", repositoryId, commitUrl, commitSha }: {
   /** OCR 发现原始顺序。 */ comments: ReviewComment[];
   /** 聚合后的稳定来源身份，不作为旧接口索引。 */ findingIds?: string[];
+  /** 从样本或发现列表带入的稳定发现编号。 */ highlightedFinding?: string;
   /** 每条发现的可读来源。 */ findingSources?: string[];
   /** 原始索引对应的人工标记。 */ feedback: Record<number, FindingVerdict>;
   /** 原始索引对应的误报理由说明。 */ feedbackReasons?: Record<number, string>;
@@ -60,6 +61,13 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
   /** 提交对应的 GitLab 链接，用于构造文件行直达外链。 */ commitUrl?: string;
   /** 本次评审提交 SHA。 */ commitSha?: string;
 }) {
+  const target = useRef<HTMLElement>(null);
+  const hasTarget = Boolean(highlightedFinding && findingIds?.includes(highlightedFinding));
+  useEffect(() => {
+    if (!hasTarget) return;
+    target.current?.focus({ preventScroll: true });
+    target.current?.scrollIntoView?.({ block: "nearest" });
+  }, [hasTarget, highlightedFinding]);
   const [severity, setSeverity] = useState("all");
   const [file, setFile] = useState("all");
   const [verdict, setVerdict] = useState("all");
@@ -103,6 +111,7 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
           onClick={toggleAllEvidence}>{expandAll ? "收起全部依据" : "展开全部依据"}</Button>}
       </div>}
     </div>
+    {highlightedFinding && !hasTarget && <p className="coverage-note" role="status">当前版本没有这条发现，可在历史报告中核对来源。</p>}
     {visible.length ? <div className="findings">{visible.map(({ comment, index }) => {
       const handled = isFindingHandled(feedback[index]);
       const cardKey = findingIds?.[index] ?? `${comment.path}-${index}`;
@@ -112,7 +121,8 @@ export function FindingsPanel({ comments, findingIds, findingSources, feedback, 
       const showRuleShortcut = Boolean(canEdit && repositoryId != null && feedback[index] === "false_positive");
       const showIssueLink = Boolean(issueIds[index] && issueStatuses[index] && issueStatuses[index] !== "open");
       const savedReason = feedbackReasons[index]?.trim() ?? "";
-      return <article className="finding finding-card" aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={cardKey}>
+      return <article className={hasTarget && findingIds?.[index] === highlightedFinding ? "finding finding-card finding-highlighted" : "finding finding-card"}
+        ref={hasTarget && findingIds?.[index] === highlightedFinding ? target : undefined} tabIndex={-1} aria-label={`发现 ${index + 1}`} data-severity={comment.severity ?? "none"} key={cardKey}>
         <div className="finding-head">
           <div className="finding-meta"><strong>发现 {index + 1}</strong><Tag color={severityColors[comment.severity ?? ""]}>{formatSeverity(comment.severity)}</Tag><Tag>{formatCategory(comment.category)}</Tag><Tag color={handled ? "green" : "orange"} aria-label={`发现 ${index + 1} 的处理状态`}>{handled ? "已处理" : "待处理"}</Tag></div>
           {fileLineUrl ? <a className="mono finding-path finding-path-link" href={fileLineUrl} target="_blank" rel="noreferrer" title={`在 GitLab 查看 ${locationText}`}><span>{locationText}</span><ExternalLink size={12} aria-hidden="true" /></a> : <span className="mono finding-path" title={locationText}>{locationText}</span>}

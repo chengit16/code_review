@@ -10,7 +10,9 @@ for (const width of [1440, 1280, 768, 390, 320]) {
     await expect(page.getByRole("link", { name: "查看任务 1", exact: true })).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "选择任务 1", exact: true })).toBeEnabled();
 
+    await page.getByRole("button", { name: "更多筛选" }).click();
     await expect(page.getByLabel("创建日期", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "更多筛选" }).click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `/tmp/ocr-task-migration/jobs-${width}.png`, fullPage: true, animations: "disabled" });
     await page.goto("/onboarding");
@@ -23,13 +25,8 @@ for (const width of [1440, 1280, 768, 390, 320]) {
 
 test("任务筛选键盘提交和时间 UTC URL 可刷新、回退，勾选不跨条件恢复", async ({ page }) => {
   await page.goto("/jobs?page_size=50");
-  const state = page.getByRole("combobox", { name: "发现反馈", exact: true });
-  await state.focus();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Escape");
-
+  await page.getByRole("button", { name: /^待反馈/ }).click();
+  await page.getByRole("button", { name: /更多筛选/ }).click();
   await page.getByLabel("创建日期", { exact: true }).fill("2026-01-01");
   await page.getByLabel("创建日期", { exact: true }).press("Tab");
   const expected = await page.evaluate(() => new Date(2026, 0, 1).toISOString());
@@ -37,6 +34,7 @@ test("任务筛选键盘提交和时间 UTC URL 可刷新、回退，勾选不�
   await expect.poll(() => new URL(page.url()).searchParams.get("since")).toBe(expected);
   expect(new URL(page.url()).searchParams.get("feedback_state")).toBe("pending");
   await page.reload();
+  await page.getByRole("button", { name: /更多筛选/ }).click();
   await expect(page.getByLabel("创建日期", { exact: true })).toHaveValue("2026-01-01");
   await page.getByRole("button", { name: "清空筛选" }).click();
   await page.getByRole("checkbox", { name: "选择任务 1", exact: true }).check();
@@ -67,7 +65,7 @@ test("批量确认冻结编号，取消不写入、焦点返回，请求中不�
   const trigger = page.getByRole("button", { name: "重审所选任务" });
   await trigger.click();
   await expect(page.getByRole("dialog")).toContainText("#901");
-  await expect(page.getByRole("combobox", { name: "发现反馈", exact: true })).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: "评审来源", exact: true, includeHidden: true })).toBeDisabled();
   await page.getByRole("button", { name: "取消", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(trigger).toBeFocused();
@@ -84,6 +82,7 @@ test("批量确认冻结编号，取消不写入、焦点返回，请求中不�
   finish();
   await expect(page.getByText("#901：合成状态变化")).toBeVisible();
   expect(submitted).toEqual([[901]]);
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test("任务查询失败不显示无任务或零总量，重试只读", async ({ page }) => {

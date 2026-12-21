@@ -53,7 +53,12 @@ def _job_filters(filters: dict[str, Any]) -> tuple[list[str], list[Any]]:
     if view:
         clauses.append(f"({view})")
     # 默认按 MR 收口仅展示当前有效版本，避免同一 MR 多次推送刷屏；查历史或按 SHA 精查时放开。
-    if not filters.get("include_superseded") and not filters.get("sha"):
+    event_id = filters.get("event_id")
+    if event_id is not None:
+        # 事件包含实际复用的任务及历史版本，使用关联记录而非相同 MR 的任务集合。
+        clauses.append("EXISTS (SELECT 1 FROM review_event_links l WHERE l.event_id=? AND l.job_id=j.id)")
+        values.append(event_id)
+    if not filters.get("include_superseded") and not filters.get("sha") and event_id is None:
         if filters.get("view") not in {
             "active", "notification_failed", "attention", "gate_blocked",
         }:

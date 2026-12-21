@@ -1,5 +1,6 @@
 /** @description 将模型、飞书通知和访问权限组合为管理员系统设置页；旧规则与自建 Agent 链接自动跳转独立入口。 */
 
+import { useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 
@@ -38,6 +39,7 @@ export function SystemSettingsPage({ token }: {
   /** 内存中的管理口令或会话；页面入口仅向管理员开放。 */ token: string;
 }) {
   const [params] = useSearchParams();
+  const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
   const requestedTab = params.get("tab");
   if (requestedTab === "rules") {
     const next = new URLSearchParams(params);
@@ -54,7 +56,7 @@ export function SystemSettingsPage({ token }: {
   const tab = tabs.find((item) => item.id === requestedTab)?.id ?? "model";
 
   return <div className="page system-settings-page">
-    <PageHeader title="系统设置" />
+    <PageHeader title="系统设置" actions={<div ref={setActionsHost} />} />
     <div className="settings-tabs" role="tablist" aria-label="系统设置分类">
       {tabs.map((item) => {
         const target = new URLSearchParams(params);
@@ -68,8 +70,8 @@ export function SystemSettingsPage({ token }: {
       })}
     </div>
     <div id={`settings-panel-${tab}`} role="tabpanel" aria-labelledby={`settings-tab-${tab}`} tabIndex={0}>
-      {tab === "model" && <SettingsPage token={token} embedded />}
-      {tab === "feishu" && <FeishuHooksPage token={token} embedded />}
+      {tab === "model" && <SettingsPage token={token} embedded actionsHost={actionsHost} />}
+      {tab === "feishu" && <FeishuHooksPage token={token} embedded actionsHost={actionsHost} />}
       {tab === "feedback" && <FeedbackAutomationSettings token={token} embedded />}
       {tab === "users" && <UsersPage token={token} embedded />}
     </div>

@@ -1,7 +1,7 @@
 /** @description 概览只读编排；健康与运行数据独立容错，不执行恢复或问题处置。 */
 import { useQuery } from "@tanstack/react-query";
 import { Button, Card, Segmented, Tag } from "antd";
-import { RefreshCw } from "lucide-react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -10,6 +10,7 @@ import { apiRequest } from "../api/client";
 import { getEffectiveness } from "../api/effectiveness";
 import { getOverview } from "../api/overview";
 import type { Health, ModelConfiguration, Repository } from "../api/types";
+import { IconAction } from "../ui/IconAction";
 import { ListSelect } from "../ui/ListControls";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
@@ -95,7 +96,7 @@ export function OverviewPage({ token, canEdit = false }: {
     <section className="overview-header-actions" aria-label="总览筛选">
       <ListSelect className="overview-project-select" label="项目" value={repositoryId || "all"} disabled={refreshing} onValueChange={(value) => updateFilter("repository_id", value === "all" ? "" : value)} options={[{ value: "all", label: "全部项目" }, ...(repositories.data ?? []).map((item) => ({ value: String(item.id), label: item.name }))]} />
       <Segmented aria-label="统计时间" value={String(days)} disabled={refreshing} onChange={(value) => updateFilter("days", String(value))} options={[{ value: "7", label: "近 7 天" }, { value: "30", label: "近 30 天" }, { value: "90", label: "近 90 天" }]} />
-      <Button className="overview-refresh" aria-label="刷新概览" icon={<RefreshCw size={16} />} loading={refreshing} disabled={refreshing} onClick={() => void handleRefresh()}><span className="overview-refresh-label">刷新概览</span></Button>
+      <IconAction label="刷新概览" icon={<RefreshCw size={16} />} loading={refreshing} disabled={refreshing} onClick={() => void handleRefresh()} />
     </section>
   } />
     {needsOnboarding && <Card size="small" className="overview-onboarding-card" title="3 步完成首次接入">
@@ -130,8 +131,17 @@ export function OverviewPage({ token, canEdit = false }: {
       </div>
     </Card>}
     <p className="overview-manual-result" role="status">{message}</p>
-    <RuntimeSummary data={data} workerStatus={<span><span className="overview-scope-badge">全平台实时</span> Worker {health.isLoading ? "正在检测" : <Status value={confirmedWorker || "unknown"} />}</span>} />
-    {health.isError ? <div className="overview-notice" role="alert">暂时无法确认 Worker 当前状态；{health.data ? <>上次检测：{health.data.worker === "running" ? "运行中" : "未运行"}。<ReadStatus label="健康" updatedAt={health.dataUpdatedAt} fetching={health.isFetching} /></> : "尚无成功检测记录。"}<Button onClick={() => void health.refetch()}>重新检测</Button></div> : confirmedWorker === "stopped" && <div className="overview-notice">Worker 未运行，队列可能等待处理。{canEdit ? <Link to="/operations?tab=runtime">查看运行监控</Link> : "请联系管理员检查服务状态。"}</div>}
+    <RuntimeSummary
+      data={data}
+      tone={confirmedWorker === "stopped" ? "warning" : "default"}
+      workerStatus={<span className="overview-worker-inline">
+        {confirmedWorker === "stopped" && <AlertTriangle size={15} className="overview-runtime-warn-icon" aria-hidden="true" />}
+        <span className="overview-scope-text">全平台 ·</span> Worker {health.isLoading ? "正在检测" : <Status value={confirmedWorker || "unknown"} />}
+        {confirmedWorker === "stopped" && !canEdit && <small> · 请联系管理员检查</small>}
+      </span>}
+      monitorAction={confirmedWorker === "stopped" && canEdit ? <Link className="overview-monitor-link" to="/operations?tab=runtime">查看运行监控<span aria-hidden="true"> →</span></Link> : undefined}
+    />
+    {health.isError ? <div className="overview-notice" role="alert">暂时无法确认 Worker 当前状态；{health.data ? <>上次检测：{health.data.worker === "running" ? "运行中" : "未运行"}。<ReadStatus label="健康" updatedAt={health.dataUpdatedAt} fetching={health.isFetching} /></> : "尚无成功检测记录。"}<Button onClick={() => void health.refetch()}>重新检测</Button></div> : null}
     {overview.isError && data && <p role="alert">运行数据刷新失败，当前显示上次成功读取的数据。<ReadStatus label="运行数据" updatedAt={overview.dataUpdatedAt} fetching={overview.isFetching} /><Button onClick={() => void overview.refetch()}>重新读取</Button></p>}
     <QueryState loading={overview.isLoading} error={!data ? overview.error : null} onRetry={() => void overview.refetch()} />
     {repositories.isError && <p role="alert">项目选项读取失败，当前 URL 范围仍保留。<Button onClick={() => void repositories.refetch()}>重读项目选项</Button></p>}

@@ -23,14 +23,15 @@ for (const width of [1440, 1280, 768, 390, 320]) {
     const editor = page.getByRole("region", { name: "规则条目编辑" });
     const paths = page.getByRole("complementary", { name: "路径过滤" });
     await expect(editor).toBeVisible(); await expect(paths).toBeVisible();
-    const area = await page.getByRole("textbox", { name: "审核内容", exact: true }).boundingBox();
+    const area = await page.getByRole("textbox", { name: "评审内容", exact: true }).boundingBox();
     expect(area?.height).toBeGreaterThan(170);
     const main = await editor.boundingBox(), side = await paths.boundingBox();
+    expect(side?.y).toBeGreaterThan((main?.y ?? 0) + (main?.height ?? 0));
     if (width >= 1280) {
-      expect(Math.abs((main?.y ?? 0) - (side?.y ?? 0))).toBeLessThan(1);
-      expect(side?.x).toBeGreaterThan((main?.x ?? 0) + (main?.width ?? 0));
+      const preview = await page.getByRole("heading", { name: "规则生效预览" }).boundingBox();
+      expect(preview?.x).toBeGreaterThan((main?.x ?? 0) + (main?.width ?? 0));
       expect((await page.locator(".rules-context").boundingBox())?.height).toBeLessThan(110);
-    } else expect(side?.y).toBeGreaterThan((main?.y ?? 0) + (main?.height ?? 0));
+    }
     await expect(page.getByRole("button", { name: "上移规则 1" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "下移规则 1" })).toBeDisabled();
     await expect(page.getByRole("checkbox", { name: "同时保留 OCR 内置语言规则" })).toBeChecked();
@@ -72,7 +73,7 @@ test("排序和保存保留完整草稿，失败不重试，在途冻结范围",
   await page.getByRole("button", { name: "添加规则", exact: true }).click();
   const second = page.getByRole("article", { name: "规则 2", exact: true });
   await second.getByLabel("文件路径模式", { exact: true }).fill("src/**/*.ts");
-  await second.getByLabel("审核内容", { exact: true }).fill("合成规则：检查访问边界");
+  await second.getByLabel("评审内容", { exact: true }).fill("合成规则：检查访问边界");
   await second.getByRole("checkbox").uncheck();
   await second.getByRole("button", { name: "上移规则 2" }).click();
   await expect(page.getByRole("article", { name: "规则 1", exact: true }).getByLabel("文件路径模式", { exact: true })).toHaveValue("src/**/*.ts");
@@ -84,7 +85,7 @@ test("排序和保存保留完整草稿，失败不重试，在途冻结范围",
   release();
   await expect(page.getByRole("alert")).toContainText("合成配置冲突");
   expect(writes).toHaveLength(1);
-  await expect(page.getByRole("article", { name: "规则 1", exact: true }).getByLabel("审核内容", { exact: true })).toHaveValue("合成规则：检查访问边界");
+  await expect(page.getByRole("article", { name: "规则 1", exact: true }).getByLabel("评审内容", { exact: true })).toHaveValue("合成规则：检查访问边界");
   await page.getByRole("button", { name: "保存规则", exact: true }).click();
   await expect(page.getByText("审核规则已保存", { exact: true })).toBeVisible();
   expect(writes[1]).toMatchObject({ include: ["**/*.test.ts", "docs/**"], exclude: savedContent().exclude, rules: [{ path: "src/**/*.ts", rule: "合成规则：检查访问边界", merge_system_rule: false }, savedContent().rules[0]] });
@@ -112,7 +113,7 @@ test("展开辅助区只读，取消删除和恢复不写入，草稿禁止实�
   const writes: string[] = [];
   page.on("request", (request) => { if (!["GET", "HEAD"].includes(request.method())) writes.push(request.url()); });
   await page.goto("/settings?tab=rules", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "版本历史 · 最近 50 次变更", exact: true }).click();
+  await page.getByRole("button", { name: /^版本历史/ }).click();
   await expect(page.getByText("版本 #7", { exact: true })).toBeVisible();
   await page.getByText("查看版本内容", { exact: true }).click();
   await expect(page.locator(".rule-revision pre")).toContainText('"merge_system_rule": true');
@@ -120,9 +121,8 @@ test("展开辅助区只读，取消删除和恢复不写入，草稿禁止实�
   await page.getByRole("button", { name: "恢复", exact: true }).click();
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("button", { name: "删除配置", exact: true }).click();
-  await expect(page.getByLabel("审核内容", { exact: true })).toHaveValue(savedContent().rules[0].rule);
+  await expect(page.getByLabel("评审内容", { exact: true })).toHaveValue(savedContent().rules[0].rule);
   await page.getByLabel("额外纳入的路径", { exact: true }).fill("**/draft.ts");
-  await page.getByRole("button", { name: "规则预览与反馈", exact: true }).click();
   await page.getByLabel("仓库内文件路径", { exact: true }).fill("src/main.py");
   await expect(page.getByRole("button", { name: "检查命中规则", exact: true })).toBeDisabled();
   expect(writes).toEqual([]);

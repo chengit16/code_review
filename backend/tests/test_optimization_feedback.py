@@ -205,6 +205,7 @@ def test_scheme_b_tier2_automation_pipeline_and_idempotent_retry(
         "/api/feedback/config",
         headers=headers,
         json={
+            "expected_version": client.get("/api/feedback/config", headers=headers).json()["version"],
             "enabled": True,
             "gitlab_url": "https://gitlab.example.test",
             "gitlab_project_id": 77,
@@ -442,6 +443,7 @@ def test_local_platform_worktree_automation(
         "/api/feedback/config",
         headers=headers,
         json={
+            "expected_version": client.get("/api/feedback/config", headers=headers).json()["version"],
             "platform_enabled": True,
             "local_repo_path": str(repo_dir),
             "local_base_branch": "master",
@@ -666,6 +668,7 @@ def test_business_repository_feedback_reuses_connected_gitlab_project(
         "/api/feedback/config",
         headers=headers,
         json={
+            "expected_version": client.get("/api/feedback/config", headers=headers).json()["version"],
             "platform_enabled": True,
             "local_repo_path": "",
             "local_base_branch": "master",
@@ -692,3 +695,20 @@ def test_business_repository_feedback_reuses_connected_gitlab_project(
         },
     )
     assert blocked.status_code == 409
+
+def test_feedback_config_requires_current_read_version(client: TestClient, settings: Settings) -> None:
+    """无基线或过期表单不能用默认值覆盖服务端已保存配置。"""
+
+    headers = {"X-Admin-Token": settings.admin_token}
+    path = "/api/feedback/config"
+    version = client.get(path, headers=headers).json()["version"]
+    assert client.put(path, headers=headers, json={"local_base_branch": "other"}).status_code == 422
+    updated = client.put(path, headers=headers, json={
+        "expected_version": version, "local_base_branch": "stable",
+    })
+    assert updated.status_code == 200
+    stale = client.put(path, headers=headers, json={
+        "expected_version": version, "local_base_branch": "other",
+    })
+    assert stale.status_code == 409
+    assert client.get(path, headers=headers).json()["local_base_branch"] == "stable"

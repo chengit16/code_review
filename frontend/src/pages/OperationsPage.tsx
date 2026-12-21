@@ -1,11 +1,12 @@
 /** @description 管理员运行工作台；URL 定位四个视图，保留已访问表单，仅激活当前视图查询。 */
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Space, Tabs } from "antd";
+import { Space, Tabs } from "antd";
 import { RefreshCw } from "lucide-react";
 import { lazy, Suspense } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
+import { IconAction } from "../ui/IconAction";
 import { PageHeader } from "../ui/PageHeader";
 import { RouteButton } from "../ui/RouteButton";
 import { QueryState } from "../ui/QueryState";
@@ -42,7 +43,7 @@ export function OperationsPage({ token }: { /** 内存管理会话，服务端�
     <PageHeader title="运行监控" actions={
       <Space size="small">
         <RouteButton to="/config-history">配置历史</RouteButton>
-        <Button icon={<RefreshCw size={16} />} loading={fetching} onClick={() => void client.refetchQueries({ type: "active", predicate: (query) => currentQueries(query.queryKey) })}>刷新</Button>
+        <IconAction label="刷新当前视图" icon={<RefreshCw size={16} />} loading={fetching} onClick={() => void client.refetchQueries({ type: "active", predicate: (query) => currentQueries(query.queryKey) })} />
       </Space>
     } />
     <Tabs size="small" tabBarGutter={12} activeKey={active} destroyOnHidden={false} onChange={(key) => { const next = new URLSearchParams(params); next.set("tab", key); setParams(next); }} items={[

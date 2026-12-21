@@ -381,7 +381,7 @@ export function updateFeedbackConfig(
     model_profile_id: number | null;
     auto_draft_code: boolean;
     auto_create_mr: boolean;
-    expected_version?: number;
+    expected_version: number;
   },
 ): Promise<FeedbackAutomationConfig> {
   return apiRequest<FeedbackAutomationConfig>(token, "/api/feedback/config", {

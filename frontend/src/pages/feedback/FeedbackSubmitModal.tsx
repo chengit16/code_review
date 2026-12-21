@@ -18,6 +18,7 @@ import {
   type FeedbackPriority,
   type FeedbackTargetRepo,
 } from "../../api/feedback";
+import { confirmDiscard } from "../../ui/UnsavedChangesGuard";
 import { KIND_OPTIONS, MODULE_OPTIONS, PRIORITY_OPTIONS } from "./constants";
 
 interface UploadedDraft {
@@ -59,40 +60,42 @@ export function FeedbackSubmitModal({
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // 关闭时释放本地 ObjectURL，避免长会话内存累积。
+  const uploadRequest = useRef<AbortController | null>(null);
+  const previewUrls = useRef(new Set<string>());
+
   useEffect(() => {
-    if (open) return;
-    setUploads((prev) => {
-      prev.forEach((item) => URL.revokeObjectURL(item.previewUrl));
-      return [];
-    });
-    setTitle("");
-    setDescription("");
-    setTargetValue("platform");
-    setPriority("P2");
-    setKind("optimization");
-    setModule("评审任务");
-  }, [open]);
+    const urls = previewUrls.current;
+    return () => {
+      uploadRequest.current?.abort();
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, []);
 
   async function handleFiles(files: File[]) {
+    if (uploadRequest.current || submitting || files.length === 0) return;
     const remaining = 5 - uploads.length;
     if (remaining <= 0) {
       message.warning("最多上传 5 张截图");
       return;
     }
     const batch = files.slice(0, remaining);
+    const request = new AbortController();
+    uploadRequest.current = request;
     setUploading(true);
     try {
-      const created: UploadedDraft[] = [];
       for (const file of batch) {
-        const attachment = await uploadFeedbackAttachment(token, file);
-        created.push({ attachment, previewUrl: URL.createObjectURL(file) });
+        const attachment = await uploadFeedbackAttachment(token, file, request.signal);
+        if (request.signal.aborted) return;
+        const previewUrl = URL.createObjectURL(file);
+        previewUrls.current.add(previewUrl);
+        setUploads((prev) => [...prev, { attachment, previewUrl }]);
       }
-      setUploads((prev) => [...prev, ...created]);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : "上传截图失败");
+      if (!request.signal.aborted) message.error(error instanceof Error ? error.message : "上传截图失败");
     } finally {
-      setUploading(false);
+      uploadRequest.current = null;
+      if (!request.signal.aborted) setUploading(false);
     }
   }
 
@@ -114,14 +117,22 @@ export function FeedbackSubmitModal({
   });
 
   function removeUpload(index: number) {
-    setUploads((prev) => {
-      const target = prev[index];
-      if (target) URL.revokeObjectURL(target.previewUrl);
-      return prev.filter((_, idx) => idx !== index);
-    });
+    const target = uploads[index];
+    if (!target) return;
+    URL.revokeObjectURL(target.previewUrl);
+    previewUrls.current.delete(target.previewUrl);
+    setUploads((prev) => prev.filter((item) => item !== target));
+  }
+
+  function closeDraft() {
+    if (submitting) return;
+    if (!confirmDiscard(Boolean(title.trim() || description.trim() || uploads.length))) return;
+    uploadRequest.current?.abort();
+    onClose();
   }
 
   async function handleSubmit() {
+    if (uploadRequest.current || submitting) return;
     const cleanTitle = title.trim();
     const cleanDesc = description.trim();
     if (!cleanTitle || !cleanDesc) {
@@ -156,10 +167,10 @@ export function FeedbackSubmitModal({
       open={open}
       title="提交优化反馈"
       width={560}
-      onCancel={onClose}
+      onCancel={closeDraft}
       destroyOnHidden
       footer={[
-        <Button key="cancel" onClick={onClose} disabled={submitting}>取消</Button>,
+        <Button key="cancel" onClick={closeDraft} disabled={submitting}>取消</Button>,
         <Button
           key="submit"
           type="primary"

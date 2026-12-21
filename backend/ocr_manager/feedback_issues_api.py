@@ -94,7 +94,7 @@ class FeedbackConfigUpdateRequest(BaseModel):
     model_profile_id: int | None = Field(default=None, ge=1)
     auto_draft_code: bool = True
     auto_create_mr: bool = True
-    expected_version: int | None = Field(default=None, ge=1)
+    expected_version: int = Field(ge=1)
 
 
 def _require_admin_role(identity: dict[str, Any]) -> None:

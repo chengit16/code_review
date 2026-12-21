@@ -17,10 +17,11 @@ import {
   Row,
   Select,
   Space,
-  Statistic,
   Switch,
   Tag,
 } from "antd";
+import { SlidersHorizontal } from "lucide-react";
+import { useState } from "react";
 
 import {
   getShadowSettings,
@@ -71,6 +72,7 @@ function ShadowEditor({
   const baseline = toInput(value);
   const draft = useConfigurationDraft(baseline);
   const input = draft.value ?? baseline;
+  const [configOpen, setConfigOpen] = useState(false);
   const queryClient = useQueryClient();
 
   const save = useMutation({
@@ -105,83 +107,56 @@ function ShadowEditor({
         ? "全局影子配置已保存"
         : "当前配置已保存";
 
+  const showDetailedEditor = configOpen || input.auto_shadow_enabled || draft.dirty;
+  const budgetText = value.daily_shadow_token_limit > 0
+    ? `${value.daily_shadow_token_limit.toLocaleString("zh-CN")}${budgetPercent !== null ? ` (${budgetPercent}%)` : ""}`
+    : "不限额";
+
   return (
     <div className="agent-settings-stack">
-      <Row gutter={[12, 12]} align="stretch">
-        <Col xs={24} sm={8}>
-          <Card size="small" className="agent-kpi-card">
-            <Statistic
-              title="全量影子状态"
-              value={value.auto_shadow_enabled ? "已开启" : "未开启"}
-              suffix={
-                value.shadow_budget_exhausted ? (
-                  <Tag color="error">今日已熔断</Tag>
-                ) : (
-                  <Tag color={value.auto_shadow_enabled ? "blue" : "default"}>
-                    独立并发 {value.shadow_concurrency}
-                  </Tag>
-                )
-              }
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={8}>
-          <Card size="small" className="agent-kpi-card">
-            <Statistic
-              title="今日影子 Token 用量"
-              value={value.today_shadow_tokens}
-              suffix={
-                budgetPercent !== null ? (
-                  <Tag color={budgetPercent >= 90 ? "warning" : "default"}>{budgetPercent}%</Tag>
-                ) : (
-                  <Tag>不限额</Tag>
-                )
-              }
-            />
-          </Card>
-        </Col>
-        <Col xs={24} sm={8}>
-          <Card size="small" className="agent-kpi-card">
-            <Statistic
-              title="每日定时进化（北京时间）"
-              value={value.evolution_schedule_time}
-              suffix={
-                <Tag color={value.auto_publish_enabled ? "green" : "gold"}>
-                  {value.auto_publish_enabled ? "自动发布" : "仅生成草稿"}
-                </Tag>
-              }
-            />
-          </Card>
-        </Col>
-      </Row>
-
       <Form layout="vertical" disabled={save.isPending} onFinish={() => save.mutate()}>
-        {!input.auto_shadow_enabled ? (
-          <Card size="small" title="全量仓库自动影子双跑">
-            <div className="agent-settings-list-heading">
-              <span>当前未开启全量影子双跑，开启后可配置独立并发、模型分工、日预算熔断与每日定时进化。</span>
-              <Switch
-                id="shadow-auto-enabled"
-                aria-label="开启全量仓库自动影子双跑"
-                checked={input.auto_shadow_enabled}
-                onChange={(checked) => draft.setValue({ ...input, auto_shadow_enabled: checked })}
-              />
-            </div>
-          </Card>
-        ) : (
-        <div className="agent-shadow-grid">
+        <Card
+          size="small"
+          className="agent-shadow-overview-card"
+          title="全局影子与自动进化"
+          extra={<Tag color={input.auto_shadow_enabled ? "success" : "default"}>{input.auto_shadow_enabled ? "已开启" : "未开启"}</Tag>}
+        >
+          <div className="agent-shadow-toggle-row">
+            <label htmlFor="shadow-auto-enabled">全量仓库自动影子双跑</label>
+            <Switch
+              id="shadow-auto-enabled"
+              aria-label="开启全量仓库自动影子双跑"
+              checked={input.auto_shadow_enabled}
+              onChange={(checked) => draft.setValue({ ...input, auto_shadow_enabled: checked })}
+            />
+          </div>
+          <dl className="agent-shadow-kv-list">
+            <div><dt>独立并发</dt><dd>{value.shadow_concurrency}</dd></div>
+            <div><dt>今日影子 Token</dt><dd>{value.today_shadow_tokens.toLocaleString("zh-CN")}</dd></div>
+            <div><dt>每日预算</dt><dd>{value.shadow_budget_exhausted ? <Tag color="error">今日已熔断</Tag> : budgetText}</dd></div>
+            <div><dt>定时进化</dt><dd>{value.evolution_schedule_time} · 北京时间</dd></div>
+          </dl>
+          <div className="agent-shadow-card-foot">
+            <span className="agent-shadow-scope">全平台生效</span>
+            <Button
+              type="link"
+              size="small"
+              className="agent-shadow-adjust-btn"
+              icon={<SlidersHorizontal size={13} />}
+              iconPlacement="end"
+              aria-expanded={showDetailedEditor}
+              onClick={() => setConfigOpen((open) => !open)}
+            >
+              {showDetailedEditor && !input.auto_shadow_enabled && !draft.dirty ? "收起策略" : "调整策略"}
+            </Button>
+          </div>
+        </Card>
+
+        {showDetailedEditor && (
+        <div className="agent-shadow-grid agent-shadow-detail-panel">
           <Card size="small" title="全量并发双跑与模型分工">
             <Row gutter={12}>
-              <Col span={12}>
-                <Form.Item label="开启全量仓库自动影子双跑" htmlFor="shadow-auto-enabled">
-                  <Switch
-                    id="shadow-auto-enabled"
-                    checked={input.auto_shadow_enabled}
-                    onChange={(checked) => draft.setValue({ ...input, auto_shadow_enabled: checked })}
-                  />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
+              <Col span={24}>
                 <Form.Item label="影子独立并发上限（1–10）" htmlFor="shadow-concurrency">
                   <InputNumber
                     id="shadow-concurrency"
@@ -375,6 +350,7 @@ function ShadowEditor({
         </div>
         )}
 
+        {showDetailedEditor && (
         <footer className="agent-shadow-save-bar">
           <span className={`repository-footer-status${draft.dirty ? " is-dirty" : save.isSuccess ? " is-saved" : ""}`} role="status">
             <span className="repository-status-dot" aria-hidden="true" />
@@ -387,6 +363,7 @@ function ShadowEditor({
             </Button>
           </Space>
         </footer>
+        )}
       </Form>
 
       {save.error && (

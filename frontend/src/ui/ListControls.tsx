@@ -16,10 +16,18 @@ export function ListStatusNav({ value, labels, counts, onChange, disabled, label
   /** 写入确认或范围冻结时禁止变化。 */ disabled?: boolean;
   /** 导航的可访问名称。 */ label?: string;
 }) {
-  return <nav className="list-status-nav" aria-label={label}>{Object.entries(labels).map(([key, text]) => <Button
-    key={key} type={value === key ? "primary" : "text"} aria-pressed={value === key} disabled={disabled}
-    onClick={() => onChange(key)}>{text} <span className="list-status-count">{counts ? counts[key] ?? 0 : "—"}</span>
-  </Button>)}</nav>;
+  return <nav className="list-status-nav" aria-label={label}>{Object.entries(labels).map(([key, text]) => {
+    const active = value === key;
+    return <Button
+      key={key}
+      type="text"
+      className={`list-status-nav-btn${active ? " is-active" : ""}`}
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={() => onChange(key)}
+    >{text} <span className="list-status-count">{counts ? counts[key] ?? 0 : "—"}</span>
+    </Button>;
+  })}</nav>;
 }
 
 /** 筛选使用占位和选项表达含义，保留辅助技术名称；隐藏字段仅用于当前表单提交。 */
@@ -31,19 +39,32 @@ export function ListSelect({ label, value, onValueChange, options, name, require
   </div>;
 }
 
-/** 文本输入只在提交后参与查询；URL 更新时由调用方 key 重建草稿。 */
-export function ListSearch({ label, value, onSearch, disabled, placeholder }: {
+/** 文本输入只在提交后参与查询；开启 compact 时为一体化即时筛选输入框（无外挂按钮）。 */
+export function ListSearch({ label, value, onSearch, disabled, placeholder, compact = false }: {
   /** 搜索可访问名称；没有单独占位提示时也用于输入提示。 */ label: string;
   /** 已生效的 URL 查询值。 */ value: string;
   /** 提交裁剪后的搜索条件。 */ onSearch: (value: string) => void;
   /** 确认期间锁定输入。 */ disabled?: boolean;
   /** 搜索范围提示。 */ placeholder?: string;
+  /** 紧凑一体化模式：隐藏独立搜索按钮，支持一键清空与即时更新。 */ compact?: boolean;
 }) {
   const [draft, setDraft] = useState(value);
-  return <form className="list-search" onSubmit={(event) => { event.preventDefault(); onSearch(draft.trim()); }}>
-    <Input aria-label={label} value={draft} maxLength={200} placeholder={placeholder ?? label} prefix={<Search size={15} aria-hidden="true" />}
-      disabled={disabled} onChange={(event) => setDraft(event.target.value)} />
-    <Button htmlType="submit" disabled={disabled}>搜索</Button>
+  return <form className={compact ? "list-search list-search-compact" : "list-search"} onSubmit={(event) => { event.preventDefault(); onSearch(draft.trim()); }}>
+    <Input
+      aria-label={label}
+      value={draft}
+      maxLength={200}
+      allowClear={compact}
+      placeholder={placeholder ?? label}
+      prefix={<Search size={15} aria-hidden="true" />}
+      disabled={disabled}
+      onChange={(event) => {
+        const next = event.target.value;
+        setDraft(next);
+        if (compact) onSearch(next.trim());
+      }}
+    />
+    {!compact && <Button htmlType="submit" disabled={disabled}>搜索</Button>}
   </form>;
 }
 

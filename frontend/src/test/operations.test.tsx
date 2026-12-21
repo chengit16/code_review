@@ -48,7 +48,7 @@ it("切换分区与当前视图刷新不清空并发草稿，隐藏配置查询�
   expect(calls.filter((url) => url.endsWith("worker-scheduler/config"))).toHaveLength(count);
   await user.click(screen.getByRole("tab", { name: "运行与并发" }));
   expect(await screen.findByRole("spinbutton", { name: "模型任务并发上限（1～10）" })).toHaveValue(7);
-  await user.click(screen.getByRole("button", { name: "刷新" }));
+  await user.click(screen.getByRole("button", { name: "刷新当前视图" }));
   await waitFor(() => expect(capacity).toHaveValue(7));
 });
 
@@ -68,7 +68,8 @@ it("旧版未返回原始执行状态时不挪用有效结论或显示假零", a
   const { execution_jobs: _, ...old } = snapshot;
   void _;
   page("/operations?tab=invalid", old);
-  await screen.findByText(/历史评审待关注 5 项/);
+  await screen.findByText("5", { selector: ".operations-number" });
+  expect(screen.getByText("历史待关注评审")).toBeVisible();
   expect(screen.getByRole("tab", { name: "运行与并发" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getAllByText("未知", { selector: ".operations-number" })).toHaveLength(2);
 });

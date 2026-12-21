@@ -40,7 +40,7 @@ it("认证方式失败时不展示可切换的默认关闭控件，恢复后才�
 
 it("取消认证切换不写入，受控复选框保持服务端状态", async () => {
   const { writes } = mount(<UsersPage token="" />, {
-    "/api/auth/mode": { users_enabled: false }, "/api/auth/users": [],
+    "/api/auth/mode": { users_enabled: false }, "/api/auth/users": [{ id: 1, username: "admin-fixture", role: "admin", enabled: 1 }],
   });
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const checkbox = await screen.findByRole("checkbox", { name: "启用多人账号登录" });
@@ -59,7 +59,7 @@ it("认证切换响应未返回时锁定控件，失败后保留原状态且不�
       writes.push(String(init.body));
       return new Promise<Response>((resolve) => { finish = resolve; });
     }
-    return new Response(JSON.stringify(String(input) === "/api/auth/mode" ? { users_enabled: false } : []));
+    return new Response(JSON.stringify(String(input) === "/api/auth/mode" ? { users_enabled: false } : String(input) === "/api/auth/users" ? [{ id: 1, username: "admin-fixture", role: "admin", enabled: 1 }] : []));
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<DesignProvider><QueryClientProvider client={client}><MemoryRouter><UsersPage token="" /></MemoryRouter></QueryClientProvider></DesignProvider>);

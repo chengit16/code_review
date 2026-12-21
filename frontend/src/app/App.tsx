@@ -82,10 +82,10 @@ export function isNavItemActive(to: string, pathname: string): boolean {
   if (to === "/") return pathname === "/";
   if (to === "/jobs") {
     return pathname === "/jobs" || pathname.startsWith("/jobs/")
-      || pathname === "/findings" || pathname === "/issues" || pathname === "/premerge";
+      || pathname === "/findings" || pathname === "/issues" || pathname === "/events" || pathname === "/premerge";
   }
   if (to === "/repositories") return pathname === "/repositories" || pathname === "/onboarding";
-  if (to === "/operations") return pathname === "/operations" || pathname === "/events" || pathname === "/config-history";
+  if (to === "/operations") return pathname === "/operations" || pathname === "/config-history";
   if (to === "/settings") return pathname === "/settings" || pathname === "/users";
   return pathname === to;
 }
@@ -162,13 +162,21 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
     document.getElementById("main-content")?.focus();
   }, [location.pathname]);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    const desktop = window.matchMedia("(min-width: 921px)");
+    const closeOnDesktop = () => { if (desktop.matches) setMenuOpen(false); };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, [menuOpen]);
+
   useLayoutEffect(() => {
     if (menuOpen) sidebarClose.current?.focus();
   }, [menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
-    const focusable = Array.from(sidebar.current?.querySelectorAll<HTMLElement>("button, a[href]") ?? []);
+    const focusable = Array.from(sidebar.current?.querySelectorAll<HTMLElement>("button, a[href]") ?? []).filter((node) => node.getClientRects().length > 0 && !node.matches(":disabled, [tabindex='-1']"));
     function closeOnEscape(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setMenuOpen(false);
@@ -216,8 +224,8 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
 
   return (
     <div className={`app-shell${showCollapsed ? " is-collapsed" : ""}`}>
-      <header className="mobile-topbar"><Brand /><button ref={menuButton} className="icon-button" type="button" aria-label="打开导航" aria-expanded={menuOpen} aria-controls="sidebar-navigation" onClick={() => setMenuOpen(true)}><Menu size={21} /></button></header>
-      {menuOpen && <button className="navigation-backdrop" type="button" aria-label="关闭导航" onClick={() => { setMenuOpen(false); menuButton.current?.focus(); }} />}
+      <header className="mobile-topbar"><Brand /><button ref={menuButton} className="icon-button" tabIndex={menuOpen ? -1 : 0} type="button" aria-label="打开导航" aria-expanded={menuOpen} aria-controls="sidebar-navigation" onClick={() => setMenuOpen(true)}><Menu size={21} /></button></header>
+      {menuOpen && <button className="navigation-backdrop" type="button" tabIndex={-1} aria-label="关闭导航" onClick={() => { setMenuOpen(false); menuButton.current?.focus(); }} />}
         <aside ref={sidebar} id="sidebar-navigation" className={`sidebar${menuOpen ? " is-open" : ""}${showCollapsed ? " is-collapsed" : ""}`}>
           <div className="sidebar-heading">
             <Brand collapsed={showCollapsed} />
@@ -243,7 +251,7 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
             {authMode !== "dev" && <button type="button" className="icon-button" onClick={onLogout} aria-label="退出管理台" title="退出管理台"><LogOut size={16} /></button>}
           </div>
         </aside>
-        <main id="main-content" className="main-area" tabIndex={-1}>
+        <main id="main-content" className="main-area" tabIndex={-1} inert={menuOpen}>
           <PageErrorBoundary key={location.pathname}><Suspense fallback={<div className="page" role="status">正在加载页面…</div>}><Routes>
             <Route path="/" element={<OverviewPage token={token} canEdit={role === "admin"} />} />
             <Route path="/repositories" element={role === "admin" ? <RepositoriesPage token={token} /> : <Navigate to="/" replace />} />
@@ -276,6 +284,9 @@ export function Workspace({ token, role, username, authMode, worker, reconnectin
 /** 管理台入口；退出时清除敏感查询缓存。 */
 export function App() {
   const [token, setToken] = useState("");
+  const [signedOut, setSignedOut] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
   const [router] = useState(() => createBrowserRouter([{ path: "*", element: <WorkspaceRoute /> }]));
   const queryClient = useQueryClient();
   const access = useQuery({
@@ -292,7 +303,7 @@ export function App() {
     queryKey: ["auth-me", token],
     queryFn: () => apiRequest<{ id: number | null; username: string; role: "admin" | "reviewer" | "reader" }>(token, "/api/auth/me"),
     // 账号模式首次加载即携带同源 HttpOnly Cookie 探测已登录会话，刷新或改 URL 无需重登。
-    enabled: Boolean(access.data) && (isDevMode || isUsersMode || Boolean(token)),
+    enabled: !signedOut && Boolean(access.data) && (isDevMode || isUsersMode || Boolean(token)),
     // 只有非 401 的临时网络/网关抖动才短重试；401 说明会话失效，立刻退回登录页。
     retry: (failureCount, error) => !isUnauthorizedError(error) && failureCount < 2,
     retryDelay: 800,
@@ -306,30 +317,41 @@ export function App() {
     <p className="access-copy">本地服务暂不可用，请确认服务已启动后重试。</p>
     <button className="button button-primary" type="button" onClick={() => void access.refetch()}><RefreshCw size={17} />重新连接</button>
   </div></div>;
+  if (loggingOut) return <div className="access-screen"><p className="query-state" role="status">正在退出管理台…</p></div>;
   const sessionExpired = isUnauthorizedError(identity.error);
   const needsAccess = !isDevMode && (
     isUsersMode
       ? (sessionExpired || (!identity.isLoading && !identity.data))
       : (!token || sessionExpired || (identity.isError && !identity.data))
   );
-  if (needsAccess) return <AccessScreen mode={isUsersMode ? "users" : "admin"} ldapEnabled={Boolean(access.data?.ldap_enabled)} onAccess={setToken} />;
+  if (needsAccess || (signedOut && !isDevMode)) return <AccessScreen
+    mode={isUsersMode ? "users" : "admin"} ldapEnabled={Boolean(access.data?.ldap_enabled)}
+    onAccess={(nextToken) => { setToken(nextToken); setSignedOut(false); }} />;
   if (identity.isLoading && !identity.data) return <div className="access-screen"><p className="query-state">正在验证管理会话…</p></div>;
 
   const reconnecting = access.isError || (identity.isError && !sessionExpired);
 
-  function handleLogout() {
-    if (!window.dispatchEvent(new Event("workspace-before-logout", { cancelable: true }))) return;
-    if (isUsersMode || token.startsWith("session:")) {
-      void apiRequest(token, "/api/auth/logout", { method: "POST" })
-        .catch(() => undefined)
-        .finally(() => {
-          queryClient.clear();
-          setToken("");
-        });
-      return;
+  async function handleLogout() {
+    if (loggingOut || !window.dispatchEvent(new Event("workspace-before-logout", { cancelable: true }))) return;
+    setLoggingOut(true);
+    setLogoutError("");
+    try {
+      if (isUsersMode || token.startsWith("session:")) {
+        try {
+          await apiRequest(token, "/api/auth/logout", { method: "POST" });
+        } catch (error) {
+          if (!isUnauthorizedError(error)) throw error;
+        }
+      }
+      setSignedOut(true);
+      setToken("");
+      queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== "access-health" });
+      queryClient.getMutationCache().clear();
+    } catch {
+      setLogoutError("退出失败，请重试。");
+    } finally {
+      setLoggingOut(false);
     }
-    queryClient.clear();
-    setToken("");
   }
 
   return <WorkspaceSession.Provider value={{
@@ -340,5 +362,5 @@ export function App() {
     worker: access.data?.worker ?? "running",
     reconnecting,
     onLogout: handleLogout,
-  }}><RouterProvider router={router} /></WorkspaceSession.Provider>;
+  }}>{logoutError && <p className="form-error logout-error" role="alert">{logoutError}</p>}<RouterProvider router={router} /></WorkspaceSession.Provider>;
 }

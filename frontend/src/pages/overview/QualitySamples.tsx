@@ -1,7 +1,7 @@
 /** @description 首页质量样本抽屉；地址栏保存条件，按需查询，关闭取消请求，不提供写反馈动作。 */
 import { useQuery } from "@tanstack/react-query";
 import { Button, Drawer, Select } from "antd";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { getQualityFindings } from "../../api/effectiveness";
 import type { ReviewQuality } from "../../api/effectiveness";
@@ -21,6 +21,8 @@ export function QualitySamples({ token, days, repositoryId, repositories, catego
   /** 总览范围内的类别，用于按类查看样本。 */ categories?: ReviewQuality["categories"];
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const state = { reviewBack: location.pathname + location.search };
   const [params, setParams] = useSearchParams();
   const isOpen = params.get("sample_open") === "1";
   const page = Math.max(1, Number(params.get("sample_page")) || 1);
@@ -64,8 +66,8 @@ export function QualitySamples({ token, days, repositoryId, repositories, catego
         options={[{ value: "", label: "全部类别" }, ...Array.from(categoryNames, (name) => ({ value: name, label: formatCategory(name) }))]} /></div>}
       <div><Select aria-label="样本严重级别" value={severity} onChange={(value) => change("sample_severity", value === "all" ? "" : value)} options={[{ value: "all", label: "全部级别" }, ...["critical", "high", "medium", "low", "unclassified"].map((value) => ({ value, label: value === "unclassified" ? "未分级" : formatSeverity(value) }))]} /></div><Button onClick={clear}>清除样本筛选</Button></div>
     <QueryState loading={samples.isLoading} error={samples.error} onRetry={() => void samples.refetch()} />
-    {samples.data && <><p role="status">共 {samples.data.total} 条发现{samples.isFetching ? "，正在刷新" : ""}</p><ListTable onOpenRow={(item) => navigate(`/jobs/${item.job_id}#job-result`)} rowLabel={(item) => `查看发现 ${item.finding_id} 的任务`} rowKey="finding_id" dataSource={samples.data.items} loading={samples.isFetching} pagination={{ current: page, pageSize: 10, total: samples.data.total, showSizeChanger: false, onChange: (value) => change("sample_page", String(value)) }} scroll={{ x: 800 }} locale={{ emptyText: "当前条件没有发现样本" }} columns={[
-      { title: "发现 / 来源", key: "finding", render: (_, item) => <><p><Link aria-label={`查看任务 #${item.job_id}`} to={`/jobs/${item.job_id}#job-result`}>{item.excerpt}</Link></p><small>{item.path}</small><p><code>{item.finding_id}</code></p><small>{item.repository_name} · 第 {item.source_attempt} 次 · 版本 {item.revision}</small></> },
+    {samples.data && <><p role="status">共 {samples.data.total} 条发现{samples.isFetching ? "，正在刷新" : ""}</p><ListTable onOpenRow={(item) => navigate(`/jobs/${item.job_id}?finding_id=${encodeURIComponent(item.finding_id)}#job-result`, { state })} rowLabel={(item) => `查看发现 ${item.finding_id} 的任务`} rowKey="finding_id" dataSource={samples.data.items} loading={samples.isFetching} pagination={{ current: page, pageSize: 10, total: samples.data.total, showSizeChanger: false, onChange: (value) => change("sample_page", String(value)) }} scroll={{ x: 800 }} locale={{ emptyText: "当前条件没有发现样本" }} columns={[
+      { title: "发现 / 来源", key: "finding", render: (_, item) => <><p><Link aria-label={`查看任务 #${item.job_id}`} to={`/jobs/${item.job_id}?finding_id=${encodeURIComponent(item.finding_id)}#job-result`} state={state}>{item.excerpt}</Link></p><small>{item.path}</small><p><code>{item.finding_id}</code></p><small>{item.repository_name} · 第 {item.source_attempt} 次 · 版本 {item.revision}</small></> },
       { title: "类别 / 级别", key: "category", width: 130, render: (_, item) => <>{formatCategory(item.category)} / {item.severity === "unclassified" ? "未分级" : formatSeverity(item.severity)}</> },
       { title: "价值反馈", key: "feedback", width: 100, render: (_, item) => item.feedback === "unmarked" ? "未反馈" : feedbackSeries.find((series) => series.feedback === item.feedback)?.label },
 

@@ -1,14 +1,16 @@
 /** @description 飞书机器人作为独立通知通道，可被多个 GitLab 仓库共享。 */
 
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Card, Checkbox, Divider, Input, Tag } from "antd";
-import { Plus, Save, X } from "lucide-react";
+import { Grid, Dropdown, Button, Card, Checkbox, Divider, Input, Tag } from "antd";
+import { Ellipsis, Plus, Save, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
 import { apiRequest } from "../api/client";
 import type { NotificationTarget, NotificationTargetInput, Repository } from "../api/types";
 import { ConnectionChecks, ConnectionCheckStatus } from "../ui/ConnectionChecks";
+import { ListTable } from "../ui/ListTable";
 import { ConfigurationCards } from "../ui/ConfigurationCards";
 import { ListSearch, ListStatusNav } from "../ui/ListControls";
 import { Modal } from "../ui/Modal";
@@ -30,9 +32,10 @@ interface TargetForm {
 const emptyForm: TargetForm = { name: "", webhookUrl: "", signingSecret: "", clearSigning: false };
 
 /** 维护通知通道及连接测试；服务端负责配置写入权限校验。 */
-export function FeishuHooksPage({ token, embedded = false }: {
+export function FeishuHooksPage({ token, embedded = false, actionsHost }: {
   /** 内存中的管理口令。 */ token: string;
   /** 嵌入系统设置时使用二级标题和内容布局。 */ embedded?: boolean;
+  /** 嵌入页头提供新增入口位置。 */ actionsHost?: HTMLElement | null;
 }) {
   const queryClient = useQueryClient();
   const targets = useQuery({ queryKey: ["notification-targets"], queryFn: () => apiRequest<NotificationTarget[]>(token, "/api/notification-targets") });
@@ -106,24 +109,54 @@ export function FeishuHooksPage({ token, embedded = false }: {
     (item) => item.has_signing_secret ? "signed" : "unsigned",
     "feishu_",
   );
+  const wide = Grid.useBreakpoint().lg;
   const addButton = <Button type="primary" icon={<Plus size={17} />} onClick={beginAdd}>新增飞书配置</Button>;
 
   return <div className={embedded ? "settings-content" : "page"}>
     {!embedded && <PageHeader headingLevel={1} title="飞书配置" actions={addButton} />}
+    {embedded && actionsHost && createPortal(addButton, actionsHost)}
     <UnsavedChangesGuard dirty={dirty} />
     {feedback && <p className="form-success" role="status">{feedback}</p>}
     {remove.error && <p className="form-error" role="alert">{remove.error.message}</p>}
     <QueryState loading={targets.isLoading} error={targets.error} onRetry={() => void targets.refetch()} />
     <ReadFeedback name="关联仓库" loading={repositories.isPending} error={repositories.error} onRetry={() => void repositories.refetch()} />
-    <section className="configuration-catalog" aria-label="飞书通道配置">
+    <section className="configuration-catalog list-surface configuration-table-card" aria-label="飞书通道配置">
       <div className="configuration-toolbar">
         <ListStatusNav value={list.status} labels={{ all: "全部", signed: "已配签名", unsigned: "未配签名" }} counts={list.counts} onChange={(value) => list.update("status", value)} />
         <div className="configuration-toolbar-right">
-          <ListSearch key={list.q} label="搜索通道" placeholder="搜索通道名或关联项目" value={list.q} onSearch={(value) => list.update("q", value)} />
-          {embedded && addButton}
+          <ListSearch compact key={list.q} label="搜索通道" placeholder="通道名称或关联项目" value={list.q} onSearch={(value) => list.update("q", value)} />
         </div>
       </div>
-      <ConfigurationCards label="飞书通道列表" list={list} loading={targets.isFetching} failed={Boolean(targets.error)} emptyText={list.q ? "没有匹配的飞书通道" : "暂无飞书配置"} renderItem={(target) => {
+      {wide ? <section aria-label="飞书通道列表"><ListTable<NotificationTarget> rowKey="id" size="small" dataSource={list.filtered ?? []} loading={targets.isFetching} pagination={list.pagination}
+        scroll={{ x: 640 }} locale={{ emptyText: targets.error ? "无法读取飞书通道" : list.q ? "没有匹配的飞书通道" : "暂无飞书配置" }}
+        columns={[
+          { title: "飞书通道", key: "name", render: (_, target) => <strong>{target.name}</strong> },
+          { title: "签名", key: "signing", width: 120, render: (_, target) => target.has_signing_secret
+            ? <span className="feishu-sign-dot">已配签名</span>
+            : <Tag color="warning">未配签名</Tag> },
+          { title: "关联项目", key: "projects", render: (_, target) => {
+            if (!repositories.isSuccess) return <span className="scope-muted-text">关联项目待确认</span>;
+            const linked = repositories.data.filter((repo) => repo.feishu_target_id === target.id);
+            if (!linked.length) return <span className="scope-muted-text">尚未关联项目</span>;
+            if (linked.length === 1) {
+              return <div className="feishu-projects-cell">
+                <span className="feishu-projects-count">1 个项目 ›</span>
+                <span className="feishu-projects-names">{linked[0].name}</span>
+              </div>;
+            }
+            return <details className="feishu-projects-details"><summary className="feishu-projects-count">{linked.length} 个项目 ›</summary><ul>{linked.map((repo) => <li key={repo.id}>{repo.name}</li>)}</ul></details>;
+          } },
+          { title: "最近连接测试", key: "status", width: 156, render: (_, target) => <ConnectionCheckStatus token={token} kind="feishu" notificationTargetId={target.id} dotUntested /> },
+          { title: "操作", key: "actions", width: 176, render: (_, target) => <div className="row-actions catalog-actions">
+            <ConnectionChecks compact hideStatus buttonType="link" buttonLabel="测试通知" token={token} kinds={["feishu"]} notificationTargetId={target.id} targetLabel={target.name} />
+            <Button type="link" size="small" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button>
+            <Dropdown trigger={["click"]} menu={{ items: [{ key: "delete", label: "删除", danger: true, disabled: remove.isPending }], onClick: () => deleteTarget(target) }}>
+              <Button type="text" size="small" icon={<Ellipsis size={16} />} aria-label={`${target.name} 更多操作`} />
+            </Dropdown>
+          </div> },
+        ]} />
+        <p className="feishu-table-footer">测试通知会向选定的飞书群发送消息，发送前请核对目标通道。</p>
+      </section> : <ConfigurationCards label="飞书通道列表" list={list} loading={targets.isFetching} failed={Boolean(targets.error)} emptyText={list.q ? "没有匹配的飞书通道" : "暂无飞书配置"} renderItem={(target) => {
         const linked = repositories.data?.filter((item) => item.feishu_target_id === target.id) ?? [];
         return <Card key={target.id} className="configuration-item-card" size="small"><article aria-label={`飞书通道 ${target.name}`}>
           <header className="configuration-card-heading">
@@ -150,7 +183,7 @@ export function FeishuHooksPage({ token, embedded = false }: {
           </div>
           <footer className="configuration-card-footer configuration-card-footer-models">
             <div className="configuration-card-footer-left">
-              <ConnectionChecks compact hideStatus buttonLabel="测试通知" token={token} kinds={["feishu"]} notificationTargetId={target.id} />
+              <ConnectionChecks compact hideStatus buttonLabel="测试通知" token={token} kinds={["feishu"]} notificationTargetId={target.id} targetLabel={target.name} />
             </div>
             <div className="configuration-card-actions">
               <Button type="link" aria-label={`编辑 ${target.name}`} onClick={() => beginEdit(target)}>编辑</Button>
@@ -159,7 +192,7 @@ export function FeishuHooksPage({ token, embedded = false }: {
             </div>
           </footer>
         </article></Card>;
-      }} />
+      }} />}
     </section>
     {open && <Modal titleId="target-title" onClose={closeEditor}>
       <div className="modal-heading"><h2 id="target-title">{editing ? `编辑 ${editing.name}` : "新增飞书配置"}</h2><button className="icon-button" type="button" title="关闭" aria-label="关闭" onClick={closeEditor}><X size={19} /></button></div>

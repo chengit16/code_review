@@ -1,9 +1,10 @@
 /** @description 评审任务页的 MR 补触发与按合并时间补审入口；Worker 负责确认合并状态和生成任务。 */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Input, Tabs } from "antd";
+import { Button, Input, Select, Tabs } from "antd";
 import { GitPullRequest, Search } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { createPortal } from "react-dom";
 import type { FormEvent } from "react";
 
 import { enqueueMrBackfill, listMrBackfills } from "../api/events";
@@ -13,13 +14,18 @@ import type { Repository } from "../api/types";
 import { ListExcerpt, ListTime } from "../ui/ListControls";
 import { ListTable } from "../ui/ListTable";
 import { QueryState } from "../ui/QueryState";
-import { SelectField } from "../ui/SelectField";
 
 interface MrTriggerProps {
   /** 内存中的管理口令。 */
   token: string;
   /** 管理员可选择的仓库，禁用仓库不会参与补触发。 */
   repositories: Repository[];
+}
+
+interface MrDrawerForm {
+  /** 唯一表单 ID，使固定页脚可提交当前页签。 */ formId: string;
+  /** 仅活动页签可写入抽屉页脚。 */ footer: HTMLElement | null;
+  /** 关闭抽屉，不提交表单。 */ onCancel: () => void;
 }
 
 function localDateTime(date: Date) {
@@ -33,25 +39,27 @@ function toUtc(value: string) {
 }
 
 /** 按仓库和 MR IID 补建漏失的合并事件，由 Worker 复核后生成评审任务。 */
-export function MrBatchEnqueue({ token, repositories }: MrTriggerProps) {
+export function MrBatchEnqueue({ token, repositories, disabled = false, formId, footer, onCancel }: MrTriggerProps & MrDrawerForm & { disabled?: boolean }) {
   const [repository, setRepository] = useState("");
   const [mrIids, setMrIids] = useState("");
   const client = useQueryClient();
   const enabledRepositories = repositories.filter((item) => Boolean(item.enabled));
+  const ids = mrIids.trim().split(/[\s,，]+/).filter(Boolean).map(Number);
+  const valid = ids.length > 0 && ids.every((id) => Number.isSafeInteger(id) && id > 0);
   const enqueue = useMutation({
-    mutationFn: () => enqueueMergedMrs(token, repository, mrIids.split(/[\s,，]+/).filter(Boolean).map(Number)),
+    mutationFn: () => enqueueMergedMrs(token, repository, ids),
     onSuccess: () => void client.invalidateQueries({ queryKey: ["jobs"] }),
   });
 
-  return <section className="task-command-bar" aria-labelledby="batch-enqueue-title"><h2 id="batch-enqueue-title">按 MR 编号补触发</h2><form onSubmit={(event) => { event.preventDefault(); enqueue.mutate(); }}>
-    <SelectField label="仓库" value={repository} onValueChange={setRepository} placeholder="选择仓库" required options={enabledRepositories.map((item) => ({ value: String(item.id), label: item.name }))} />
-    <label>MR IID<input value={mrIids} onChange={(event) => setMrIids(event.target.value)} placeholder="7, 8, 9" required /></label>
-    <button className="button button-secondary" disabled={enqueue.isPending || !repository}><GitPullRequest size={16} />补触发 MR</button>
-  </form>{enqueue.error && <p className="form-error" role="alert">{enqueue.error.message}</p>}{enqueue.data && <ul aria-live="polite">{enqueue.data.map((item) => <li key={item.id}>MR !{item.id}：{item.status === "queued" ? "已加入队列" : "重复或无法补触发"}</li>)}</ul>}</section>;
+  return <section className="mr-number-form"><form id={formId} onSubmit={(event) => { event.preventDefault(); if (!disabled && !enqueue.isPending && repository && valid) enqueue.mutate(); }}>
+    <label>仓库<Select virtual={false} aria-label="仓库" value={repository || undefined} onChange={setRepository} placeholder="选择仓库" disabled={disabled || enqueue.isPending} options={enabledRepositories.map((item) => ({ value: String(item.id), label: item.name }))} /></label>
+    <label>MR 编号<Input value={mrIids} onChange={(event) => setMrIids(event.target.value)} placeholder="7, 8, 9" disabled={disabled || enqueue.isPending} required /></label>
+    <p className="form-note">可输入多个正整数编号，以逗号或空格分隔。</p>
+  </form>{footer && createPortal(<><Button onClick={onCancel} disabled={enqueue.isPending}>取消</Button><Button type="primary" htmlType="submit" form={formId} icon={<GitPullRequest size={16} />} loading={enqueue.isPending} disabled={disabled || !repository || !valid}>补触发 MR</Button></>, footer)}{enqueue.error && <p className="form-error" role="alert">{enqueue.error.message}</p>}{enqueue.data && <ul aria-live="polite">{enqueue.data.map((item) => <li key={item.id}>MR !{item.id}：{item.status === "queued" ? "已加入队列" : "重复或无法补触发"}</li>)}</ul>}</section>;
 }
 
 /** 按合并时间范围提交补审扫描申请；实际 GitLab 扫描与事件创建由 Worker 异步执行。 */
-function MrTimeBackfill({ token, repositories }: MrTriggerProps) {
+function MrTimeBackfill({ token, repositories, disabled = false, formId, footer, onCancel }: MrTriggerProps & MrDrawerForm & { disabled?: boolean }) {
   const [repositoryId, setRepositoryId] = useState(repositories[0] ? String(repositories[0].id) : "");
   const [since, setSince] = useState(() => localDateTime(new Date(Date.now() - 7 * 86400000)));
   const [until, setUntil] = useState(() => localDateTime(new Date()));
@@ -82,6 +90,7 @@ function MrTimeBackfill({ token, repositories }: MrTriggerProps) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (disabled || create.isPending) return;
     setLocalError("");
     if (!repositoryId) {
       setLocalError("请先选择一个已接入项目");
@@ -110,16 +119,15 @@ function MrTimeBackfill({ token, repositories }: MrTriggerProps) {
     <section className="section event-backfill-card">
       <div className="section-head"><h3>按合并时间补审 MR</h3><span>每次最多 31 天</span></div>
       <p className="form-note">系统会在后台扫描指定项目的已合并 MR 并创建事件；扫描完成不代表对应评审任务已完成。</p>
-      <form className="mr-backfill-drawer-form" onSubmit={submit}>
-        <fieldset className="configuration-fields" disabled={create.isPending}>
-          <SelectField label="项目" value={repositoryId} onValueChange={setRepositoryId}
+      <form id={formId} className="mr-backfill-drawer-form" onSubmit={submit}>
+        <fieldset className="configuration-fields" disabled={disabled || create.isPending}>
+          <label>项目<Select virtual={false} aria-label="项目" value={repositoryId || undefined} onChange={setRepositoryId}
             options={repositories.map((item) => ({ value: String(item.id), label: item.name }))}
-            placeholder="选择项目" required disabled={create.isPending || !repositories.length} />
+            placeholder="选择项目" disabled={disabled || create.isPending || !repositories.length} /></label>
           <label>起始时间<Input type="datetime-local" value={since} onChange={(event) => setSince(event.target.value)} required /></label>
           <label>结束时间<Input type="datetime-local" value={until} onChange={(event) => setUntil(event.target.value)} required /></label>
-          <Button type="primary" htmlType="submit" disabled={create.isPending || !repositories.length} icon={<Search size={15} />}>{create.isPending ? "提交中…" : "创建补审申请"}</Button>
         </fieldset>
-      </form>
+      </form>{footer && createPortal(<><Button onClick={onCancel} disabled={create.isPending}>取消</Button><Button type="primary" htmlType="submit" form={formId} disabled={disabled || create.isPending || !repositories.length || !repositoryId} icon={<Search size={15} />}>{create.isPending ? "提交中…" : "创建补审申请"}</Button></>, footer)}
       {(localError || create.error) && <p className="form-error" role="alert">{localError || create.error?.message}</p>}
       {create.data && <p className="form-success" role="status">补审申请 #{create.data.id} 已排队；扫描完成后可在事件与任务列表查看。</p>}
     </section>
@@ -137,19 +145,24 @@ function MrTimeBackfill({ token, repositories }: MrTriggerProps) {
 }
 
 /** 统一收纳按 MR 编号与按合并时间范围两套补审入口。 */
-export function MrTriggerDrawerContent({ token, repositories, disabled }: MrTriggerProps & {
+export function MrTriggerDrawerContent({ token, repositories, disabled, canTriggerByNumber, onCancel }: MrTriggerProps & {
   /** 批量操作或仓库列表未就绪时冻结表单。 */ disabled: boolean;
+  /** 按编号创建事件是管理员操作。 */ canTriggerByNumber: boolean;
+  /** 关闭抽屉。 */ onCancel: () => void;
 }) {
-  return <Tabs size="small" items={[
-    {
+  const [footer, setFooter] = useState<HTMLDivElement | null>(null);
+  const [active, setActive] = useState(canTriggerByNumber ? "by-iid" : "by-range");
+  const formId = useId();
+  return <div className="mr-trigger-drawer-layout"><Tabs size="small" activeKey={active} onChange={setActive} items={[
+    ...(canTriggerByNumber ? [{
       key: "by-iid",
       label: "按 MR 编号",
-      children: <fieldset className="configuration-fields" disabled={disabled}><MrBatchEnqueue token={token} repositories={repositories} /></fieldset>,
-    },
+      children: <fieldset className="configuration-fields" disabled={disabled}><MrBatchEnqueue token={token} repositories={repositories} disabled={disabled} formId={formId + "-number"} footer={active === "by-iid" ? footer : null} onCancel={onCancel} /></fieldset>,
+    }] : []),
     {
       key: "by-range",
       label: "按时间范围",
-      children: <fieldset className="configuration-fields" disabled={disabled}><MrTimeBackfill key={repositories.map((item) => item.id).join(",")} token={token} repositories={repositories} /></fieldset>,
+      children: <fieldset className="configuration-fields" disabled={disabled}><MrTimeBackfill key={repositories.map((item) => item.id).join(",")} token={token} repositories={repositories} disabled={disabled} formId={formId + "-range"} footer={active === "by-range" ? footer : null} onCancel={onCancel} /></fieldset>,
     },
-  ]} />;
+  ]} /><div className="mr-trigger-drawer-footer" ref={setFooter} /></div>;
 }

@@ -6,29 +6,27 @@ for (const width of [1440, 1024, 768, 375, 320]) {
     await page.setViewportSize({ width, height: 900 });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
+    const snapshot = await (await page.request.get("/api/operations")).json();
     await page.route("**/api/operations", async (route) => {
-      const response = await route.fetch();
-      const body = await response.json();
+      const body = { ...snapshot };
       body.execution_jobs = { queued: 2, running: 3 };
       body.jobs = { queued: 90, running: 99, failed: 4, partial: 1 };
       body.scheduler = { model_task_concurrency: 2, config_version: 2, applied_concurrency: 2, applied_version: 2, running_model_tasks: 10, draining: true,
         slots: Array.from({ length: 10 }, (_, index) => ({ slot_id: `model:${index + 1}`, slot_index: index + 1,
           lane: "model", owner: "synthetic", generation: 1, task_kind: "review", task_id: index + 100,
           repository_id: index + 1, state: "running", heartbeat_at: "2026-11-07 12:00:00", heartbeat_age_seconds: index === 9 ? 20 : 1 })) };
-      body.performance_7d = [{ repository_id: 1, status: "complete", size_bucket: "1-10", count: 2, execution_samples: 0,
-        execution_p50_seconds: null, execution_p95_seconds: null, queue_samples: 1, queue_p50_seconds: 3,
-        queue_p95_seconds: 3, timeout_count: 1, timeout_rate: .5, retry_count: 1, unknown_usage_count: 1, known_tokens: 15 }];
-      await route.fulfill({ response, json: body });
+      await route.fulfill({ json: body });
     });
     const reads: string[] = [];
     page.on("request", (request) => { if (request.method() === "GET") reads.push(new URL(request.url()).pathname); });
     await page.goto("/operations");
     await expect(page.getByRole("spinbutton", { name: "模型任务并发上限（1～10）" })).toBeVisible();
     await expect(page.getByRole("spinbutton", { name: "模型任务并发上限（1～10）" })).toHaveCSS("height", "40px");
-    expect(reads.some((path) => /maintenance|alerts|reconciliation|audit-logs/.test(path))).toBe(false);
+    expect(reads.some((path) => /maintenance|alert-settings|reconciliation|audit-logs/.test(path))).toBe(false);
     await expect(page.locator(".operations-number").first()).toHaveText("2");
     await expect(page.locator(".operations-number").nth(1)).toHaveText("3");
-    await expect(page.getByText(/已应用上限 2 · 持久化执行中 10/)).toContainText("排空");
+    await expect(page.locator(".operations-number").nth(2)).toHaveText("10 / 2");
+    await expect(page.getByText("正在排空，等待在途任务自然结束", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: /^模型评审 #/ })).toHaveCount(10);
     await page.screenshot({ path: `test-results/operations-runtime-${width}.png`, fullPage: true });
     for (const name of ["性能分析", "告警与通知", "维护与审计", "运行与并发"]) {
@@ -36,16 +34,10 @@ for (const width of [1440, 1024, 768, 375, 320]) {
       await expect(page.getByRole("tab", { name })).toHaveAttribute("aria-selected", "true");
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (name === "性能分析") {
-        await expect(page.getByText("无有效样本")).toBeVisible();
-        const projectFilter = page.getByRole("combobox", { name: "性能项目筛选" });
-        await projectFilter.focus();
-        await page.keyboard.press("ArrowDown");
-        await page.keyboard.press("Enter");
-        await expect(page).toHaveURL(/performance_repository=1/);
-        await page.keyboard.press("Escape");
-        await expect(page.getByRole("listbox")).toBeHidden();
-        await page.getByRole("button", { name: "展开行" }).click();
-        await expect(page.getByText("已知 Token 下限 15")).toBeVisible();
+        await expect(page.getByText("最慢任务 Top 10")).toBeVisible();
+        await page.getByText("近 24 小时", { exact: true }).click();
+        await expect(page).toHaveURL(/perf_window=24h/);
+        await expect(page.getByText("管理台慢接口 Top 5", { exact: true })).toBeVisible();
       }
       await page.screenshot({ path: `test-results/operations-${name}-${width}.png`, fullPage: true });
     }
@@ -68,7 +60,7 @@ test("草稿跨分区、后台刷新保留，隐藏分区停止轮询", async ({
   await page.getByRole("tab", { name: "告警与通知" }).click();
   const threshold = page.getByRole("spinbutton", { name: "队列等待阈值（分钟）" });
   await threshold.fill("71");
-  await page.getByRole("button", { name: "刷新当前视图" }).click();
+  await page.getByRole("button", { name: "刷新当前视图", exact: true }).click();
   await expect(threshold).toHaveValue("71");
   const before = reads.filter((path) => path === "/api/worker-scheduler/config").length;
   await page.clock.fastForward(31000);

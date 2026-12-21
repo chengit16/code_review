@@ -274,8 +274,7 @@ input:not(:where([class^="ant-"], [class*=" ant-"])):focus, button:not(:where([c
 .job-navigation { margin-bottom: 20px; }
 .job-navigation-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .job-navigation .back-link { min-height: 44px; margin: 0; }
-.job-navigation-actions { display: flex; gap: 8px; }
-.job-navigation-actions .button { min-width: 104px; }
+.job-navigation-actions { display: flex; flex: none; gap: 8px; }
 .job-navigation-status { display: block; margin-top: 4px; color: var(--color-muted); font-size: 12px; }
 .job-navigation-error { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--color-danger); font-size: 12px; overflow-wrap: anywhere; }
 .job-detail-page .section { margin-top: 20px; }
@@ -583,11 +582,10 @@ input:not(:where([class^="ant-"], [class*=" ant-"])):focus, button:not(:where([c
   .page-header h1 { font-size: 21px; }
   .page-header p { font-size: 13px; }
   .page-actions { width: 100%; justify-content: flex-start; }
+  .page-header-inline-actions { gap: 8px; }
+  .page-header-inline-actions .page-actions { width: auto; max-width: 100%; margin-left: auto; }
   .operations-page .page-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
   .operations-page .page-actions { width: auto; }
-  .job-navigation-row { align-items: stretch; flex-direction: column; }
-  .job-navigation-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .job-navigation-actions .button { min-width: 0; }
   .metrics { gap: 9px; padding: 18px 0; }
   .metric { min-height: 112px; padding: 14px; }
   .metric strong { font-size: 26px; }

@@ -1,8 +1,10 @@
 /** @description 系统设置中的 Agent 方案、Skill、工具和 MCP 入口。 */
 
 import { useQuery } from "@tanstack/react-query";
-import { Alert, App, Button, Card, Collapse, Form, Input, Select, Space, Tabs, Tag } from "antd";
+import { Alert, App, Button, Card, Collapse, Form, Input, Popover, Select, Space, Tabs, Tag } from "antd";
+import { Copy, Plus } from "lucide-react";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 
 import { agentCatalogKey, getAgentCatalog, publishScheme, saveSkill, selectDefaultScheme } from "../../api/agentCapabilities";
@@ -31,7 +33,7 @@ function changesFromBasis(scheme: AgentScheme, basis: AgentScheme) {
     }).map(([, label]) => label)];
 }
 
-function Schemes({ token, catalog, repositories }: { token: string; catalog: AgentCatalog; repositories: Repository[] }) {
+function Schemes({ token, catalog, repositories, actionsHost }: { token: string; catalog: AgentCatalog; repositories: Repository[]; actionsHost?: HTMLElement | null }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [basis, setBasis] = useState<AgentScheme | null | undefined>(undefined);
   const action = useCapabilityAction();
@@ -61,37 +63,45 @@ function Schemes({ token, catalog, repositories }: { token: string; catalog: Age
     ),
   );
 
+  const headerButtons = <Space wrap className="agent-scheme-toolbar-actions">
+    <Button icon={<Plus size={15} />} disabled={basis !== undefined} onClick={() => setBasis(null)}>新建方案</Button>
+    <Button type="primary" icon={<Copy size={14} />} disabled={!scheme || basis !== undefined} onClick={() => setBasis(scheme)}>复制为草稿</Button>
+  </Space>;
+  const scopeLinkLabel = scheme?.id === catalog.default_id
+    ? `${inheriting.length} 个继承项目`
+    : bound.length > 0 ? `${bound.length} 个固定项目` : "暂无引用项目";
+
   return <div className="agent-settings-stack">
-    <div className="agent-scheme-toolbar">
-      <div className="agent-scheme-picker">
-        <label htmlFor="agent-scheme-version">方案版本</label>
-        <Select id="agent-scheme-version" value={scheme?.id} onChange={setSelected} className="agent-scheme-select"
-          showSearch={{ optionFilterProp: "label" }}
-          options={catalog.schemes.map((item) => ({ value: item.id,
-            label: `#${item.id} · ${item.name} · ${catalog.default_id === item.id ? "平台默认" : states[item.state]}` }))} />
-      </div>
-      <Space wrap className="agent-scheme-toolbar-actions">
-        <Button type="primary" disabled={basis !== undefined} onClick={() => setBasis(null)}>新建方案</Button>
-        <Button disabled={!scheme || basis !== undefined} onClick={() => setBasis(scheme)}>复制为草稿</Button>
-      </Space>
-    </div>
+    {actionsHost ? createPortal(headerButtons, actionsHost) : <div className="agent-scheme-toolbar-fallback">{headerButtons}</div>}
     {basis !== undefined && <AgentSchemeEditor token={token} catalog={catalog} basis={basis}
       onSaved={(id) => { setSelected(id); setBasis(undefined); }} onCancel={() => setBasis(undefined)} />}
-    {scheme && document && <Card size="small" className="agent-scheme-card" title={`#${scheme.id} · ${scheme.name}`}
-      extra={<Space size={6}>
-        {scheme.id === catalog.default_id && <Tag color="blue">平台默认</Tag>}
-        <Tag color={scheme.state === "published" ? "success" : scheme.state === "draft" ? "gold" : "default"}>{states[scheme.state]}</Tag>
-      </Space>}>
+    {scheme && document && <Card size="small" className="agent-scheme-card">
+      <div className="agent-scheme-head-bar">
+        <div className="agent-scheme-head-left">
+          <Select id="agent-scheme-version" aria-label="方案版本" value={scheme?.id} onChange={setSelected} className="agent-scheme-select"
+            showSearch={{ optionFilterProp: "label" }}
+            options={catalog.schemes.map((item) => ({ value: item.id,
+              label: `#${item.id} · ${item.name}` }))} />
+          {scheme.id === catalog.default_id && <Tag color="blue" className="agent-scheme-default-tag">平台默认</Tag>}
+          <span className={`agent-state-dot is-${scheme.state}`}>{states[scheme.state]}</span>
+        </div>
+        <Popover
+          trigger={["click", "hover"]}
+          placement="bottomRight"
+          content={<dl className="agent-scheme-popover-facts">
+            <div><dt>引用项目</dt><dd>{referencedProjects.join("、") || "暂无引用"}</dd></div>
+            <div><dt>创建人</dt><dd>{scheme.actor}</dd></div>
+            {reference && <div><dt>相对来源版本</dt><dd>#{reference.id} · {changesFromBasis(scheme, reference).join("、") || "配置相同"}</dd></div>}
+          </dl>}
+        >
+          <button type="button" className="agent-scheme-scope-link">{scopeLinkLabel} ›</button>
+        </Popover>
+      </div>
       <div className="agent-scheme-flow">
         <h3>执行顺序</h3>
-        <AgentStepSequence steps={document.steps} variant="chips" />
+        <AgentStepSequence steps={document.steps} variant="steps" />
       </div>
-      <dl className="agent-scheme-facts">
-        <div><dt>引用项目</dt><dd>{referencedProjects.join("、") || "暂无引用"}</dd></div>
-        <div><dt>创建人</dt><dd>{scheme.actor}</dd></div>
-        {reference && <div><dt>相对来源版本的更改</dt><dd>#{reference.id} · {changesFromBasis(scheme, reference).join("、") || "配置相同"}</dd></div>}
-      </dl>
-      <div className="agent-scheme-capabilities">
+      <div className="agent-scheme-capabilities agent-scheme-capabilities-box">
         <div><span>Skill</span>{document.skill_ids.length
           ? <ul>{document.skill_ids.map((id) => <li key={id}>#{id} {catalog.skills.find((skill) => skill.id === id)?.name}</li>)}</ul> : <span className="agent-empty-value">未配置</span>}</div>
         <div><span>补查文件</span>{document.files.length
@@ -197,6 +207,7 @@ export function AgentCapabilitySettings({ token, embedded = false }: {
   /** 嵌入态不渲染独立页头。 */ embedded?: boolean;
 }) {
   const [params, setParams] = useSearchParams();
+  const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
   const catalog = useQuery({ queryKey: agentCatalogKey, queryFn: ({ signal }) => getAgentCatalog(token, signal) });
   const repositories = useQuery({ queryKey: ["repositories"],
     queryFn: ({ signal }) => apiRequest<Repository[]>(token, "/api/repositories", { signal }) });
@@ -208,7 +219,7 @@ export function AgentCapabilitySettings({ token, embedded = false }: {
         ? "capabilities"
         : "schemes";
   return <div className={embedded ? "agent-capability-settings" : "page agent-capability-page agent-capability-settings"}>
-    {!embedded && <PageHeader title="自建 Agent" />}
+    {!embedded && <PageHeader title="自建 Agent" actions={<div ref={setActionsHost} />} />}
     <QueryState loading={catalog.isPending || repositories.isPending} error={catalog.error ?? repositories.error}
       onRetry={() => { void catalog.refetch(); void repositories.refetch(); }} />
     {catalog.data && repositories.data && <Tabs size="small" activeKey={activeTab}
@@ -222,10 +233,9 @@ export function AgentCapabilitySettings({ token, embedded = false }: {
       {
         key: "schemes",
         label: "评审方案",
-        children: <div className="agent-settings-stack agent-tab-sections">
-          <Schemes token={token} catalog={catalog.data} repositories={repositories.data} />
-          <section className="agent-subsection" aria-label="全量影子与自动进化策略">
-            <div className="agent-subsection-head"><h2>全量影子与自动进化策略</h2></div>
+        children: <div className="agent-settings-stack agent-tab-sections agent-scheme-layout">
+          <Schemes token={token} catalog={catalog.data} repositories={repositories.data} actionsHost={embedded ? null : actionsHost} />
+          <section className="agent-subsection agent-shadow-aside" aria-label="全量影子与自动进化策略">
             <AgentShadowSettings token={token} />
           </section>
         </div>,
