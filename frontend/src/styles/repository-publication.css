@@ -77,8 +77,6 @@
 }
 
 /* 回调地址收敛为紧凑单行信息条，首次配置指引按需展开。 */
-.repository-onboarding-btn { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--color-border-strong); border-radius: 6px; background: var(--color-surface); color: var(--color-ink); font-size: 13.5px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color 0.14s ease, color 0.14s ease; }
-.repository-onboarding-btn:hover { border-color: var(--color-accent); color: var(--color-accent); }
 .repository-callback-panel { display: grid; gap: 10px; margin: 14px 0; padding: 11px 16px; border: 1px solid #ebedf0; border-radius: 10px; background: var(--color-surface); }
 .repository-callback-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
 .repository-callback-label { font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -95,7 +93,9 @@
 .repository-toolbar-filters { margin-bottom: 0; gap: 8px; }
 .repository-inline-feedback { margin: 0 0 10px; }
 
-.repository-branch-line { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; color: var(--color-subtle); font-size: 12.5px; }
+.repository-branch-pill { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 2px 8px; border: 1px solid #e8eaed; border-radius: 5px; background: #f5f6f8; color: #374151; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repository-branch-pill > svg { flex: none; color: var(--color-subtle); }
+.repository-branch-pill > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository-muted-cell { color: var(--color-subtle); font-size: 13px; }
 .repository-dot-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; }
 .repository-dot-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; flex: none; }

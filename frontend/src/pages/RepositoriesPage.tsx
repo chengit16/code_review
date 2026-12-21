@@ -7,7 +7,7 @@ import { Check, ChevronDown, ChevronUp, ClipboardList, Copy, GitBranch, HelpCirc
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { Link, UNSAFE_DataRouterContext, useSearchParams } from "react-router-dom";
+import { UNSAFE_DataRouterContext, useSearchParams } from "react-router-dom";
 
 import { apiRequest } from "../api/client";
 import type { NotificationTarget, Repository, RepositoryInput, RepositoryUpdateInput } from "../api/types";
@@ -19,6 +19,7 @@ import { Modal } from "../ui/Modal";
 import { PageHeader } from "../ui/PageHeader";
 import { QueryState } from "../ui/QueryState";
 import { ReadFeedback } from "../ui/ReadFeedback";
+import { RouteButton } from "../ui/RouteButton";
 import { confirmDiscard, UnsavedChangesGuard } from "../ui/UnsavedChangesGuard";
 import { copyText } from "../ui/clipboard";
 import { formatTime } from "../ui/format";
@@ -240,8 +241,12 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   const list = useLocalList(scoped, (item) => `${item.name} ${item.path_with_namespace} ${item.project_id}`, (item) => item.enabled ? "enabled" : "disabled", "repo_");
   const [info, setInfo] = useState<Repository | null>(null);
   const repositoryColumns: TableColumnsType<Repository> = [
-    { title: "仓库 / 分支", key: "name", width: "24%", render: (_, repo) => <div className="repository-name-cell"><strong>{repo.name}</strong><div className="repository-branch-line"><GitBranch size={12} aria-hidden="true" /><span className="mono">{(repo.target_branches ?? [repo.target_branch]).join("、")}</span></div></div> },
-    { title: "连接验证", key: "readiness", width: "16%", render: (_: unknown, repo) => { const result = !readiness.error ? readiness.data?.find((item) => item.repository_id === repo.id) : undefined; const label = readiness.isSuccess && !readiness.error ? result ? ({ ready: "已验证", needs_check: "待重新测试", paused: "已暂停" } as Record<string, string>)[result.status] : "接入状态未知" : "接入状态待确认"; const dotTone = result?.status === "ready" ? "is-ready" : result?.status === "needs_check" ? "is-warn" : "is-muted"; return <div className="repository-readiness-cell"><span className={`repository-dot-status ${dotTone}`}>{label}</span>{result?.status === "needs_check" && <Button type="link" size="small" className="repository-diagnosis-link" onClick={() => beginEdit(repo, "diagnosis")}>接入诊断 →</Button>}</div>; } },
+    { title: "仓库", key: "name", width: "16%", ellipsis: { showTitle: true }, render: (_, repo) => <strong>{repo.name}</strong> },
+    { title: "分支", key: "branch", width: "13%", render: (_, repo) => {
+      const branches = (repo.target_branches ?? [repo.target_branch]).join("、");
+      return <span className="repository-branch-pill mono" title={branches}><GitBranch size={12} aria-hidden="true" /><span>{branches}</span></span>;
+    } },
+    { title: "连接验证", key: "readiness", width: "13%", render: (_: unknown, repo) => { const result = !readiness.error ? readiness.data?.find((item) => item.repository_id === repo.id) : undefined; const label = readiness.isSuccess && !readiness.error ? result ? ({ ready: "已验证", needs_check: "待重新测试", paused: "已暂停" } as Record<string, string>)[result.status] : "接入状态未知" : "接入状态待确认"; const dotTone = result?.status === "ready" ? "is-ready" : result?.status === "needs_check" ? "is-warn" : "is-muted"; return <div className="repository-readiness-cell"><span className={`repository-dot-status ${dotTone}`}>{label}</span>{result?.status === "needs_check" && <Button type="link" size="small" className="repository-diagnosis-link" onClick={() => beginEdit(repo, "diagnosis")}>接入诊断 →</Button>}</div>; } },
     { title: "评审触发", key: "triggers", width: "16%", render: (_: unknown, repo) => {
       const premerge = Boolean(repo.premerge_enabled);
       const push = Boolean(repo.enable_default_branch_pushes);
@@ -251,10 +256,10 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
         {push && <Tag>Push</Tag>}
       </div>;
     } },
-    { title: "飞书通道", key: "feishu", width: "15%", render: (_: unknown, repo) => repo.feishu_target_id == null ? <span className="repository-muted-cell">未配置</span> : !targets.isSuccess ? "飞书配置待确认" : targets.data.find((target) => target.id === repo.feishu_target_id)?.name ?? "关联通道不存在，请核对" },
+    { title: "飞书通道", key: "feishu", width: "14%", render: (_: unknown, repo) => repo.feishu_target_id == null ? <span className="repository-muted-cell">未配置</span> : !targets.isSuccess ? "飞书配置待确认" : targets.data.find((target) => target.id === repo.feishu_target_id)?.name ?? "关联通道不存在，请核对" },
     {
       title: <span className="repository-switch-th">Webhook 接收 <Tooltip title="关闭后将暂停接收该仓库的全部 MR 与 Push Webhook 事件"><HelpCircle size={14} className="repository-hint-icon" aria-label="Webhook 接收说明" /></Tooltip></span>,
-      dataIndex: "enabled", key: "enabled", width: "16%",
+      dataIndex: "enabled", key: "enabled", width: "15%",
       render: (enabled: number, repo) => <div className="repository-switch-status"><Switch checked={Boolean(enabled)} disabled={toggle.isPending} onChange={(checked) => toggle.mutate({ id: repo.id, name: repo.name, enabled: checked })} aria-label={`${repo.name} 接收 webhook`} /><span>{enabled ? "已启用" : "已暂停"}</span></div>,
     },
     {
@@ -273,7 +278,7 @@ export function RepositoriesPage({ token }: { /** 内存中的管理口令。 */
   ];
 
   return <div className="page"><UnsavedChangesGuard preserveSearchKeys={["section"]} dirty={editDirty || (open && JSON.stringify(form) !== JSON.stringify(initial))} /><PageHeader title="项目配置" actions={
-    <div className="row-actions"><Link className="repository-onboarding-btn" to="/onboarding"><ClipboardList size={15} aria-hidden="true" /><span>接入清单</span></Link><Button type="primary" icon={<Plus size={17} />} onClick={() => setOpen(true)}>添加仓库</Button></div>
+    <div className="row-actions"><RouteButton to="/onboarding" icon={<ClipboardList size={15} />}>接入清单</RouteButton><Button type="primary" icon={<Plus size={17} />} onClick={() => setOpen(true)}>添加仓库</Button></div>
   } /><QueryState loading={query.isLoading} error={query.error} onRetry={() => void query.refetch()} />
     <ReadFeedback name="接入状态" loading={readiness.isPending} error={readiness.error} onRetry={() => void readiness.refetch()} />
     <ReadFeedback name="飞书配置" loading={targets.isPending} error={targets.error} onRetry={() => void targets.refetch()} />{!query.isLoading && !query.error && <>
