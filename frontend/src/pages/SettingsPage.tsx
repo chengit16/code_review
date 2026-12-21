@@ -3,7 +3,7 @@
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Grid, AutoComplete, Button, Card, Collapse, Divider, Input, Select, Space, Tag, Tooltip } from "antd";
-import { ChevronRight, Pencil, Plus, RefreshCw, Star, Trash2, X } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Star, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 
@@ -182,35 +182,12 @@ export function SettingsPage({ token, embedded = false, actionsHost }: {
       {wide ? <section aria-label="模型配置列表"><ListTable<ModelConfiguration> rowKey="id" size="small" tableLayout="fixed" dataSource={list.filtered ?? []} loading={profiles.isFetching} pagination={list.pagination}
         scroll={{ x: 760 }} rowClassName={(profile) => (profile.enabled ? "configuration-row-default" : "")}
         locale={{ emptyText: profiles.error ? "无法读取评审模型" : list.q ? "没有匹配的模型配置" : "尚无模型配置" }}
-        expandable={{
-          columnWidth: 44,
-          expandIcon: ({ expanded, onExpand, record }) => (
-            <button
-              type="button"
-              className={`configuration-expand-btn${expanded ? " is-open" : ""}`}
-              aria-label={`${expanded ? "收起" : "展开"} ${record.name || "未命名模型"} 详情`}
-              aria-expanded={expanded}
-              onClick={(event) => onExpand(record, event)}
-            >
-              <ChevronRight size={14} />
-            </button>
-          ),
-          expandedRowRender: (profile) => {
-            const pricing = formatModelPricing(profile);
-            return <div className="catalog-detail">
-              <span>Provider：<strong>{profile.provider === "dashscope" ? "百炼 / DashScope" : profile.provider}</strong></span>
-              <span>端点：<span className="mono">{profile.base_url || "Provider 内置端点"}</span></span>
-              <span title={pricing.title}>单价：{pricing.text}</span>
-              {profile.reasoning_effort && <Tag>推理强度 {profile.reasoning_effort}</Tag>}
-            </div>;
-          },
-        }}
         columns={[
-          { title: "名称", key: "name", width: "19%", render: (_, profile) => <div className="model-name-cell">
+          { title: "名称", key: "name", width: "20%", render: (_, profile) => <div className="model-name-cell">
             <strong>{profile.name || "未命名模型"}</strong>
             {(!profile.model || !profile.has_api_key) && <Tag color="orange" className="model-draft-tag">草稿待补全</Tag>}
           </div> },
-          { title: "模型", key: "model", width: "23%", render: (_, profile) => profile.model
+          { title: "模型", key: "model", width: "24%", render: (_, profile) => profile.model
             ? <span className="model-identifier-badge mono" title={profile.model}>{profile.model}</span>
             : <span className="scope-muted-text">尚未填写模型标识</span> },
           { title: "使用范围", key: "default", width: "15%", render: (_, profile) => profile.enabled

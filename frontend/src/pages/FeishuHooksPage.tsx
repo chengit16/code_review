@@ -2,7 +2,7 @@
 
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Grid, Button, Card, Checkbox, Divider, Input, Tag, Tooltip } from "antd";
+import { Grid, Button, Card, Checkbox, Divider, Input, Popover, Tag, Tooltip } from "antd";
 import { Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -131,23 +131,28 @@ export function FeishuHooksPage({ token, embedded = false, actionsHost }: {
       {wide ? <section aria-label="飞书通道列表"><ListTable<NotificationTarget> rowKey="id" size="small" tableLayout="fixed" dataSource={list.filtered ?? []} loading={targets.isFetching} pagination={list.pagination}
         scroll={{ x: 640 }} locale={{ emptyText: targets.error ? "无法读取飞书通道" : list.q ? "没有匹配的飞书通道" : "暂无飞书配置" }}
         columns={[
-          { title: "飞书通道", key: "name", width: "24%", render: (_, target) => <strong>{target.name}</strong> },
-          { title: "签名", key: "signing", width: "16%", render: (_, target) => target.has_signing_secret
+          { title: "飞书通道", key: "name", width: "22%", render: (_, target) => <strong>{target.name}</strong> },
+          { title: "签名", key: "signing", width: "17%", render: (_, target) => target.has_signing_secret
             ? <span className="feishu-sign-dot">已配签名</span>
             : <Tag color="warning">未配签名</Tag> },
-          { title: "关联项目", key: "projects", width: "26%", render: (_, target) => {
+          { title: "关联项目", key: "projects", width: "29%", render: (_, target) => {
             if (!repositories.isSuccess) return <span className="scope-muted-text">关联项目待确认</span>;
             const linked = repositories.data.filter((repo) => repo.feishu_target_id === target.id);
             if (!linked.length) return <span className="scope-muted-text">尚未关联项目</span>;
-            if (linked.length === 1) {
-              return <div className="feishu-projects-cell">
-                <span className="feishu-projects-count">1 个项目 ›</span>
-                <span className="feishu-projects-names">{linked[0].name}</span>
-              </div>;
-            }
-            return <details className="feishu-projects-details"><summary className="feishu-projects-count">{linked.length} 个项目 ›</summary><ul>{linked.map((repo) => <li key={repo.id}>{repo.name}</li>)}</ul></details>;
+            const visible = linked.slice(0, 2);
+            const rest = linked.slice(2);
+            return <div className="feishu-projects-inline">
+              {visible.map((repo) => <span key={repo.id} className="feishu-project-chip mono" title={repo.name}>{repo.name}</span>)}
+              {rest.length > 0 && <Popover
+                trigger={["hover", "click"]}
+                title={`全部关联项目（${linked.length}）`}
+                content={<ul className="feishu-projects-popover-list">{linked.map((repo) => <li key={repo.id} className="mono">{repo.name}</li>)}</ul>}
+              >
+                <button type="button" className="feishu-project-more" aria-label={`查看全部 ${linked.length} 个关联项目`}>+{rest.length}</button>
+              </Popover>}
+            </div>;
           } },
-          { title: "最近连接测试", key: "status", width: "20%", render: (_, target) => <ConnectionCheckStatus token={token} kind="feishu" notificationTargetId={target.id} dotUntested /> },
+          { title: "连接测试", key: "status", width: "18%", render: (_, target) => <ConnectionCheckStatus token={token} kind="feishu" notificationTargetId={target.id} dotUntested hideTime /> },
           { title: "操作", key: "actions", width: 132, render: (_, target) => <div className="table-icon-actions">
             <ConnectionChecks compact hideStatus iconOnly iconTooltip="测试通知" targetLabel={target.name} token={token} kinds={["feishu"]} notificationTargetId={target.id} />
             <IconAction className="table-icon-btn" label={`编辑 ${target.name}`} hint="编辑飞书通道" type="text" size="small" icon={<Pencil size={15} />} onClick={() => beginEdit(target)} />
